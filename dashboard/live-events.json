@@ -815,6 +815,36 @@
       "title": "GA4 활용 키트 v2 제작 및 입력 오류 안내 개선",
       "summary": "맥북에서 작업 완료 및 결과 파일 확인",
       "source": ""
+    },
+    {
+      "id": "MAC-PROJECT-GA4-CONVERSION-EXPERIMENT-2026-12-05",
+      "run_id": "MAC-PROJECT-GA4-CONVERSION-EXPERIMENT-2026-12-05",
+      "time": "2026-12-04T20:35:05+00:00",
+      "agent": "BUSINESS",
+      "kind": "completed",
+      "title": "GA4 상품 전환 실험 키트와 합성 집계 예제 제작",
+      "summary": "맥북에서 작업 완료 및 결과 파일 확인",
+      "source": ""
+    },
+    {
+      "id": "MAC-PROJECT-PLAYBOOK-OPERATIONS-EVIDENCE-2026-12-05",
+      "run_id": "MAC-PROJECT-PLAYBOOK-OPERATIONS-EVIDENCE-2026-12-05",
+      "time": "2026-12-04T20:41:28+00:00",
+      "agent": "AI PLAYBOOK",
+      "kind": "completed",
+      "title": "공개 연구 소스 3개와 운영 절차 검증",
+      "summary": "맥북에서 작업 완료 및 결과 파일 확인",
+      "source": ""
+    },
+    {
+      "id": "MAC-PROJECT-GA4-RELEASE-QA-7CDB78A6E393EDBFBEC76021",
+      "run_id": "MAC-PROJECT-GA4-RELEASE-QA-7CDB78A6E393EDBFBEC76021",
+      "time": "2026-12-04T21:22:15+00:00",
+      "agent": "BUSINESS",
+      "kind": "completed",
+      "title": "GA4 ZIP 변경 후 자동 검산 완료",
+      "summary": "맥북에서 작업 완료 및 결과 파일 확인",
+      "source": ""
     }
   ]
 }
