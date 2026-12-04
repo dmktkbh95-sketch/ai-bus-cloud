@@ -18,6 +18,13 @@
       "source": "https://drive.google.com/open?id=13pv-C8Zio570V55BSP5rHbPHCaZ98-qY",
       "fact": "four providers metadata_unreachable, generation_calls=0",
       "verified": true
+    },
+    {
+      "id": "AIBUS-NEXT-03",
+      "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/verification/AIBUS-NEXT-03.json",
+      "fact": "User reports 18 offline tests passed, patch and backup hashes verified, OpenAI metadata HTTP 200 system_ca_verified without CA environment overrides, generation 0, extra cost KRW 0. Full Drive polling and writes excluded.",
+      "verified": true,
+      "verification_type": "user_reported_device_execution"
     }
   ],
   "notes": "2026-12-04 latest verified result files; no heartbeat returned in most recent folder listing. Historic evidence is not proof of current liveness."
