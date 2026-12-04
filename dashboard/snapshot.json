@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "as_of": "2026-12-04T09:29:30Z",
+  "mode": "verified_snapshot",
+  "sources": {
+    "command_center": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit",
+    "queue": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/EXECUTIVE_QUEUE.json",
+    "actions": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions"
+  },
+  "metrics": {
+    "credentials": 4,
+    "cloud_metadata_ok": 3,
+    "free_review_cost_usd": 0,
+    "live_worker": "unknown",
+    "schedule": "hourly; last run incomplete"
+  },
+  "providers": [
+    {
+      "name": "Claude",
+      "role": "Critical review",
+      "state": "verified",
+      "detail": "Cloud metadata HTTP 200; generation not tested here",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988"
+    },
+    {
+      "name": "Gemini",
+      "role": "Research / analysis",
+      "state": "verified",
+      "detail": "Cloud metadata HTTP 200; local generation reported by Buddy",
+      "link": "https://drive.google.com/open?id=1TKaq3Rxbhe97Of5ma2oi8c1_rUa3YmPh"
+    },
+    {
+      "name": "Groq",
+      "role": "Classification",
+      "state": "blocked",
+      "detail": "Cloud metadata HTTP 403",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988"
+    },
+    {
+      "name": "OpenRouter",
+      "role": "Free routing",
+      "state": "blocked",
+      "detail": "Cloud HTTP 200; one generation exhausted token cap, no review text. Reported USD 0.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306973942"
+    },
+    {
+      "name": "OpenAI API",
+      "role": "Optional",
+      "state": "waiting",
+      "detail": "No key configured; ChatGPT scheduling is separate",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47305576065"
+    },
+    {
+      "name": "Codex / Mac",
+      "role": "Execution",
+      "state": "waiting",
+      "detail": "Historical local validation; no current heartbeat",
+      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "CAR-01",
+      "project": "CAREER",
+      "title": "Application tracker deduplication",
+      "state": "done",
+      "detail": "119 tracker rows checked in prior report; not 119 unique applications.",
+      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit"
+    },
+    {
+      "id": "CAR-02",
+      "project": "CAREER",
+      "title": "F&F application and interview draft",
+      "state": "review",
+      "detail": "Draft exists; official listing status not reverified; no application submitted.",
+      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit"
+    },
+    {
+      "id": "CAR-03",
+      "project": "CAREER",
+      "title": "P&G assessment preparation",
+      "state": "waiting",
+      "detail": "Invitation documented; candidate must complete assessment personally.",
+      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit"
+    },
+    {
+      "id": "BUS-01",
+      "project": "BUSINESS",
+      "title": "GA4 synthetic sample and UTM QA checker",
+      "state": "review",
+      "detail": "Prior report records 8 JS assertion groups; product integration and publishing not verified.",
+      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit"
+    },
+    {
+      "id": "BUS-02",
+      "project": "BUSINESS",
+      "title": "Contribution Profit Guard",
+      "state": "done",
+      "detail": "Committed; offline tests passed; optional product feature, not published.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/contribution_guard.py"
+    },
+    {
+      "id": "EDIT-01",
+      "project": "EDIT STANDARD",
+      "title": "ROAS vs growth carousel",
+      "state": "review",
+      "detail": "Six-slide copy prepared; design and publication not verified.",
+      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit"
+    },
+    {
+      "id": "DEV-01",
+      "project": "PERSONAL DEVELOPMENT",
+      "title": "Cloud provider metadata verification",
+      "state": "done",
+      "detail": "Three HTTP 200; Groq 403; no generation calls in metadata check.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988"
+    },
+    {
+      "id": "DEV-02",
+      "project": "PERSONAL DEVELOPMENT",
+      "title": "OpenRouter independent review",
+      "state": "blocked",
+      "detail": "HTTP 200; finish=length; 508 tokens, USD 0; no usable answer; no retry.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306973942"
+    },
+    {
+      "id": "PLAY-01",
+      "project": "AI PLAYBOOK",
+      "title": "Contribution margin & verification gates",
+      "state": "done",
+      "detail": "Deterministic calculation and cloud metadata gate recorded.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/tree/main/playbook"
+    },
+    {
+      "id": "SYS-01",
+      "project": "SYSTEM",
+      "title": "Mac heartbeat and Drive round trip",
+      "state": "blocked",
+      "detail": "No RESULT or heartbeat files observed; existing jobs not duplicated.",
+      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+    },
+    {
+      "id": "SYS-02",
+      "project": "SYSTEM",
+      "title": "Authenticated mobile dashboard",
+      "state": "review",
+      "detail": "Responsive private snapshot built; authenticated web serving and phone access not verified.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/tree/main/dashboard"
+    },
+    {
+      "id": "SYS-03",
+      "project": "SYSTEM",
+      "title": "Executive scheduling",
+      "state": "review",
+      "detail": "Enabled hourly; latest recorded run did not complete tasks.",
+      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+    }
+  ],
+  "events": [
+    {
+      "time": "09:29:30 UTC",
+      "label": "OpenRouter",
+      "detail": "Actual HTTP 200, 508 tokens, $0; empty usable answer, finish length.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306973942"
+    },
+    {
+      "time": "2026-12-04",
+      "label": "Cloud metadata",
+      "detail": "Claude, Gemini, OpenRouter 200; Groq 403.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988"
+    },
+    {
+      "time": "2026-12-04",
+      "label": "Offline CI",
+      "detail": "Tests passed for contribution guard and metadata gate.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732998"
+    },
+    {
+      "time": "17:48 KST",
+      "label": "Gemini / Buddy",
+      "detail": "Actual synthetic case response reported; subsequent deterministic contribution calculation produced.",
+      "link": "https://drive.google.com/open?id=1TKaq3Rxbhe97Of5ma2oi8c1_rUa3YmPh"
+    },
+    {
+      "time": "17:06 KST",
+      "label": "ChatGPT scheduler",
+      "detail": "Last recorded run incomplete; no successful autonomous output claimed.",
+      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+    }
+  ]
+}
