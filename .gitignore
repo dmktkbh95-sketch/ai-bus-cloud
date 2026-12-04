@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# AI-BUS private configuration and results
+.env.*
+!.env.example
+smoke.json
+results/
