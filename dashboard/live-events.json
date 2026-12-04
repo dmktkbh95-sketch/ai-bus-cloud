@@ -735,6 +735,36 @@
       "title": "업무가 없는 팀 조사",
       "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 반환 검증 미확인",
       "source": ""
+    },
+    {
+      "id": "AUTO51-D-A2E266EF1CFC8102BB9E7E64",
+      "run_id": "AUTO51-D-A2E266EF1CFC8102BB9E7E64",
+      "time": "2026-12-04T16:10:28.470565+00:00",
+      "agent": "AI AUTOMATION",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-72CEBCD4919945AC8F5BFE8E",
+      "run_id": "AUTO51-D-72CEBCD4919945AC8F5BFE8E",
+      "time": "2026-12-04T16:10:28.471340+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 반환 검증 미확인",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-52D803835392B6A7FF03F275",
+      "run_id": "AUTO51-D-52D803835392B6A7FF03F275",
+      "time": "2026-12-04T16:10:28.472736+00:00",
+      "agent": "AI AUTOMATION",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 반환 검증 미확인",
+      "source": ""
     }
   ]
 }
