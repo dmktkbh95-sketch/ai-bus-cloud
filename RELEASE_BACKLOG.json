@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "owner": "AI AUTOMATION",
+  "release_target": "Direct V4",
+  "evidence": {
+    "bridge_return_verified": true,
+    "heartbeat_verified": false,
+    "provider_metadata_verified_on_mac": false,
+    "independent_team_executor_verified": false,
+    "sources": [
+      "https://drive.google.com/open?id=1CkSgGlot1iTAc63roXW2tGJd-P3Y_ADu",
+      "https://drive.google.com/open?id=1NLX6gIa94AnCYSCQ-BR8frZOIO3bmXQg",
+      "https://drive.google.com/open?id=13pv-C8Zio570V55BSP5rHbPHCaZ98-qY"
+    ]
+  },
+  "items": [
+    {
+      "id": "REL-01",
+      "title": "제한형 팀별 업무 실행기",
+      "impact": 5,
+      "urgency": 5,
+      "effort": 3,
+      "depends": [],
+      "state": "ready",
+      "cost_krw": 0,
+      "acceptance": "허용 업무 실제 실행·검수·저장·재조회 및 중복 차단"
+    },
+    {
+      "id": "REL-02",
+      "title": "맥 API 메타데이터 접속 진단",
+      "impact": 4,
+      "urgency": 5,
+      "effort": 2,
+      "depends": [],
+      "state": "ready",
+      "cost_krw": 0,
+      "acceptance": "네트워크 원인 확인 및 HTTP 상태 반환, 비밀 노출·유료 호출 금지"
+    },
+    {
+      "id": "REL-03",
+      "title": "맥 작동 신호와 반환 검증",
+      "impact": 5,
+      "urgency": 5,
+      "effort": 1,
+      "depends": [],
+      "state": "ready",
+      "cost_krw": 0,
+      "acceptance": "최신 실제 heartbeat 확인 및 기존 결과와 구분"
+    },
+    {
+      "id": "REL-04",
+      "title": "실제 AI 교차검토 실행",
+      "impact": 5,
+      "urgency": 4,
+      "effort": 3,
+      "depends": [
+        "REL-01",
+        "REL-02"
+      ],
+      "state": "ready",
+      "cost_krw": 0,
+      "acceptance": "무료 한도 검증 및 실제 독립 답변·비용·출처 기록"
+    },
+    {
+      "id": "REL-05",
+      "title": "팀별 결과·대화 자동 갱신",
+      "impact": 4,
+      "urgency": 4,
+      "effort": 2,
+      "depends": [
+        "REL-01"
+      ],
+      "state": "ready",
+      "cost_krw": 0,
+      "acceptance": "업무 ID와 실제 원문·시각·재조회 기록"
+    },
+    {
+      "id": "REL-06",
+      "title": "V4 배포 및 롤백 검증",
+      "impact": 5,
+      "urgency": 4,
+      "effort": 2,
+      "depends": [
+        "REL-01",
+        "REL-03"
+      ],
+      "state": "ready",
+      "cost_krw": 0,
+      "acceptance": "오프라인 회귀 테스트 및 개인 맥 실제 배포·재검증"
+    }
+  ]
+}

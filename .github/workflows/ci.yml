@@ -18,3 +18,11 @@ jobs:
       - run: python ai_bus.py --status
       - name: Diagnose incomplete execution and select one safe recovery
         run: python recovery_engine.py
+
+      - name: Execute bounded offline team batch
+        run: python team_batch.py --out /tmp/aibus-team-batch --parallel 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-BUS-verified-team-batch
+          path: /tmp/aibus-team-batch/*.json
+          retention-days: 7
