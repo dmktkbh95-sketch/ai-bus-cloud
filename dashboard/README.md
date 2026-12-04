@@ -47,3 +47,7 @@
 - 17:06 KST — **ChatGPT scheduler**: Last recorded run incomplete; no successful autonomous output claimed. [Evidence](https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit)
 
 No public web server. Download the HTML artifact and open locally; private web hosting / phone access is not verified. Source snapshot can be refreshed when authenticated hosting is available. No synthetic live progress.
+
+## Discussion room
+
+[AI discussion room](chat.html) · [Verified message archive](discussions.json). Original responses, summaries, truncated outputs and system events are distinguished. No live inference or fabricated messages. Refresh reloads the deployed archive, not a live API.
