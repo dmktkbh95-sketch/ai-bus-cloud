@@ -38,6 +38,51 @@
       "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47314944502"
     },
     {
+      "id": "AUTO51-64A2F62CF753AC15C43F2BFB",
+      "run_id": "AUTO51-64A2F62CF753AC15C43F2BFB",
+      "time": "2026-12-04T12:02:39.644583Z",
+      "agent": "ISSUE AUDIT",
+      "kind": "completed",
+      "summary": "초기 원인 분류 결과 저장. 이후 TLS 오류 진단으로 보완.",
+      "source": "https://drive.google.com/open?id=1m1XI11iO_EyJdU7TJGx0zK179OESmSZP"
+    },
+    {
+      "id": "AUTO51-66F46E8DCE47633853315625",
+      "run_id": "AUTO51-66F46E8DCE47633853315625",
+      "time": "2026-12-04T12:05:28.238010Z",
+      "agent": "ISSUE AUDIT",
+      "kind": "completed",
+      "summary": "초기 큐 감사 완료. 이후 7개 팀 공백으로 갱신됨.",
+      "source": "https://drive.google.com/open?id=1Z4qumax41M7s639wzflFTSwX8oNU8HDN"
+    },
+    {
+      "id": "AUTO51-D-88391730D6CBABFA20990CAF",
+      "run_id": "AUTO51-D-88391730D6CBABFA20990CAF",
+      "time": "2026-12-04T12:16:38.896511Z",
+      "agent": "ISSUE AUDIT",
+      "kind": "completed",
+      "summary": "초기 장애 보고서 초안 작성. 이후 TLS 진단 기록으로 보완.",
+      "source": "https://drive.google.com/open?id=1In6-qUzFBYZ2m3NE4s0F_UWihTXsTxgL"
+    },
+    {
+      "id": "AUTO51-209E9AD938E8BCC1EEF98843",
+      "run_id": "AUTO51-209E9AD938E8BCC1EEF98843",
+      "time": "2026-12-04T12:16:38.906671Z",
+      "agent": "ISSUE AUDIT",
+      "kind": "completed",
+      "summary": "실제 오류 유형 TLS certificate로 분류. 생성 및 복구 미확인.",
+      "source": "https://drive.google.com/open?id=1o4Ve8abEvFDmgbRCXiAcWNL8lgb77NeT"
+    },
+    {
+      "id": "AUTO51-F5A61D8EA35EB2BA7C454EAB",
+      "run_id": "AUTO51-F5A61D8EA35EB2BA7C454EAB",
+      "time": "2026-12-04T12:22:27.253050Z",
+      "agent": "ISSUE AUDIT",
+      "kind": "completed",
+      "summary": "팀별 큐 감사 및 3개 안건 생성: API 접근, 팀 커버리지, 차단 결과 검수.",
+      "source": "https://drive.google.com/open?id=1EEfBj_arK4-kiS9qttr9hBibtOxVzkWr"
+    },
+    {
       "id": "direct-result-9812",
       "run_id": "direct-result-9812",
       "time": "2026-12-04T12:25:39.454961Z",
@@ -63,6 +108,15 @@
       "kind": "completed",
       "summary": "deliverable 결과 재조회 확인.",
       "source": "https://drive.google.com/open?id=1iKlA9reiS4keP9Y2r4pG9xqjUWK-341J"
+    },
+    {
+      "id": "AUTO51-D-16368CEDF3DFF37E8A2622E9",
+      "run_id": "AUTO51-D-16368CEDF3DFF37E8A2622E9",
+      "time": "2026-12-04T12:25:39.456063Z",
+      "agent": "ISSUE AUDIT",
+      "kind": "completed",
+      "summary": "TLS 장애 보고서 초안 작성. 원인 진단 기록은 있으나 실제 복구 미확인.",
+      "source": "https://drive.google.com/open?id=1Dg8nj0ZYpen1PWSN6A-nHFP7JKmBwhuR"
     },
     {
       "id": "direct-result-801d",
