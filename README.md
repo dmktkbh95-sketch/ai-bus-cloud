@@ -57,3 +57,7 @@ An approved AI-BUS queue worker can invoke this CLI with an explicit provider al
 write its JSON result to a separate private result queue, carrying the original job ID
 in its own envelope. Drive queue, persistent deduplication, cross-run budget enforcement,
 and deployment are not implemented here. Do not mark a provider connected until a live smoke succeeds.
+
+## Portfolio library (private drafts)
+
+- [Creator Crew 2026 — From Content to Commerce](portfolio/columbia-creator-crew-2026/README.md): redacted case study, experience engineering, and archive handoff. No automatic publication; independent recovery is still unverified.
