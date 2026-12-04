@@ -18,13 +18,16 @@ async function handler(req,res){
  res.setHeader("Cache-Control","private, no-store");res.setHeader("X-Content-Type-Options","nosniff");
  if(req.method!=="GET"){res.setHeader("Allow","GET");return res.status(405).json({status:"method_not_allowed"});}
  const token=process.env.AIBUS_GITHUB_READ_TOKEN;
- if(!token)return res.status(503).json({status:"not_configured"});
+ const fail=(status,upstream_status)=>{console.info("AIBUS_LIVE "+status+(upstream_status?" "+upstream_status:""));return res.status(503).json({status,...(upstream_status?{upstream_status}:{})});};
+ if(!token)return fail("not_configured");
  try{
   const response=await fetch(fixedUrl,{headers:{Authorization:"Bearer "+token,Accept:"application/vnd.github.raw+json","X-GitHub-Api-Version":"2022-11-28"},redirect:"error",signal:AbortSignal.timeout(5000)});
-  if(!response.ok)return res.status(503).json({status:"source_unavailable"});
-  const text=await response.text();if(text.length>200000)throw Error("too large");
-  const events=sanitize(JSON.parse(text));
+  if(!response.ok)return fail("github_read_failed",response.status);
+  const text=await response.text();if(text.length>200000)return fail("source_too_large");
+  let doc;try{doc=JSON.parse(text);if(doc?.encoding==="base64"&&typeof doc.content==="string"){doc=JSON.parse(Buffer.from(doc.content,"base64").toString("utf8"));}}catch{return fail("source_parse_failed");}
+  let events;try{events=sanitize(doc);}catch{return fail("source_validation_failed");}
+  console.info("AIBUS_LIVE connected "+events.length);
   return res.status(200).json({status:"connected",checked_at:new Date().toISOString(),events});
- }catch{return res.status(503).json({status:"source_unavailable"});}
+ }catch{return fail("source_network_failed");}
 }
 module.exports=handler;module.exports.sanitize=sanitize;

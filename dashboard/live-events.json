@@ -38,6 +38,76 @@
       "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47314944502"
     },
     {
+      "id": "DIRECT-20261204-001",
+      "run_id": "DIRECT-20261204-001",
+      "time": "2026-12-04T10:51:36.203665+00:00",
+      "agent": "SYSTEM",
+      "kind": "completed",
+      "title": "노트북 작동 확인",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "DIRECT-20261204-002",
+      "run_id": "DIRECT-20261204-002",
+      "time": "2026-12-04T10:51:43.555321+00:00",
+      "agent": "BUSINESS",
+      "kind": "completed",
+      "title": "GA4 리포트 계산 검산",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "DIRECT-20261204-003",
+      "run_id": "DIRECT-20261204-003",
+      "time": "2026-12-04T10:51:50.032828+00:00",
+      "agent": "SYSTEM",
+      "kind": "completed",
+      "title": "외부 AI 연결 확인",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "DIRECT-20261204-004",
+      "run_id": "DIRECT-20261204-004",
+      "time": "2026-12-04T10:52:00.143144+00:00",
+      "agent": "AI PLAYBOOK",
+      "kind": "blocked",
+      "title": "로컬 AI 답변 검수",
+      "summary": "노트북 작업 차단 · 원인 검수 필요 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-723C4388902BFBF9F01182B1",
+      "run_id": "AUTO51-723C4388902BFBF9F01182B1",
+      "time": "2026-12-04T11:55:38.751322+00:00",
+      "agent": "SYSTEM",
+      "kind": "completed",
+      "title": "노트북 작동 확인",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-OPENAI-META-V6",
+      "run_id": "AUTO51-OPENAI-META-V6",
+      "time": "2026-12-04T11:55:45.855207+00:00",
+      "agent": "SYSTEM",
+      "kind": "completed",
+      "title": "OpenAI 연결 확인",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-49D220C6257551F00E048E62",
+      "run_id": "AUTO51-49D220C6257551F00E048E62",
+      "time": "2026-12-04T12:02:39.640096+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "개발 우선순위 선정",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
       "id": "AUTO51-64A2F62CF753AC15C43F2BFB",
       "run_id": "AUTO51-64A2F62CF753AC15C43F2BFB",
       "time": "2026-12-04T12:02:39.644583Z",
@@ -45,6 +115,36 @@
       "kind": "completed",
       "summary": "초기 원인 분류 결과 저장. 이후 TLS 오류 진단으로 보완.",
       "source": "https://drive.google.com/open?id=1m1XI11iO_EyJdU7TJGx0zK179OESmSZP"
+    },
+    {
+      "id": "AUTO51-A831CBB55002F28A6865EE67",
+      "run_id": "AUTO51-A831CBB55002F28A6865EE67",
+      "time": "2026-12-04T12:02:56.952583+00:00",
+      "agent": "SYSTEM",
+      "kind": "completed",
+      "title": "외부 AI 연결 확인",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-343664043A9EA867947C1858",
+      "run_id": "AUTO51-D-343664043A9EA867947C1858",
+      "time": "2026-12-04T12:05:28.234725+00:00",
+      "agent": "BUSINESS",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-912FBE517DD4691951BC0255",
+      "run_id": "AUTO51-D-912FBE517DD4691951BC0255",
+      "time": "2026-12-04T12:05:28.235609+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
     },
     {
       "id": "AUTO51-66F46E8DCE47633853315625",
@@ -56,6 +156,46 @@
       "source": "https://drive.google.com/open?id=1Z4qumax41M7s639wzflFTSwX8oNU8HDN"
     },
     {
+      "id": "AUTO51-D-8E197F0CC254C9583795A5E2",
+      "run_id": "AUTO51-D-8E197F0CC254C9583795A5E2",
+      "time": "2026-12-04T12:09:42.713369+00:00",
+      "agent": "AI AUTOMATION",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-FEA43F95B1F15BEB2ED2AED2",
+      "run_id": "AUTO51-FEA43F95B1F15BEB2ED2AED2",
+      "time": "2026-12-04T12:09:42.714973+00:00",
+      "agent": "SYSTEM",
+      "kind": "completed",
+      "title": "노트북 작동 확인",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-2FC0238444F273A3D8C2B3C2",
+      "run_id": "AUTO51-2FC0238444F273A3D8C2B3C2",
+      "time": "2026-12-04T12:09:57.211801+00:00",
+      "agent": "SYSTEM",
+      "kind": "completed",
+      "title": "외부 AI 연결 확인",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-A7919C63EF04A0A3A2BACD58",
+      "run_id": "AUTO51-D-A7919C63EF04A0A3A2BACD58",
+      "time": "2026-12-04T12:11:49.486285+00:00",
+      "agent": "SYSTEM",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
       "id": "AUTO51-D-88391730D6CBABFA20990CAF",
       "run_id": "AUTO51-D-88391730D6CBABFA20990CAF",
       "time": "2026-12-04T12:16:38.896511Z",
@@ -63,6 +203,16 @@
       "kind": "completed",
       "summary": "초기 장애 보고서 초안 작성. 이후 TLS 진단 기록으로 보완.",
       "source": "https://drive.google.com/open?id=1In6-qUzFBYZ2m3NE4s0F_UWihTXsTxgL"
+    },
+    {
+      "id": "AUTO51-D-982567E81B7D026467A8DD14",
+      "run_id": "AUTO51-D-982567E81B7D026467A8DD14",
+      "time": "2026-12-04T12:16:38.897390+00:00",
+      "agent": "SYSTEM",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
     },
     {
       "id": "AUTO51-209E9AD938E8BCC1EEF98843",
@@ -74,6 +224,16 @@
       "source": "https://drive.google.com/open?id=1o4Ve8abEvFDmgbRCXiAcWNL8lgb77NeT"
     },
     {
+      "id": "AUTO51-AB99A5EBE748BB276E2C199A",
+      "run_id": "AUTO51-AB99A5EBE748BB276E2C199A",
+      "time": "2026-12-04T12:22:27.241841+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "개발 우선순위 선정",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
       "id": "AUTO51-F5A61D8EA35EB2BA7C454EAB",
       "run_id": "AUTO51-F5A61D8EA35EB2BA7C454EAB",
       "time": "2026-12-04T12:22:27.253050Z",
@@ -83,6 +243,16 @@
       "source": "https://drive.google.com/open?id=1EEfBj_arK4-kiS9qttr9hBibtOxVzkWr"
     },
     {
+      "id": "AUTO51-D-9812D0E49EA33C683F72F1D4",
+      "run_id": "AUTO51-D-9812D0E49EA33C683F72F1D4",
+      "time": "2026-12-04T12:25:39.454961+00:00",
+      "agent": "AI AUTOMATION",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
       "id": "direct-result-9812",
       "run_id": "direct-result-9812",
       "time": "2026-12-04T12:25:39.454961Z",
@@ -90,6 +260,16 @@
       "kind": "completed",
       "summary": "deliverable 결과 재조회 확인.",
       "source": "https://drive.google.com/open?id=1iKlA9reiS4keP9Y2r4pG9xqjUWK-341J"
+    },
+    {
+      "id": "AUTO51-D-E9E6E49E382DCA8758DD777A",
+      "run_id": "AUTO51-D-E9E6E49E382DCA8758DD777A",
+      "time": "2026-12-04T12:25:39.455612+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
     },
     {
       "id": "direct-result-e9e6",
@@ -108,6 +288,16 @@
       "kind": "completed",
       "summary": "TLS 장애 보고서 초안 작성. 원인 진단 기록은 있으나 실제 복구 미확인.",
       "source": "https://drive.google.com/open?id=1Dg8nj0ZYpen1PWSN6A-nHFP7JKmBwhuR"
+    },
+    {
+      "id": "AUTO51-D-801DFA5DF8891FD46029FFF5",
+      "run_id": "AUTO51-D-801DFA5DF8891FD46029FFF5",
+      "time": "2026-12-04T12:27:53.497739+00:00",
+      "agent": "SYSTEM",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
     },
     {
       "id": "direct-result-801d",
@@ -135,6 +325,16 @@
       "kind": "review",
       "summary": "합성 사례 검수: ROAS 10%, 이벤트 20% 응답, 기준 불일치. 기각. 원문 미확인.",
       "source": "https://drive.google.com/open?id=1i7XcwGbbgFNlLtGat1UgqccxnLl7s5r_"
+    },
+    {
+      "id": "AUTO51-659D915B0627DB7DB34F5A8F",
+      "run_id": "AUTO51-659D915B0627DB7DB34F5A8F",
+      "time": "2026-12-04T12:39:37.346038+00:00",
+      "agent": "AI PLAYBOOK",
+      "kind": "blocked",
+      "title": "로컬 AI 계산 정확도 검수",
+      "summary": "노트북 작업 차단 · 원인 검수 필요 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
     },
     {
       "id": "local-verdict-659d",
@@ -209,6 +409,16 @@
       "source": "https://drive.google.com/open?id=1ST2O-pCAfaUNtPnIqBAFzMBoYtoaMGaL"
     },
     {
+      "id": "AUTO51-162FA2C0C18489331316867E",
+      "run_id": "AUTO51-162FA2C0C18489331316867E",
+      "time": "2026-12-04T13:35:37.491639+00:00",
+      "agent": "ISSUE AUDIT",
+      "kind": "completed",
+      "title": "업무가 없는 팀 조사",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
       "id": "direct-heart-133640",
       "run_id": "direct-heart-133640",
       "time": "2026-12-04T13:36:40.048210Z",
@@ -218,6 +428,36 @@
       "source": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
     },
     {
+      "id": "MAC-RELEASE-PRIORITY-20261204-02",
+      "run_id": "MAC-RELEASE-PRIORITY-20261204-02",
+      "time": "2026-12-04T13:37:52.968091+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "개발 우선순위 선정",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "MAC-CONTENT-MARGIN-20261204-02",
+      "run_id": "MAC-CONTENT-MARGIN-20261204-02",
+      "time": "2026-12-04T13:37:52.969317+00:00",
+      "agent": "EDIT STANDARD",
+      "kind": "completed",
+      "title": "광고 수익성 계산 검산",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "MAC-UTM-QA-20261204-02",
+      "run_id": "MAC-UTM-QA-20261204-02",
+      "time": "2026-12-04T13:37:52.970803+00:00",
+      "agent": "PERSONAL DEVELOPMENT",
+      "kind": "completed",
+      "title": "캠페인 태그 오류 검사",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
       "id": "AUTO51-D-B9011220B982F56A87FC596F",
       "run_id": "AUTO51-D-B9011220B982F56A87FC596F",
       "time": "2026-12-04T13:39:48.262952Z",
@@ -225,6 +465,166 @@
       "kind": "review",
       "summary": "실제 수수료·환불·세금·정산 확인 및 무료 미리보기 검증 초안 작성.",
       "source": "https://drive.google.com/open?id=1GFaF_4oguftIi9XmFAAyf3J7ISNSaAQq"
+    },
+    {
+      "id": "AUTO51-D-E961AD1BC793BC619D1E86F5",
+      "run_id": "AUTO51-D-E961AD1BC793BC619D1E86F5",
+      "time": "2026-12-04T13:39:48.263959+00:00",
+      "agent": "CAREER ASSETS",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-B9CFD7C5FF6BEE02898F88F3",
+      "run_id": "AUTO51-D-B9CFD7C5FF6BEE02898F88F3",
+      "time": "2026-12-04T13:39:48.264472+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-3BC91602588DE53E6CDD0735",
+      "run_id": "AUTO51-3BC91602588DE53E6CDD0735",
+      "time": "2026-12-04T13:45:33.180239+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "개발 우선순위 선정",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-E5B648E37087FD87ED133877",
+      "run_id": "AUTO51-D-E5B648E37087FD87ED133877",
+      "time": "2026-12-04T13:45:33.184076+00:00",
+      "agent": "PERSONAL DEVELOPMENT",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-9EE8D63AB8CE86CFFBEDA119",
+      "run_id": "AUTO51-9EE8D63AB8CE86CFFBEDA119",
+      "time": "2026-12-04T13:45:33.198812+00:00",
+      "agent": "ISSUE AUDIT",
+      "kind": "completed",
+      "title": "업무가 없는 팀 조사",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-B173C826B4AE02B22FEE59FB",
+      "run_id": "AUTO51-D-B173C826B4AE02B22FEE59FB",
+      "time": "2026-12-04T13:48:36.974292+00:00",
+      "agent": "BUSINESS",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-1631C1EB408F6DB0C371DC3B",
+      "run_id": "AUTO51-D-1631C1EB408F6DB0C371DC3B",
+      "time": "2026-12-04T13:48:36.975474+00:00",
+      "agent": "AI AUTOMATION",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-DAD38D3F7AF362E586431093",
+      "run_id": "AUTO51-DAD38D3F7AF362E586431093",
+      "time": "2026-12-04T13:48:54.481261+00:00",
+      "agent": "AI PLAYBOOK",
+      "kind": "blocked",
+      "title": "로컬 AI 계산 정확도 검수",
+      "summary": "노트북 작업 차단 · 원인 검수 필요 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-28443409ACDE4B126C7EA975",
+      "run_id": "AUTO51-D-28443409ACDE4B126C7EA975",
+      "time": "2026-12-04T13:51:29.075994+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-A6F5C616F2E5E77036C0A957",
+      "run_id": "AUTO51-A6F5C616F2E5E77036C0A957",
+      "time": "2026-12-04T13:54:54.230807+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "개발 우선순위 선정",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-7162BDD0842E370132A6D425",
+      "run_id": "AUTO51-D-7162BDD0842E370132A6D425",
+      "time": "2026-12-04T13:54:54.232425+00:00",
+      "agent": "EDIT STANDARD",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-5A2B4DCF97E866C35A09F031",
+      "run_id": "AUTO51-5A2B4DCF97E866C35A09F031",
+      "time": "2026-12-04T13:54:54.286900+00:00",
+      "agent": "ISSUE AUDIT",
+      "kind": "completed",
+      "title": "업무가 없는 팀 조사",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-B53D8C17D1FA714EA1542EC3",
+      "run_id": "AUTO51-D-B53D8C17D1FA714EA1542EC3",
+      "time": "2026-12-04T13:55:47.029321+00:00",
+      "agent": "AI AUTOMATION",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-AD7817F6EB8204F40A7CF037",
+      "run_id": "AUTO51-D-AD7817F6EB8204F40A7CF037",
+      "time": "2026-12-04T13:55:47.029691+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-CE284352ACC4F48FEC67FD0F",
+      "run_id": "AUTO51-D-CE284352ACC4F48FEC67FD0F",
+      "time": "2026-12-04T14:04:27.015294+00:00",
+      "agent": "AI AUTOMATION",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-D-3277A84BDCAD7616CB151F36",
+      "run_id": "AUTO51-D-3277A84BDCAD7616CB151F36",
+      "time": "2026-12-04T14:04:27.016127+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "업무 보고서 초안 작성",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
     }
   ]
 }

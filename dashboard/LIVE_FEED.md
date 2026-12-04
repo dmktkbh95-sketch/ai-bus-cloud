@@ -28,3 +28,7 @@ live-feed 브랜치의 dashboard/live-events.json 전용 데이터 경로. Mac�
 
 ### Mac one-time installation
 `mac_live_setup.py --install` runs only on macOS beside publisher source. Requires preexisting personal GitHub CLI authentication and a recognized bridge hash, locks and selftest before local hook patch, retains original backup, no worker restart or API policy changes. Adds start metadata before actual compute, not before registration. Independent launchd publisher reads actual files and verifies remote write readback. Setup is not executed from chat. Vercel env direct owner setup remains necessary. A setup error may leave the local hook or publisher file installed but does not prove launchd or live feed success; inspect before retry. Restore backed-up bridge only while worker idle, and unload publisher using `launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/local.aibus.live-publisher.plist` if required. No raw model output or credentials in telemetry.
+
+
+### 수신 장애 진단
+서버 로그와 응답에 비밀 없는 연결 단계·HTTP 상태·수신 건수만 기록. GitHub raw 또는 base64 응답 지원. 상단에 연결 여부, 조회 및 마지막 원본 이벤트 시각 표시. 배포 시 실제 검증된 라이브 원본을 저장본으로 갱신하되 연결 성공으로 표기하지 않는다.
