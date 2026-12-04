@@ -1,0 +1,28 @@
+name: AI-BUS one-time release design critique
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-review-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: release-design-review-20261204
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest test_free_review -v
+      - name: Independent free release review
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+        run: python release_review.py
