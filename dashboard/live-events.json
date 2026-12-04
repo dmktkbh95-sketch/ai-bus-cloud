@@ -775,6 +775,46 @@
       "title": "업무 보고서 초안 작성",
       "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 반환 검증 미확인",
       "source": ""
+    },
+    {
+      "id": "MAC-PROJECT-CAREER-SPORTS-MARKETING-2026-12-05",
+      "run_id": "MAC-PROJECT-CAREER-SPORTS-MARKETING-2026-12-05",
+      "time": "2026-12-04T20:06:12+00:00",
+      "agent": "CAREER",
+      "kind": "completed",
+      "title": "스포츠·패션 마케팅 공식 공고 4건 조사",
+      "summary": "맥북에서 작업 완료 및 결과 파일 확인",
+      "source": ""
+    },
+    {
+      "id": "MAC-PROJECT-EDIT-STANDARD-SPORTS-HIRING-2026-12-05",
+      "run_id": "MAC-PROJECT-EDIT-STANDARD-SPORTS-HIRING-2026-12-05",
+      "time": "2026-12-04T20:08:49+00:00",
+      "agent": "EDIT STANDARD",
+      "kind": "completed",
+      "title": "스포츠 브랜드 비교 원고와 카드 구성 작성",
+      "summary": "맥북에서 작업 완료 및 결과 파일 확인",
+      "source": ""
+    },
+    {
+      "id": "MAC-PROJECT-GA4-KIT-QA-2026-12-05",
+      "run_id": "MAC-PROJECT-GA4-KIT-QA-2026-12-05",
+      "time": "2026-12-04T20:10:20+00:00",
+      "agent": "BUSINESS",
+      "kind": "completed",
+      "title": "GA4 상품 ZIP의 합성 데이터로 배포 전 검산",
+      "summary": "맥북에서 작업 완료 및 결과 파일 확인",
+      "source": ""
+    },
+    {
+      "id": "MAC-PROJECT-BUSINESS-KIT-V2",
+      "run_id": "MAC-PROJECT-BUSINESS-KIT-V2",
+      "time": "2026-12-04T20:12:15+00:00",
+      "agent": "BUSINESS",
+      "kind": "completed",
+      "title": "GA4 활용 키트 v2 제작 및 입력 오류 안내 개선",
+      "summary": "맥북에서 작업 완료 및 결과 파일 확인",
+      "source": ""
     }
   ]
 }
