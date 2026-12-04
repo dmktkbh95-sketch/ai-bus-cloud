@@ -101,15 +101,6 @@
       "source": "https://drive.google.com/open?id=1iKlA9reiS4keP9Y2r4pG9xqjUWK-341J"
     },
     {
-      "id": "direct-result-1636",
-      "run_id": "direct-result-1636",
-      "time": "2026-12-04T12:25:39.456063Z",
-      "agent": "ISSUE AUDIT",
-      "kind": "completed",
-      "summary": "deliverable 결과 재조회 확인.",
-      "source": "https://drive.google.com/open?id=1iKlA9reiS4keP9Y2r4pG9xqjUWK-341J"
-    },
-    {
       "id": "AUTO51-D-16368CEDF3DFF37E8A2622E9",
       "run_id": "AUTO51-D-16368CEDF3DFF37E8A2622E9",
       "time": "2026-12-04T12:25:39.456063Z",
@@ -171,6 +162,69 @@
       "kind": "heartbeat",
       "summary": "폴링 완료 · attention_required · 신규 0건 · 기존 4건 재사용 · 업로드 실패 0건 · OpenAI 생성 비활성",
       "source": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
+    },
+    {
+      "id": "MAC-REVENUE-20261204-01",
+      "run_id": "MAC-REVENUE-20261204-01",
+      "time": "2026-12-04T13:33:33.575255Z",
+      "agent": "REVENUE",
+      "kind": "completed",
+      "summary": "가정상 건당 7,420원, 10건 74,200원. 실제 판매나 정산 아님.",
+      "source": "https://drive.google.com/open?id=1p66OEPMRt84VNS7-4BKuCTkT0VEK5fyj"
+    },
+    {
+      "id": "MAC-CAREER-ASSETS-20261204-01",
+      "run_id": "MAC-CAREER-ASSETS-20261204-01",
+      "time": "2026-12-04T13:33:33.576095Z",
+      "agent": "CAREER ASSETS",
+      "kind": "review",
+      "summary": "증빙·권한·익명화·링크·지표 정의 5개 확인 필요. 실제 사이트 검수 아님.",
+      "source": "https://drive.google.com/open?id=1h6h7XDKqlPRZula8l1_-KN39B0GJJ3wV"
+    },
+    {
+      "id": "MAC-BUSINESS-20261204-01",
+      "run_id": "MAC-BUSINESS-20261204-01",
+      "time": "2026-12-04T13:33:33.577192Z",
+      "agent": "BUSINESS",
+      "kind": "completed",
+      "summary": "가상 데이터 합산 ROAS 346.67%, 세션당 전환 이벤트 2.92%.",
+      "source": "https://drive.google.com/open?id=1PP9J3WTZIp-FMMyv981iPMbU5J9NH872"
+    },
+    {
+      "id": "AUTO51-97CDC7E71E52D184A3C809E1",
+      "run_id": "AUTO51-97CDC7E71E52D184A3C809E1",
+      "time": "2026-12-04T13:35:37.472809Z",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "summary": "작동 신호 검증, 팀 실행기, API 연결 순으로 선정. 개발 실행은 별도.",
+      "source": "https://drive.google.com/open?id=12Ko2hwlKwEbYuXK05wvQHyrZXm7V4goQ"
+    },
+    {
+      "id": "AUTO51-D-46B5C6F522B3F033D5EF2F2B",
+      "run_id": "AUTO51-D-46B5C6F522B3F033D5EF2F2B",
+      "time": "2026-12-04T13:35:37.475461Z",
+      "agent": "IDEAS",
+      "kind": "review",
+      "summary": "가정 수익을 바탕으로 기존 상품 중복 방지 및 무료 수요 검증 초안 작성.",
+      "source": "https://drive.google.com/open?id=1ST2O-pCAfaUNtPnIqBAFzMBoYtoaMGaL"
+    },
+    {
+      "id": "direct-heart-133640",
+      "run_id": "direct-heart-133640",
+      "time": "2026-12-04T13:36:40.048210Z",
+      "agent": "Mac / Direct",
+      "kind": "heartbeat",
+      "summary": "신규 결과 3건, 업로드 실패 3건, 다음 내부 작업 3건 대기. OpenAI 생성 비활성.",
+      "source": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
+    },
+    {
+      "id": "AUTO51-D-B9011220B982F56A87FC596F",
+      "run_id": "AUTO51-D-B9011220B982F56A87FC596F",
+      "time": "2026-12-04T13:39:48.262952Z",
+      "agent": "REVENUE",
+      "kind": "review",
+      "summary": "실제 수수료·환불·세금·정산 확인 및 무료 미리보기 검증 초안 작성.",
+      "source": "https://drive.google.com/open?id=1GFaF_4oguftIi9XmFAAyf3J7ISNSaAQq"
     }
   ]
 }
