@@ -87,6 +87,8 @@ def publish(exe,events):
     body={"message":"Update verified Mac work events","branch":BRANCH,"sha":r["sha"],"content":base64.b64encode(raw.encode()).decode()}
     z=gh(exe,["-X","PUT",PATH,"--input","-"],json.dumps(body))
     if not z.get("content",{}).get("sha"):raise RuntimeError("write_unconfirmed")
+    check=gh(exe,[PATH+"?ref="+BRANCH]);actual=json.loads(base64.b64decode(check["content"]))
+    if actual!=new:raise RuntimeError("readback_mismatch")
     return True
 def main():
     p=argparse.ArgumentParser();p.add_argument("--watch",action="store_true");p.add_argument("--gh",default=shutil.which("gh"));args=p.parse_args()

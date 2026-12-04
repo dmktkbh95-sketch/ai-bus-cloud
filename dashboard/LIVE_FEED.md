@@ -24,3 +24,7 @@
 
 ## 개인 저장소 라이브 발행 경로
 live-feed 브랜치의 dashboard/live-events.json 전용 데이터 경로. Mac의 기존 .aibus-direct/results 파일에서 실제 작업 ID, 시간, 팀, 상태만 추출하고 허용 목록 한국어 제목으로 변환. 원본 output/회사 자료/키는 발행하지 않는다. Mac publisher는 15초 파일 조회, 변경 시 최대 30초 간격 GitHub CAS 쓰기, 실패 후 5분 후 재시도. 기본은 신규 결과 수신; 실제 시작을 보려면 선택적 로컬 start hook 설치 필요. 미설치 시 현재 업무 실행을 추측하지 않는다. 기존 main CI와 배포를 건드리지 않는 전용 브랜치. Vercel 읽기 전용 토큰 AIBUS_GITHUB_READ_TOKEN은 직접 설정 필요, Mac 기존 gh 인증 및 발행기 설치 필요. 실제 브라우저 수신 검증 전 LIVE 완료 아님. mac_live_publisher.py 및 test_mac_live_publisher.py 참조.
+
+
+### Mac one-time installation
+`mac_live_setup.py --install` runs only on macOS beside publisher source. Requires preexisting personal GitHub CLI authentication and a recognized bridge hash, locks and selftest before local hook patch, retains original backup, no worker restart or API policy changes. Adds start metadata before actual compute, not before registration. Independent launchd publisher reads actual files and verifies remote write readback. Setup is not executed from chat. Vercel env direct owner setup remains necessary. A setup error may leave the local hook or publisher file installed but does not prove launchd or live feed success; inspect before retry. Restore backed-up bridge only while worker idle, and unload publisher using `launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/local.aibus.live-publisher.plist` if required. No raw model output or credentials in telemetry.
