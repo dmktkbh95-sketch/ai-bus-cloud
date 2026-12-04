@@ -246,6 +246,30 @@
       "state": "review",
       "detail": "원본 연결 실패 시 인증된 배포 기록으로 자동 전환하고 30초마다 조회, 원본 재연결은 지수형 지연 적용. 실제 원본 권한과 워커 연결은 미확인.",
       "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/dashboard/LIVE_FEED.md"
+    },
+    {
+      "id": "REV-001",
+      "project": "REVENUE",
+      "title": "첫 결제 실행 보드 및 고객 안내 초안",
+      "state": "done",
+      "detail": "실제 독립 AI 검토 원문과 고객 안내 초안 작성 및 Drive 재조회 확인. 매출 발생은 미확인.",
+      "link": "https://docs.google.com/document/d/1JTFfJwjvuFxUc4wwqIvBCU1PEzL2w98GwMBy3uUJmWU/edit"
+    },
+    {
+      "id": "REV-002",
+      "project": "REVENUE",
+      "title": "기존 상품 판매 상태 및 정산 확인",
+      "state": "waiting",
+      "detail": "판매자 화면의 공개 상태, 가격, 결제·환불·순정산 수치 확인 후 실제 수익 집계.",
+      "link": "https://docs.google.com/document/d/1JTFfJwjvuFxUc4wwqIvBCU1PEzL2w98GwMBy3uUJmWU/edit"
+    },
+    {
+      "id": "REV-003",
+      "project": "REVENUE",
+      "title": "무료 샘플에서 유료 상품 전환 검증",
+      "state": "review",
+      "detail": "72시간 목표: 유효 방문 25명, 첫 결제 1건. 기존 상품 기능 검증과 공개 승인 선행.",
+      "link": "https://docs.google.com/document/d/1JTFfJwjvuFxUc4wwqIvBCU1PEzL2w98GwMBy3uUJmWU/edit"
     }
   ],
   "events": [

@@ -18,6 +18,24 @@
       "kind": "blocked",
       "summary": "큐 조회 성공. 워커 결과 및 작동 신호 없음. 신규 산출물·중앙 문서 갱신 미완료.",
       "source": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+    },
+    {
+      "id": "preview-47314944502-start",
+      "run_id": "47314944502",
+      "time": "2026-12-04T10:20:15Z",
+      "agent": "ChatGPT",
+      "kind": "started",
+      "summary": "합성 데이터 상품 미리보기 독립 검토 실행 시작.",
+      "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47314944502"
+    },
+    {
+      "id": "preview-47314944502-response",
+      "run_id": "47314944502",
+      "time": "2026-12-04T10:20:21.678574Z",
+      "agent": "OpenRouter / NVIDIA Nemotron",
+      "kind": "response",
+      "summary": "무료 모델 실제 답변 수신. HTTP 200, 1,039토큰, 비용 $0. 기록 시각은 호출 시작 기준.",
+      "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47314944502"
     }
   ]
 }
