@@ -34,7 +34,8 @@
           "body": "무료 프리뷰는 합성 데이터임을 명시하고, 행 수와 기능 제한을 명확히 표시해야 합니다.  \n유료 템플릿의 차트가 실제 비즈니스 결과를 보장하지 않으며, 합성 데이터 기반임을 투명하게 밝혀야 합니다.  \n‘검증된 효과’를 암시하거나 실제 결과를 예측한다는 표현은 지원해서는 안 됩니다.",
           "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47314944502"
         }
-      ]
+      ],
+      "team_id": "REVENUE"
     },
     {
       "id": "DISC-RESUME-20261204-01",
@@ -88,7 +89,8 @@
           "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306973942"
         }
       ],
-      "original_project": "MARKETING / BUSINESS"
+      "original_project": "MARKETING / BUSINESS",
+      "team_id": "BUSINESS"
     },
     {
       "id": "EXP-20261204-01",
@@ -132,7 +134,8 @@
           "source": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
         }
       ],
-      "original_project": "INDEPENDENT BUSINESS"
+      "original_project": "INDEPENDENT BUSINESS",
+      "team_id": "BUSINESS"
     },
     {
       "id": "CLOUD-VERIFY-20261204",
@@ -176,7 +179,65 @@
           "source": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
         }
       ],
-      "original_project": "SYSTEM"
+      "original_project": "SYSTEM",
+      "team_id": "SYSTEM"
+    }
+  ],
+  "teams": [
+    {
+      "id": "CAREER",
+      "name": "이직 지원팀",
+      "mission": "공고·지원·면접 준비"
+    },
+    {
+      "id": "CAREER ASSETS",
+      "name": "커리어 개발팀",
+      "mission": "포트폴리오·이력서·역량 개발"
+    },
+    {
+      "id": "BUSINESS",
+      "name": "독립 사업팀",
+      "mission": "상품 제작·사업 검증"
+    },
+    {
+      "id": "REVENUE",
+      "name": "수익화 전담팀",
+      "mission": "실제 결제·순정산 확인"
+    },
+    {
+      "id": "EDIT STANDARD",
+      "name": "콘텐츠팀",
+      "mission": "에딧 스탠다드·콘텐츠 개발"
+    },
+    {
+      "id": "PERSONAL DEVELOPMENT",
+      "name": "개인 개발팀",
+      "mission": "개인 도구·기술 개발"
+    },
+    {
+      "id": "UX/UI",
+      "name": "UX/UI 개선팀",
+      "mission": "디자인·사용성·검수"
+    },
+    {
+      "id": "AI PLAYBOOK",
+      "name": "AI 활용 연구팀",
+      "mission": "AI 활용법·검증"
+    },
+    {
+      "id": "AI AUTOMATION",
+      "name": "AI 자동화 연구팀",
+      "mission": "실행·협업·자동 복구"
+    },
+    {
+      "id": "IDEAS",
+      "name": "신규 아이디어 발굴팀",
+      "mission": "기회 발굴·실험"
+    },
+    {
+      "id": "SYSTEM",
+      "name": "시스템 운영팀",
+      "mission": "연결·보안·인프라"
     }
   ]
 }

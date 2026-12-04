@@ -7,6 +7,10 @@ assert data["version"]==discussion["version"]==1
 assert len({t["id"] for t in data["tasks"]})==len(data["tasks"])
 assert all(t["state"] in ("done","review","waiting","blocked") and t["link"].startswith("https://") for t in data["tasks"])
 assert len({t["id"] for t in discussion["threads"]})==len(discussion["threads"])
+team_ids={x["id"] for x in discussion["teams"]}
+assert len(team_ids)==len(discussion["teams"])
+assert len(team_ids)==11
+assert all(t["team_id"] in team_ids for t in discussion["threads"])
 ids=[m["id"] for t in discussion["threads"] for m in t["messages"]]
 assert len(set(ids))==len(ids)
 for t in discussion["threads"]:
