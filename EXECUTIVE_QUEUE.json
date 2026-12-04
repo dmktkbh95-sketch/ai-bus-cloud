@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "policy": {
+    "incremental_spend_krw": 0,
+    "external_generation": "blocked_until_free_quota_and_no_overage_verified; paid calls require separate approval",
+    "max_new_work_per_cycle": 1,
+    "max_concurrent_projects": 2,
+    "company_data": "excluded",
+    "external_actions": "existing explicit approvals only",
+    "dedup": "stable task IDs; never requeue unresolved work without new evidence"
+  },
+  "source_of_truth": "Existing private Drive task queue for local worker; this file is the separate executive backlog, not an executable command queue.",
+  "tasks": [
+    {
+      "id": "EX-01",
+      "project": "SYSTEM",
+      "state": "blocked",
+      "next": "Verify existing Mac worker health, current approval settings and persistent queue via actual heartbeat/result; do not reinstall or enqueue duplicate existing DIRECT-001 through 004.",
+      "acceptance": "Actual timestamped return and worker health; no invented liveness."
+    },
+    {
+      "id": "EX-02",
+      "project": "SYSTEM",
+      "state": "blocked",
+      "next": "Validate each cloud model endpoint using non-generative metadata only if verified no-charge and supported; generation only after free allowance verified. Existing Gemini daily cap applies.",
+      "acceptance": "Provider-specific HTTP status and model ID; distinguish local and cloud."
+    },
+    {
+      "id": "EX-03",
+      "project": "SYSTEM",
+      "state": "ready",
+      "next": "Reconcile Buddy latest response and Drive direct queue; review one actual returned collaboration with deterministic evidence.",
+      "acceptance": "Record original response link and verdict; no simulated AI speech."
+    },
+    {
+      "id": "EX-04",
+      "project": "SYSTEM",
+      "state": "blocked",
+      "next": "Verify existing authenticated Mac dashboard mobile access and genuine event stream; build on existing dashboard, no public server.",
+      "acceptance": "Authenticated mobile request and real event ID readback; no fabricated status."
+    },
+    {
+      "id": "EX-05",
+      "project": "SYSTEM",
+      "state": "blocked",
+      "next": "Verify actual scheduled Drive round-trip using existing DIRECT jobs and unique result IDs.",
+      "acceptance": "Actual result file, matching ID and timestamp; no duplicate jobs."
+    },
+    {
+      "id": "EX-06",
+      "project": "CAREER",
+      "state": "ready",
+      "next": "Reconcile latest private application tracker and outstanding assessments, then verify one nonduplicate official opening and prepare tailored materials.",
+      "acceptance": "Official link, tracker match, draft only; no application submission."
+    },
+    {
+      "id": "EX-07",
+      "project": "INDEPENDENT BUSINESS",
+      "state": "ready",
+      "next": "Compare existing GA4 sample/UTM tool and profit guard to published product features; prepare nonduplicate private bonus draft.",
+      "acceptance": "Tested synthetic deliverable, no company data and no publication."
+    },
+    {
+      "id": "EX-08",
+      "project": "EDIT STANDARD",
+      "state": "ready",
+      "next": "Read latest existing content pipeline and identify one nonduplicate source-backed draft.",
+      "acceptance": "Private draft with public citations, anonymous; no extra publication."
+    },
+    {
+      "id": "EX-09",
+      "project": "PERSONAL DEVELOPMENT",
+      "state": "ready",
+      "next": "Use offline CI and audit contribution guard; improve existing personal tools only with measurable benefit.",
+      "acceptance": "Actual tested artifact; no secret or external transmission."
+    },
+    {
+      "id": "EX-10",
+      "project": "PLAYBOOK",
+      "state": "ready",
+      "next": "Daily select up to three source-backed public AI workflow candidates; reproduce one zero-cost safe experiment, record date and outcome.",
+      "acceptance": "Verified source URL and evidence of test, not just summary."
+    }
+  ]
+}
