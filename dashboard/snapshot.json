@@ -238,6 +238,14 @@
       "state": "review",
       "detail": "30초 간격 원본 조회 화면과 읽기 전용 연결 코드 작성. 서버 읽기 권한 및 워커 발행 미연결 상태.",
       "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/dashboard/LIVE_FEED.md"
+    },
+    {
+      "id": "LIVE-002",
+      "project": "AI AUTOMATION",
+      "title": "실시간 관제 연결 장애 자동 복구",
+      "state": "review",
+      "detail": "원본 연결 실패 시 인증된 배포 기록으로 자동 전환하고 30초마다 조회, 원본 재연결은 지수형 지연 적용. 실제 원본 권한과 워커 연결은 미확인.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/dashboard/LIVE_FEED.md"
     }
   ],
   "events": [

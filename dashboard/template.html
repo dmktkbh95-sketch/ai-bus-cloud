@@ -34,23 +34,47 @@ function drawLive(){
   list.append(add(el("div",null,"item"),b));
  }
 }
-async function archiveLive(){try{let r=await fetch("./live-events.json",{cache:"no-store",credentials:"same-origin"});if(!r.ok)return;let j=await r.json();if(j.version===1&&Array.isArray(j.events)&&!liveRecords.length){liveRecords=j.events;drawLive()}}catch{}}
+let liveRetryAt=0,liveFailures=0;
+function mergeLive(events){
+ if(!Array.isArray(events)||events.length>100)return false;
+ const m=new Map(liveRecords.map(e=>[e.id,e]));
+ for(const e of events){
+  if(!e||typeof e.id!=="string"||typeof e.agent!=="string"||typeof e.summary!=="string"||!Object.hasOwn(liveKinds,e.kind)||!Number.isFinite(Date.parse(e.time)))return false;
+  m.set(e.id,e)
+ }
+ liveRecords=[...m.values()].sort((a,b)=>Date.parse(a.time)-Date.parse(b.time)).slice(-100);
+ return true
+}
+async function archiveLive(){
+ try{let r=await fetch("./live-events.json",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(8000)});if(!r.ok)return false;let j=await r.json();if(j.version!==1||!mergeLive(j.events))return false;return true}catch{return false}
+}
 async function pollLive(){
  if(liveBusy||document.hidden||route!=="chat"||!liveRequested)return;liveBusy=true;
- try{let r=await fetch("./api/live",{cache:"no-store",credentials:"same-origin"});let j=await r.json();
- if(r.ok&&j.status==="connected"&&Array.isArray(j.events)){
- liveRecords=j.events;liveLast=new Date(j.checked_at).toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul",hour12:false})+" KST 조회";
- liveStatus="원본 저장소 연결 · 30초 간격 조회 (토큰 스트리밍 아님)";
- }else{liveStatus=j.status==="not_configured"?"연결 대기 · 서버 읽기 권한 미설정":"원본 연결 실패 · 마지막 기록 유지";stopLive()}
- }catch{liveStatus="연결 오류 · 마지막 기록 유지";stopLive()}finally{liveBusy=false;drawLive()}
+ let connected=false;
+ try{
+ if(Date.now()>=liveRetryAt){
+ try{
+ let r=await fetch("./api/live",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(8000)}),j=await r.json();
+ if(r.ok&&j.status==="connected"&&mergeLive(j.events)){
+ connected=true;liveFailures=0;liveRetryAt=0;liveLast=new Date(j.checked_at).toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul",hour12:false})+" KST 조회";
+ liveStatus="원본 연결 · 30초 조회 · 실제 이벤트만 표시";
+ }else{liveFailures++;liveRetryAt=Date.now()+(j.status==="not_configured"?900000:Math.min(900000,60000*2**Math.min(liveFailures-1,4)))}
+ }catch{liveFailures++;liveRetryAt=Date.now()+Math.min(900000,60000*2**Math.min(liveFailures-1,4))}
+ }
+ if(!connected){
+ const ok=await archiveLive();
+ liveStatus=ok?"대체 경로 · 배포된 실제 기록 자동 조회 · 원본 연결 대기":"원본 및 대체 경로 일시 실패 · 마지막 실제 기록 유지";
+ if(ok)liveLast=new Date().toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul",hour12:false})+" KST 조회";
+ }
+ }finally{liveBusy=false;drawLive()}
 }
 function stopLive(){liveRequested=false;if(liveTimer){clearInterval(liveTimer);liveTimer=null}let b=$("liveToggle");if(b){b.textContent="실시간 연결 확인";b.setAttribute("aria-pressed","false")}}
 function livePanel(){
  const p=section("실시간 작업 관제"),status=el("p",liveStatus,"muted");status.id="liveState";
  const l=el("div",null,"list");l.id="liveList";l.setAttribute("aria-live","polite");
- const b=btn(liveRequested?"조회 중지":"실시간 연결 확인",()=>{if(liveRequested){stopLive();liveStatus="조회 중지 · 마지막 기록 유지";drawLive()}else{liveRequested=true;b.textContent="조회 중지";b.setAttribute("aria-pressed","true");pollLive();liveTimer=setInterval(pollLive,30000)}},"pill");b.id="liveToggle";b.setAttribute("aria-pressed",String(liveRequested));
+ const b=btn(liveRequested?"조회 중지":"실시간 연결 확인",()=>{if(liveRequested){stopLive();liveStatus="조회 중지 · 마지막 기록 유지";drawLive()}else{liveRetryAt=0;liveRequested=true;b.textContent="조회 중지";b.setAttribute("aria-pressed","true");pollLive();liveTimer=setInterval(pollLive,30000)}},"pill");b.id="liveToggle";b.setAttribute("aria-pressed",String(liveRequested));
  p.append(status,add(el("div",null,"controls"),b,link("https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions","GitHub 실제 실행 로그 ↗","pill")),l,el("div","실제 수신 이벤트만 표시합니다. 저장소 연결과 워커 발행은 별도 검증 대상이며, 활동 중이라는 상태를 추정하지 않습니다.","notice"));
- queueMicrotask(()=>{drawLive();archiveLive()});return p
+ queueMicrotask(()=>{drawLive();if(!liveRequested&&route==="chat"){liveRequested=true;b.textContent="조회 중지";b.setAttribute("aria-pressed","true");pollLive();liveTimer=setInterval(pollLive,30000)}});return p
 }
 
 function chat(){let f=document.createDocumentFragment(),layout=el("div",null,"chatlayout"),rooms=el("div",null,"roomlist"),room=el("section",null,"room");f.append(intro("AI 협업 / 03","AI 채팅","실제 발신·회신, 반론과 결론을 확인하세요."),livePanel(),layout);layout.append(rooms,room);function draw(){let t=discussions.threads.find(x=>x.id===thread)||discussions.threads[0];rooms.replaceChildren();room.replaceChildren();if(!t){room.append(el("div","검증된 메시지가 없습니다.","empty"));return}thread=t.id;for(const x of discussions.threads){let b=btn(null,()=>{thread=x.id;draw()});b.setAttribute("aria-pressed",String(x.id===thread));b.append(el("small",x.project),el("h3",x.title),el("small",x.state));rooms.append(b)}let head=el("div",null,"roomhead"),c=el("div",null,"controls"),a=btn("쉬운 요약",()=>{raw=false;draw()},"pill"),b=btn("원문 및 기록",()=>{raw=true;draw()},"pill");a.setAttribute("aria-pressed",String(!raw));b.setAttribute("aria-pressed",String(raw));c.append(a,b);head.append(el("div",t.project,"eyebrow"),el("h2",t.title),el("small",t.state),add(el("div",null,"decision"),el("div","최종 결론","eyebrow"),el("p",t.decision),link(t.output.link,t.output.title+" ↗")),c);room.append(head);let m=el("div",null,"messages");for(const x of t.messages){let g=x.speaker==="ChatGPT",body=el("div",null,"body");body.append(add(el("div",null,"rowmeta"),el("strong",x.speaker),el("small",x.role)),el("small",x.time),el("div",raw?x.body:x.summary,"bubble"),el("small",raw?kinds[x.kind]:"요약 · "+kinds[x.kind]),link(x.source,"근거 기록 ↗"));m.append(add(el("article",null,"message"+(g?" gpt":"")+(x.kind==="event"?" event":"")),el("div",x.speaker.split(/\s/)[0].slice(0,2).toUpperCase(),"avatar"),body))}room.append(m)}draw();f.append(el("div","기록된 실제 메시지만 표시. 원문 미확인 및 잘린 응답은 구분합니다. 상단 작업 관제와 별개인 과거 AI 대화 기록입니다.","notice"));return f}
