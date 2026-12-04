@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "as_of": "2026-12-04T09:29:30Z",
+  "as_of": "2026-12-04T12:41:23.656859Z",
   "mode": "verified_snapshot",
   "sources": {
     "command_center": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit",
@@ -11,8 +11,8 @@
     "credentials": 4,
     "cloud_metadata_ok": 3,
     "free_review_cost_usd": 0,
-    "live_worker": "unknown",
-    "schedule": "매시간 실행 · 마지막 확인 회차 일부 미완료"
+    "live_worker": "heartbeat received; poll_failed",
+    "schedule": "매시간 예약 활성 · 최근 실행 미완료"
   },
   "providers": [
     {
@@ -54,18 +54,18 @@
     {
       "name": "OpenAI API",
       "role": "선택적 생성 API",
-      "state": "waiting",
-      "detail": "API 키 미등록. ChatGPT 예약 실행은 별도입니다.",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47305576065",
+      "state": "verified",
+      "detail": "NEXT-03 사용자 기기 검증 HTTP 200. 최근 heartbeat 생성 정책 비활성. 실제 생성 및 청구 검증 별도.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/verification/AIBUS-NEXT-03.json",
       "original_role": "Optional",
       "original_detail": "No key configured; ChatGPT scheduling is separate"
     },
     {
-      "name": "Codex / Mac",
+      "name": "Mac / Direct",
       "role": "개발 및 실행",
-      "state": "waiting",
-      "detail": "과거 로컬 검증 기록 있음. 현재 작동 신호는 미확인입니다.",
-      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit",
+      "state": "blocked",
+      "detail": "V6.1 작동 신호 수신. 최신 poll_failed / rclone_failed_3. 상시 정상 가동 아님.",
+      "link": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH",
       "original_role": "Execution",
       "original_detail": "Historical local validation; no current heartbeat"
     }
@@ -166,8 +166,8 @@
       "project": "SYSTEM",
       "title": "맥북 작동 신호 및 Drive 왕복 확인",
       "state": "blocked",
-      "detail": "결과 파일과 작동 신호를 확인하지 못했습니다. 기존 작업을 중복 등록하지 않았습니다.",
-      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit",
+      "detail": "실제 결과 26건(완료 24, 차단 2) 집계 반환. 최신 heartbeat poll_failed / rclone_failed_3. 전체 폴링 안정화 미완료.",
+      "link": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH",
       "original_title": "Mac heartbeat and Drive round trip",
       "original_detail": "No RESULT or heartbeat files observed; existing jobs not duplicated."
     },
@@ -310,9 +310,35 @@
       "state": "review",
       "detail": "기존 개발 백로그 담당자를 제품·버전 개발팀으로 변경. 실제 V4 설치와 전체 기능 검증 전 완료 처리 금지.",
       "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/RELEASE_BACKLOG.json"
+    },
+    {
+      "id": "UX-004",
+      "project": "UX/UI",
+      "title": "관제센터 2.0 · 증빙 중심 운영 화면",
+      "state": "review",
+      "detail": "실제 팀 상태, 모델 검수, 예산과 실제 비용 분리, 최신 장애 및 릴리즈 표시. 배포/인증 브라우저 검수 별도.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/dashboard/UX_BACKLOG.json"
     }
   ],
   "events": [
+    {
+      "time": "21:41 KST",
+      "label": "맥북 V6.1",
+      "detail": "실제 heartbeat 수신 · poll_failed / rclone_failed_3 · OpenAI 생성 정책 비활성",
+      "link": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
+    },
+    {
+      "time": "21:39 KST",
+      "label": "팀 결과 집계",
+      "detail": "완료 24건, 차단 2건. 실제 업무 유형별 기록이며 상시 활성 팀 수는 아님.",
+      "link": "https://drive.google.com/open?id=1WL6TKEAk_XqFD3Ba0aHtu1OgKxPRSx-M"
+    },
+    {
+      "time": "21:39 KST",
+      "label": "로컬 교차 검수",
+      "detail": "두 모델의 수치가 기준과 불일치하여 기각. 외부 생성 0회·보고 비용 0원.",
+      "link": "https://drive.google.com/open?id=1i7XcwGbbgFNlLtGat1UgqccxnLl7s5r_"
+    },
     {
       "time": "09:29:30 UTC",
       "label": "OpenRouter",
@@ -353,5 +379,160 @@
       "original_label": "ChatGPT scheduler",
       "original_detail": "Last recorded run incomplete; no successful autonomous output claimed."
     }
-  ]
+  ],
+  "operations": {
+    "schema": 1,
+    "worker": {
+      "version": "6.1",
+      "status": "blocked",
+      "phase": "poll_failed",
+      "reason": "rclone_failed_3",
+      "time": "2026-12-04T12:41:23.656859Z",
+      "source": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
+    },
+    "teams_as_of": "2026-12-04T12:39:44.387868Z",
+    "teams_source": "https://drive.google.com/open?id=1WL6TKEAk_XqFD3Ba0aHtu1OgKxPRSx-M",
+    "events_source": "https://drive.google.com/open?id=1iKlA9reiS4keP9Y2r4pG9xqjUWK-341J",
+    "team_counts": {
+      "CAREER": {
+        "completed": 0,
+        "blocked": 0
+      },
+      "CAREER ASSETS": {
+        "completed": 0,
+        "blocked": 0
+      },
+      "BUSINESS": {
+        "completed": 2,
+        "blocked": 0
+      },
+      "REVENUE": {
+        "completed": 0,
+        "blocked": 0
+      },
+      "EDIT STANDARD": {
+        "completed": 0,
+        "blocked": 0
+      },
+      "PERSONAL DEVELOPMENT": {
+        "completed": 0,
+        "blocked": 0
+      },
+      "UX/UI": {
+        "completed": 0,
+        "blocked": 0
+      },
+      "AI PLAYBOOK": {
+        "completed": 0,
+        "blocked": 2
+      },
+      "AI AUTOMATION": {
+        "completed": 2,
+        "blocked": 0
+      },
+      "IDEAS": {
+        "completed": 0,
+        "blocked": 0
+      },
+      "SYSTEM": {
+        "completed": 10,
+        "blocked": 0
+      },
+      "ISSUE AUDIT": {
+        "completed": 6,
+        "blocked": 0
+      },
+      "RELEASE": {
+        "completed": 4,
+        "blocked": 0
+      }
+    },
+    "budget": {
+      "monthly": 30000,
+      "daily": 1000,
+      "providers": {
+        "OpenAI": 15000,
+        "Claude": 10000,
+        "Gemini": 5000
+      },
+      "actual_month": null,
+      "actual_day": null,
+      "pilot": "마지막 heartbeat: local_only / OpenAI 정책 비활성",
+      "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/API_BUDGET_POLICY.json"
+    },
+    "review": {
+      "time": "2026-12-04T12:39:37.346038Z",
+      "status": "기각",
+      "reference": {
+        "roas": 320,
+        "event_frequency": 0.08
+      },
+      "models": [
+        {
+          "name": "qwen2.5:0.5b",
+          "roas": 10,
+          "event_rate_percent": 20
+        },
+        {
+          "name": "gemma3:270m",
+          "roas": 10,
+          "event_rate_percent": 20
+        }
+      ],
+      "source": "https://drive.google.com/open?id=1i7XcwGbbgFNlLtGat1UgqccxnLl7s5r_",
+      "local_calls": 2,
+      "external_calls": 0,
+      "cost_krw": 0
+    },
+    "agenda": [
+      {
+        "title": "Drive 전체 폴링 오류 복구",
+        "owner": "시스템 운영팀",
+        "state": "blocked",
+        "detail": "마지막 heartbeat rclone_failed_3. 원인 단정 금지.",
+        "link": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
+      },
+      {
+        "title": "팀별 의미 있는 실행 유형 확대",
+        "owner": "제품·버전 개발팀",
+        "state": "review",
+        "detail": "7개 팀 완료·차단 기록 없음. 실제 업무 유형 및 산출물 필요.",
+        "link": "https://drive.google.com/open?id=1WL6TKEAk_XqFD3Ba0aHtu1OgKxPRSx-M"
+      },
+      {
+        "title": "AI 답변 검수 개선",
+        "owner": "AI 활용 연구팀",
+        "state": "blocked",
+        "detail": "Qwen·Gemma 결과 모두 계산 기준 불일치로 기각.",
+        "link": "https://drive.google.com/open?id=1i7XcwGbbgFNlLtGat1UgqccxnLl7s5r_"
+      },
+      {
+        "title": "유료 생성 및 통합 예산 통제",
+        "owner": "제품·버전 개발팀",
+        "state": "waiting",
+        "detail": "승인 예산은 등록, 합산 청구액 미확인. 마지막 heartbeat 생성 비활성.",
+        "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/API_BUDGET_POLICY.json"
+      }
+    ],
+    "releases": [
+      {
+        "label": "V6.1 / NEXT-03",
+        "state": "done",
+        "detail": "사용자 기기 검증: OpenAI metadata HTTP 200, 시스템 CA 검증 유지.",
+        "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/verification/AIBUS-NEXT-03.json"
+      },
+      {
+        "label": "NEXT-04",
+        "state": "blocked",
+        "detail": "Drive 전체 폴링 및 동기화 복구 검증 필요.",
+        "link": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
+      },
+      {
+        "label": "운영 안정화",
+        "state": "review",
+        "detail": "팀별 실제 업무 완료·모델 응답·비용 통제 및 관제 동기화.",
+        "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/AUTONOMOUS_ROADMAP.md"
+      }
+    ]
+  }
 }

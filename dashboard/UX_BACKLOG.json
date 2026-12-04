@@ -26,6 +26,14 @@
       "title": "모바일·PC 화면 검수",
       "owner": "Codex / ChatGPT",
       "acceptance": "360·390·768·1440px에서 탭, 검색, 상세, 채팅 원문/요약, 링크, 인증 및 가로 넘침 검증"
+    },
+    {
+      "id": "UX-004",
+      "state": "review",
+      "priority": "최우선",
+      "title": "관제센터 2.0 실적·비용·판정 통합",
+      "owner": "UX/UI 개선팀",
+      "acceptance": "실제 Drive 상태와 heartbeat의 시각·출처 표시; 검증 결과와 AI 대화 분리; 실제 비용 미확인 표시; 360/390/768/1440px 및 인증 화면 검증"
     }
   ]
 }
