@@ -22,6 +22,7 @@ jobs:
           node --check /tmp/aibus.js
           python -c 'from pathlib import Path; s=Path("dashboard/chat.html").read_text(); Path("/tmp/aibus-chat.js").write_text(s.split("<script>")[1].split("</script>")[0])'
           node --check /tmp/aibus-chat.js
+          node --test dashboard/api/live.test.cjs
       - uses: actions/upload-artifact@v4
         with:
           name: AI-BUS-dashboard
@@ -30,5 +31,6 @@ jobs:
             dashboard/snapshot.json
             dashboard/chat.html
             dashboard/discussions.json
+            dashboard/live-events.json
           retention-days: 7
       - run: cat dashboard/README.md >> "$GITHUB_STEP_SUMMARY"

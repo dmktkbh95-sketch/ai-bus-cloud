@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "events": [
+    {
+      "id": "scheduler-9e72a6f2-start",
+      "run_id": "9e72a6f2-45bc-8321-8aef-6b2815f63cc9",
+      "time": "2026-12-04T09:55:42.879086Z",
+      "agent": "ChatGPT",
+      "kind": "started",
+      "summary": "예약 실행 시작 기록 확인",
+      "source": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+    },
+    {
+      "id": "scheduler-9e72a6f2-end",
+      "run_id": "9e72a6f2-45bc-8321-8aef-6b2815f63cc9",
+      "time": "2026-12-04T09:55:59.820650Z",
+      "agent": "ChatGPT",
+      "kind": "blocked",
+      "summary": "큐 조회 성공. 워커 결과 및 작동 신호 없음. 신규 산출물·중앙 문서 갱신 미완료.",
+      "source": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+    }
+  ]
+}

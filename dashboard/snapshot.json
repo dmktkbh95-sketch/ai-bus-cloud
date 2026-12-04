@@ -230,6 +230,14 @@
       "state": "done",
       "detail": "기존 근거 기반 후보 5개를 기록하고 비용·실행 가능성·중복 조건을 정리했습니다. 점수는 계획상 가정입니다.",
       "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/OPPORTUNITIES.json"
+    },
+    {
+      "id": "LIVE-001",
+      "project": "AI AUTOMATION",
+      "title": "실시간 실행 이벤트 수신 화면",
+      "state": "review",
+      "detail": "30초 간격 원본 조회 화면과 읽기 전용 연결 코드 작성. 서버 읽기 권한 및 워커 발행 미연결 상태.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/dashboard/LIVE_FEED.md"
     }
   ],
   "events": [
