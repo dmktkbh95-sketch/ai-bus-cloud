@@ -1,6 +1,7 @@
 name: AI-BUS offline CI
 on:
   push:
+    branches-ignore: [live-feed]
   pull_request:
   workflow_dispatch:
 permissions:
