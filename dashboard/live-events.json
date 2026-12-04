@@ -625,6 +625,26 @@
       "title": "업무 보고서 초안 작성",
       "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
       "source": ""
+    },
+    {
+      "id": "MAC-RELEASE-RECOVERY-20261205-01",
+      "run_id": "MAC-RELEASE-RECOVERY-20261205-01",
+      "time": "2026-12-04T15:57:30.615001+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "개발 우선순위 선정",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 반환 검증 미확인",
+      "source": ""
+    },
+    {
+      "id": "MAC-UX-EVIDENCE-20261205-01",
+      "run_id": "MAC-UX-EVIDENCE-20261205-01",
+      "time": "2026-12-04T15:57:30.615443+00:00",
+      "agent": "UX/UI",
+      "kind": "completed",
+      "title": "화면 사용성 점검",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 반환 검증 미확인",
+      "source": ""
     }
   ]
 }
