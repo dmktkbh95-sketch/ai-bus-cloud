@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "as_of": "2026-12-04T12:41:23.656859Z",
+  "as_of": "2026-12-04T12:48:44.023368Z",
   "mode": "verified_snapshot",
   "sources": {
     "command_center": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit",
@@ -11,7 +11,7 @@
     "credentials": 4,
     "cloud_metadata_ok": 3,
     "free_review_cost_usd": 0,
-    "live_worker": "heartbeat received; poll_failed",
+    "live_worker": "poll_finished; attention_required",
     "schedule": "매시간 예약 활성 · 최근 실행 미완료"
   },
   "providers": [
@@ -63,8 +63,8 @@
     {
       "name": "Mac / Direct",
       "role": "개발 및 실행",
-      "state": "blocked",
-      "detail": "V6.1 작동 신호 수신. 최신 poll_failed / rclone_failed_3. 상시 정상 가동 아님.",
+      "state": "review",
+      "detail": "V6.1 21:48:44 폴링 완료, 이전 차단 1건, 신규 결과 0건. 지속 정상 동작은 미확인.",
       "link": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH",
       "original_role": "Execution",
       "original_detail": "Historical local validation; no current heartbeat"
@@ -165,8 +165,8 @@
       "id": "SYS-01",
       "project": "SYSTEM",
       "title": "맥북 작동 신호 및 Drive 왕복 확인",
-      "state": "blocked",
-      "detail": "실제 결과 26건(완료 24, 차단 2) 집계 반환. 최신 heartbeat poll_failed / rclone_failed_3. 전체 폴링 안정화 미완료.",
+      "state": "review",
+      "detail": "21:48:44 폴링 완료. 이전 오류 후 업로드 실패 0건, 기존 결과 4건 재사용. 신규 쓰기·연속 안정성 미검증.",
       "link": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH",
       "original_title": "Mac heartbeat and Drive round trip",
       "original_detail": "No RESULT or heartbeat files observed; existing jobs not duplicated."
@@ -322,6 +322,12 @@
   ],
   "events": [
     {
+      "time": "21:48:44 KST",
+      "label": "Mac / Direct",
+      "detail": "폴링 완료, 기존 4건 재사용, 신규 0건, 업로드 실패 0건, OpenAI 생성 비활성.",
+      "link": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
+    },
+    {
       "time": "21:41 KST",
       "label": "맥북 V6.1",
       "detail": "실제 heartbeat 수신 · poll_failed / rclone_failed_3 · OpenAI 생성 정책 비활성",
@@ -384,10 +390,10 @@
     "schema": 1,
     "worker": {
       "version": "6.1",
-      "status": "blocked",
-      "phase": "poll_failed",
-      "reason": "rclone_failed_3",
-      "time": "2026-12-04T12:41:23.656859Z",
+      "status": "attention_required",
+      "phase": "poll_finished",
+      "reason": "이전 차단 결과 1건 · 이번 업로드 실패 0건 · 신규 결과 0건",
+      "time": "2026-12-04T12:48:44.023368Z",
       "source": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
     },
     "teams_as_of": "2026-12-04T12:39:44.387868Z",
@@ -488,8 +494,8 @@
       {
         "title": "Drive 전체 폴링 오류 복구",
         "owner": "시스템 운영팀",
-        "state": "blocked",
-        "detail": "마지막 heartbeat rclone_failed_3. 원인 단정 금지.",
+        "state": "review",
+        "detail": "이전 rclone_failed_3 이후 21:48:44 폴링 완료. 신규 결과 0건, 기존 결과 4건 재사용, 업로드 실패 0건. 연속 안정성 및 새 파일 쓰기 별도 검증.",
         "link": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
       },
       {
@@ -533,6 +539,12 @@
         "detail": "팀별 실제 업무 완료·모델 응답·비용 통제 및 관제 동기화.",
         "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/AUTONOMOUS_ROADMAP.md"
       }
-    ]
+    ],
+    "openai": {
+      "metadata": "HTTP 200 (NEXT-03 사용자 기기 검증)",
+      "generation": "비활성 · 실제 생성 미확인",
+      "checked_at": "2026-12-04T12:48:44.023368Z",
+      "source": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
+    }
   }
 }

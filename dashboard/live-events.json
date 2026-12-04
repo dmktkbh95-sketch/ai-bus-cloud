@@ -36,6 +36,87 @@
       "kind": "response",
       "summary": "무료 모델 실제 답변 수신. HTTP 200, 1,039토큰, 비용 $0. 기록 시각은 호출 시작 기준.",
       "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47314944502"
+    },
+    {
+      "id": "direct-result-9812",
+      "run_id": "direct-result-9812",
+      "time": "2026-12-04T12:25:39.454961Z",
+      "agent": "AI AUTOMATION",
+      "kind": "completed",
+      "summary": "deliverable 결과 재조회 확인.",
+      "source": "https://drive.google.com/open?id=1iKlA9reiS4keP9Y2r4pG9xqjUWK-341J"
+    },
+    {
+      "id": "direct-result-e9e6",
+      "run_id": "direct-result-e9e6",
+      "time": "2026-12-04T12:25:39.455612Z",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "summary": "deliverable 결과 재조회 확인.",
+      "source": "https://drive.google.com/open?id=1iKlA9reiS4keP9Y2r4pG9xqjUWK-341J"
+    },
+    {
+      "id": "direct-result-1636",
+      "run_id": "direct-result-1636",
+      "time": "2026-12-04T12:25:39.456063Z",
+      "agent": "ISSUE AUDIT",
+      "kind": "completed",
+      "summary": "deliverable 결과 재조회 확인.",
+      "source": "https://drive.google.com/open?id=1iKlA9reiS4keP9Y2r4pG9xqjUWK-341J"
+    },
+    {
+      "id": "direct-result-801d",
+      "run_id": "direct-result-801d",
+      "time": "2026-12-04T12:27:53.497739Z",
+      "agent": "SYSTEM",
+      "kind": "completed",
+      "summary": "deliverable 결과 재조회 확인. 산출물 가치 별도 검증.",
+      "source": "https://drive.google.com/open?id=1iKlA9reiS4keP9Y2r4pG9xqjUWK-341J"
+    },
+    {
+      "id": "local-qwen-659d",
+      "run_id": "local-qwen-659d",
+      "time": "2026-12-04T12:39:35.678365Z",
+      "agent": "Qwen 2.5",
+      "kind": "review",
+      "summary": "합성 사례 검수: ROAS 10%, 이벤트 20% 응답, 기준 320% / 8%와 불일치. 기각. 원문 미확인.",
+      "source": "https://drive.google.com/open?id=1i7XcwGbbgFNlLtGat1UgqccxnLl7s5r_"
+    },
+    {
+      "id": "local-gemma-659d",
+      "run_id": "local-gemma-659d",
+      "time": "2026-12-04T12:39:37.345852Z",
+      "agent": "Gemma 3",
+      "kind": "review",
+      "summary": "합성 사례 검수: ROAS 10%, 이벤트 20% 응답, 기준 불일치. 기각. 원문 미확인.",
+      "source": "https://drive.google.com/open?id=1i7XcwGbbgFNlLtGat1UgqccxnLl7s5r_"
+    },
+    {
+      "id": "local-verdict-659d",
+      "run_id": "local-verdict-659d",
+      "time": "2026-12-04T12:39:37.346038Z",
+      "agent": "AI PLAYBOOK",
+      "kind": "blocked",
+      "summary": "로컬 2회, 외부 0회, 해당 작업 보고 비용 0원. 최종 기각.",
+      "source": "https://drive.google.com/open?id=1i7XcwGbbgFNlLtGat1UgqccxnLl7s5r_"
+    },
+    {
+      "id": "direct-heart-124123",
+      "run_id": "direct-heart-124123",
+      "time": "2026-12-04T12:41:23.656859Z",
+      "agent": "Mac / Direct",
+      "kind": "blocked",
+      "summary": "poll_failed / rclone_failed_3. OpenAI local_only.",
+      "source": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
+    },
+    {
+      "id": "direct-heart-124844",
+      "run_id": "direct-heart-124844",
+      "time": "2026-12-04T12:48:44.023368Z",
+      "agent": "Mac / Direct",
+      "kind": "heartbeat",
+      "summary": "폴링 완료 · attention_required · 신규 0건 · 기존 4건 재사용 · 업로드 실패 0건 · OpenAI 생성 비활성",
+      "source": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
     }
   ]
 }
