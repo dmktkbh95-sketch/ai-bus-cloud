@@ -214,6 +214,22 @@
       "state": "waiting",
       "detail": "실제 인증 브라우저에서 탭, 검색, 채팅, 상세 화면 및 화면 폭별 동작을 검수해야 합니다.",
       "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/dashboard/UX_BACKLOG.json"
+    },
+    {
+      "id": "AUTO-001",
+      "project": "AI AUTOMATION",
+      "title": "자동화 연구팀 운영 기준 및 후보 선택기",
+      "state": "review",
+      "detail": "실행 누락 개선을 우선 후보로 선정하는 오프라인 선택기와 테스트 코드 작성. 실제 예약 실행 복구는 별도 검증.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/opportunity_selector.py"
+    },
+    {
+      "id": "IDEA-001",
+      "project": "IDEAS",
+      "title": "신규 아이디어 발굴팀 후보 백로그",
+      "state": "done",
+      "detail": "기존 근거 기반 후보 5개를 기록하고 비용·실행 가능성·중복 조건을 정리했습니다. 점수는 계획상 가정입니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/OPPORTUNITIES.json"
     }
   ],
   "events": [

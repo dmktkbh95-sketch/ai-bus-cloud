@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "description": "초기 후보의 평가 점수는 ChatGPT의 계획상 가정이며 실측 성과가 아님. 기존 과제를 재활용하고 신규 외부 호출 없이 순위를 산출한다.",
+  "items": [
+    {
+      "id": "I-001",
+      "title": "예약 실행 결과 누락 감지",
+      "team": "AI 자동화 연구팀",
+      "state": "ready",
+      "impact": 5,
+      "confidence": 5,
+      "urgency": 5,
+      "effort": 2,
+      "cost_krw": 0,
+      "external_action": false,
+      "dependency_ready": true,
+      "evidence": "마지막 자동화 결과에서 큐 확인·산출물·중앙 문서 갱신 누락",
+      "next": "실행 결과에 증빙 링크와 상태를 요구하는 검수 규칙 적용"
+    },
+    {
+      "id": "I-002",
+      "title": "GA4 무료 도구와 유료 상품 차이 검수",
+      "team": "신규 아이디어 발굴팀",
+      "state": "ready",
+      "impact": 5,
+      "confidence": 3,
+      "urgency": 4,
+      "effort": 3,
+      "cost_krw": 0,
+      "external_action": false,
+      "dependency_ready": true,
+      "evidence": "기존 UTM QA 도구와 상품 초안 존재",
+      "next": "실제 상품 기능과 중복 없는 무료 진입 기능 비교; 공개 금지"
+    },
+    {
+      "id": "I-003",
+      "title": "모바일 UI 검색·탭 회귀 테스트",
+      "team": "UX/UI 개선팀",
+      "state": "ready",
+      "impact": 4,
+      "confidence": 4,
+      "urgency": 4,
+      "effort": 2,
+      "cost_krw": 0,
+      "external_action": false,
+      "dependency_ready": false,
+      "evidence": "실제 인증 모바일 렌더링 미검증",
+      "next": "기존 UX-003 검증 환경 확보 후 진행"
+    },
+    {
+      "id": "I-004",
+      "title": "이직 지원 중복 방지 및 우선순위 정리",
+      "team": "신규 아이디어 발굴팀",
+      "state": "ready",
+      "impact": 5,
+      "confidence": 4,
+      "urgency": 4,
+      "effort": 3,
+      "cost_krw": 0,
+      "external_action": false,
+      "dependency_ready": true,
+      "evidence": "기존 지원 트래커와 후보 평가 필요",
+      "next": "기존 EX-06 재사용; 제출 없이 후보 검증"
+    },
+    {
+      "id": "I-005",
+      "title": "추가 유료 AI 모델 도입",
+      "team": "AI 자동화 연구팀",
+      "state": "blocked",
+      "impact": 3,
+      "confidence": 2,
+      "urgency": 1,
+      "effort": 2,
+      "cost_krw": null,
+      "external_action": false,
+      "dependency_ready": false,
+      "evidence": "비용 및 초과 과금 불명확",
+      "next": "무료 대체 도구 우선; 비용 승인 전 실행 금지"
+    }
+  ]
+}

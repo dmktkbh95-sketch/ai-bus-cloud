@@ -80,6 +80,20 @@
       "state": "ready",
       "next": "Daily select up to three source-backed public AI workflow candidates; reproduce one zero-cost safe experiment, record date and outcome.",
       "acceptance": "Verified source URL and evidence of test, not just summary."
+    },
+    {
+      "id": "EX-11",
+      "project": "AI AUTOMATION",
+      "state": "ready",
+      "next": "기존 예약 실행 누락을 우선 복구하고 산출물·검수 링크·기록 재조회 기준으로 완료 판정.",
+      "acceptance": "실제 작업 결과와 Drive 재조회 기록; 중복 등록·가짜 성공 금지."
+    },
+    {
+      "id": "EX-12",
+      "project": "IDEAS",
+      "state": "ready",
+      "next": "OPPORTUNITIES.json에서 기존 과제와 대조하고 비용 0원·선행조건 충족 후보 한 개를 선정해 실제 산출물 작성.",
+      "acceptance": "후보 근거, 선택 이유, 검수 가능한 실제 결과물; 게시나 지원 제출 금지."
     }
   ]
 }
