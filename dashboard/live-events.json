@@ -655,6 +655,36 @@
       "title": "OpenAI 연결 확인",
       "summary": "노트북 작업 차단 · 원인 검수 필요 · Drive 과거 반환 검증 기록 있음",
       "source": ""
+    },
+    {
+      "id": "MAC-UTM-FIX-20261205-01",
+      "run_id": "MAC-UTM-FIX-20261205-01",
+      "time": "2026-12-04T15:59:54.380312+00:00",
+      "agent": "PERSONAL DEVELOPMENT",
+      "kind": "completed",
+      "title": "캠페인 태그 오류 검사",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 반환 검증 미확인",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-7AF9582B7E9E0C21D65F0C1A",
+      "run_id": "AUTO51-7AF9582B7E9E0C21D65F0C1A",
+      "time": "2026-12-04T15:59:54.380848+00:00",
+      "agent": "RELEASE",
+      "kind": "completed",
+      "title": "개발 우선순위 선정",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 반환 검증 미확인",
+      "source": ""
+    },
+    {
+      "id": "AUTO51-03265A9E8147C154DB0C5010",
+      "run_id": "AUTO51-03265A9E8147C154DB0C5010",
+      "time": "2026-12-04T15:59:54.411693+00:00",
+      "agent": "ISSUE AUDIT",
+      "kind": "completed",
+      "title": "업무가 없는 팀 조사",
+      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 반환 검증 미확인",
+      "source": ""
     }
   ]
 }
