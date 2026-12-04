@@ -496,28 +496,40 @@
         "owner": "시스템 운영팀",
         "state": "review",
         "detail": "이전 rclone_failed_3 이후 21:48:44 폴링 완료. 신규 결과 0건, 기존 결과 4건 재사용, 업로드 실패 0건. 연속 안정성 및 새 파일 쓰기 별도 검증.",
-        "link": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
+        "link": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH",
+        "problem": "Drive 폴링이 간헐적으로 실패한다.",
+        "agenda": "폴링 오류 원인을 분류하고 백오프·신규 결과 왕복을 검증한다.",
+        "priority": "P0"
       },
       {
         "title": "팀별 의미 있는 실행 유형 확대",
         "owner": "제품·버전 개발팀",
         "state": "review",
         "detail": "7개 팀 완료·차단 기록 없음. 실제 업무 유형 및 산출물 필요.",
-        "link": "https://drive.google.com/open?id=1WL6TKEAk_XqFD3Ba0aHtu1OgKxPRSx-M"
+        "link": "https://drive.google.com/open?id=1WL6TKEAk_XqFD3Ba0aHtu1OgKxPRSx-M",
+        "problem": "7개 팀에서 완료·차단 업무 기록이 없다.",
+        "agenda": "팀마다 실제 가치가 있는 과제를 배정하고 성과를 검증한다.",
+        "priority": "P1"
       },
       {
         "title": "AI 답변 검수 개선",
         "owner": "AI 활용 연구팀",
         "state": "blocked",
         "detail": "Qwen·Gemma 결과 모두 계산 기준 불일치로 기각.",
-        "link": "https://drive.google.com/open?id=1i7XcwGbbgFNlLtGat1UgqccxnLl7s5r_"
+        "link": "https://drive.google.com/open?id=1i7XcwGbbgFNlLtGat1UgqccxnLl7s5r_",
+        "problem": "Qwen·Gemma 계산값이 정답과 다르다.",
+        "agenda": "계산 기준 검수와 모델 선택을 개선하고 재검증한다.",
+        "priority": "P1"
       },
       {
         "title": "유료 생성 및 통합 예산 통제",
         "owner": "제품·버전 개발팀",
         "state": "waiting",
         "detail": "승인 예산은 등록, 합산 청구액 미확인. 마지막 heartbeat 생성 비활성.",
-        "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/API_BUDGET_POLICY.json"
+        "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/API_BUDGET_POLICY.json",
+        "problem": "OpenAI 인증은 정상이나 생성은 비활성이고 합산 비용이 미확인이다.",
+        "agenda": "통합 예산 차단 검증 후 실제 생성 1건을 수행한다.",
+        "priority": "P0"
       }
     ],
     "releases": [
