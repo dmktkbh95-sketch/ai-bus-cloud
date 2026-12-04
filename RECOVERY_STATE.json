@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "last_run": {
+    "id": "c75c98d6-11ec-8321-80e3-b60afa421315",
+    "time": "2026-12-04T10:38:08.695223Z",
+    "artifact_verified": false,
+    "readback_verified": false,
+    "worker_result": false,
+    "heartbeat": false,
+    "source": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+  },
+  "incidents": [
+    {
+      "id": "INC-RETURN-001",
+      "signature": "worker_return_missing",
+      "owner": "AI AUTOMATION",
+      "status": "blocked",
+      "attempts": 2,
+      "dependency": "actual_worker_return",
+      "source": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+    }
+  ],
+  "active_task_ids": [],
+  "completed_task_ids": [],
+  "policy": {
+    "max_new_per_cycle": 1,
+    "max_active": 2,
+    "incremental_spend_krw": 0
+  },
+  "candidates": [
+    {
+      "id": "REC-01",
+      "team": "AI AUTOMATION",
+      "action": "audit_recovery",
+      "title": "실행 누락 원인 및 복구 경로 검수",
+      "priority": 100,
+      "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/recovery_engine.py",
+      "dependency": "cloud",
+      "cost_krw": 0
+    },
+    {
+      "id": "REC-02",
+      "team": "CAREER ASSETS",
+      "action": "check_evidence",
+      "title": "기존 포트폴리오 사례 증빙 대조",
+      "priority": 90,
+      "source": "https://docs.google.com/document/d/1cxkhFH9NVVQ8rzauWlp6iohTTYwIfHdtHRuZ1KaQ10M/edit",
+      "dependency": "cloud",
+      "cost_krw": 0
+    },
+    {
+      "id": "REC-03",
+      "team": "CAREER",
+      "action": "check_evidence",
+      "title": "기존 지원 초안과 지원 이력 대조",
+      "priority": 85,
+      "source": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit",
+      "dependency": "cloud",
+      "cost_krw": 0
+    },
+    {
+      "id": "REC-04",
+      "team": "EDIT STANDARD",
+      "action": "check_evidence",
+      "title": "기존 콘텐츠 원고 검수 및 중복 방지",
+      "priority": 80,
+      "source": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit",
+      "dependency": "cloud",
+      "cost_krw": 0
+    },
+    {
+      "id": "REC-05",
+      "team": "UX/UI",
+      "action": "validate_dashboard",
+      "title": "팀별 채팅방 구조와 근거 링크 검수",
+      "priority": 80,
+      "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/tree/main/dashboard",
+      "dependency": "cloud",
+      "cost_krw": 0
+    },
+    {
+      "id": "REC-06",
+      "team": "PERSONAL DEVELOPMENT",
+      "action": "check_evidence",
+      "title": "기존 개인 개발 산출물 검수",
+      "priority": 75,
+      "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/tree/main",
+      "dependency": "cloud",
+      "cost_krw": 0
+    },
+    {
+      "id": "REC-07",
+      "team": "AI PLAYBOOK",
+      "action": "check_evidence",
+      "title": "실제 검증된 AI 활용법 정리",
+      "priority": 70,
+      "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/tree/main/playbook",
+      "dependency": "cloud",
+      "cost_krw": 0
+    },
+    {
+      "id": "REC-08",
+      "team": "IDEAS",
+      "action": "check_evidence",
+      "title": "기존 신규 기회 후보 중복 검수",
+      "priority": 65,
+      "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/OPPORTUNITIES.json",
+      "dependency": "cloud",
+      "cost_krw": 0
+    }
+  ]
+}

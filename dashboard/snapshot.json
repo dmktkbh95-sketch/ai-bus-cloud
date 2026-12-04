@@ -286,6 +286,14 @@
       "state": "review",
       "detail": "11개 팀별 실제 안건 및 응답 분류, 미수신 팀은 대기 표시. 예약 실행 및 상시 워커는 구분.",
       "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/dashboard/TEAM_ROOMS.md"
+    },
+    {
+      "id": "RECOVERY-001",
+      "project": "AI AUTOMATION",
+      "title": "미완료 실행 자동 진단 및 대체 업무 선정",
+      "state": "review",
+      "detail": "실제 누락 회차와 8개 무응답 팀을 입력으로 복구 엔진 작성. 실패 원인과 해결 과제, 작업 상한, 증빙 판정 적용. 실제 무인 실행 및 독립 AI 검수는 별도.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/recovery_engine.py"
     }
   ],
   "events": [
