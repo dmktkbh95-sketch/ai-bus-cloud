@@ -51,3 +51,7 @@ No public web server. Download the HTML artifact and open locally; private web h
 ## Discussion room
 
 [AI discussion room](chat.html) · [Verified message archive](discussions.json). Original responses, summaries, truncated outputs and system events are distinguished. No live inference or fabricated messages. Refresh reloads the deployed archive, not a live API.
+
+## V3 unified app
+
+[Open unified authenticated app](https://ai-bus-executive-control.vercel.app). One responsive interface with Home, Work, AI Chat, Outputs and System. Legacy chat.html renders the same app with the chat tab selected. Snapshot refresh every 60 seconds when visible; no real-time worker or automatic deployment claims. No offline caching of personal records.
