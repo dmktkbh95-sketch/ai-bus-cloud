@@ -1,9 +1,9 @@
-name: AI-BUS manual provider smoke
+name: AI-BUS manual provider smoke (metadata only)
 on:
   workflow_dispatch:
     inputs:
       provider:
-        description: One provider (may incur API charges)
+        description: Provider metadata inspection only (generation disabled)
         type: choice
         required: true
         options:
@@ -17,25 +17,13 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Test one provider
-        env:
-          SELECTED: ${{ inputs.provider }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
-          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
-          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
-        run: |
-          printf 'Reply with exactly AI-BUS-OK.' | python ai_bus.py --live --providers "$SELECTED" --max-tokens 256 > smoke.json
-          python -c 'import json; r=json.load(open("smoke.json"))["results"][0]; print({k:r.get(k) for k in ("provider","model","ok","elapsed_ms","usage")}); assert r["ok"]'
+      - name: Check fail-closed runner policy offline
+        run: python -m unittest test_ai_bus.BusTests.test_default_transport_is_blocked -v
+      - name: Explain gate
+        run: echo 'Paid generation is blocked until canonical executor and verified billing are active; no model secrets exposed.'

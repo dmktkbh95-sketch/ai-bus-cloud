@@ -53,6 +53,13 @@ class BusTests(unittest.TestCase):
             return {"choices": [{"message": {"content": "GROQ-fake-key"}}]}
         self.assertEqual(ai_bus.call("groq", "test", env=self.env, transport=echo)["text"], "[REDACTED]")
 
+    def test_default_transport_is_blocked(self):
+        for p in ai_bus.PROVIDERS:
+            result = ai_bus.call(p, "test", env=self.env)
+            self.assertEqual(result["error"], "direct_live_disabled_use_budgeted_pilot")
+            self.assertFalse(result["ok"])
+        self.assertEqual(self.calls, [])
+
     def test_bounds(self):
         for kwargs in [{"cap": 2049}, {"timeout": 0}]:
             with self.assertRaises(ValueError):

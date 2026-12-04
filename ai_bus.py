@@ -103,6 +103,8 @@ def call(provider, prompt, cap=512, timeout=40, env=os.environ, transport=post):
     try:
         if not key or not model:
             result["error"] = "missing_key_or_model"
+        elif transport is post:
+            result["error"] = "direct_live_disabled_use_budgeted_pilot"
         else:
             url, headers, body = request_parts(provider, key, model, prompt, cap)
             data = transport(url, headers, body, timeout)
@@ -157,7 +159,7 @@ def run(prompt, providers, cap=512, timeout=40, judge=None, env=os.environ, tran
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--status", action="store_true")
-    parser.add_argument("--live", action="store_true", help="Explicitly allow billable API calls")
+    parser.add_argument("--live", action="store_true", help="Legacy flag; direct live calls are disabled pending verified budget activation")
     parser.add_argument("--providers", nargs="+", choices=PROVIDERS)
     parser.add_argument("--judge", choices=PROVIDERS)
     parser.add_argument("--max-tokens", type=int, default=512)
