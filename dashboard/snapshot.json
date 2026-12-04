@@ -557,6 +557,115 @@
       "generation": "비활성 · 실제 생성 미확인",
       "checked_at": "2026-12-04T12:48:44.023368Z",
       "source": "https://drive.google.com/open?id=1_7LKXWfJGP9nbNRFHB5FWo13E8cxkOaH"
+    },
+    "team_activity": {
+      "ISSUE AUDIT": [
+        {
+          "id": "AUTO51-D-16368CEDF3DFF37E8A2622E9",
+          "time": "2026-12-04T12:25:39.456063Z",
+          "problem": "Gemini·Claude·Groq·OpenRouter의 인증서 검증 오류",
+          "agenda": "시스템 시간 및 신뢰 CA 설정 검증 요청",
+          "result": "TLS 장애 보고서 초안 작성. 원인 진단 기록은 있으나 실제 복구 미확인.",
+          "state": "review",
+          "link": "https://drive.google.com/open?id=1Dg8nj0ZYpen1PWSN6A-nHFP7JKmBwhuR",
+          "kind": "맥북 실제 결과",
+          "work_completed": true
+        },
+        {
+          "id": "AUTO51-F5A61D8EA35EB2BA7C454EAB",
+          "time": "2026-12-04T12:22:27.253050Z",
+          "problem": "7개 팀에 완료·차단 기록이 없고 외부 API 4개 접근 실패",
+          "agenda": "실제 업무 유형 배정 및 메타데이터 접근 진단",
+          "result": "팀별 큐 감사 및 3개 안건 생성: API 접근, 팀 커버리지, 차단 결과 검수.",
+          "state": "done",
+          "link": "https://drive.google.com/open?id=1EEfBj_arK4-kiS9qttr9hBibtOxVzkWr",
+          "kind": "맥북 실제 결과",
+          "work_completed": true
+        },
+        {
+          "id": "AUTO51-209E9AD938E8BCC1EEF98843",
+          "time": "2026-12-04T12:16:38.906671Z",
+          "problem": "외부 API 4개 메타데이터 접속 실패",
+          "agenda": "시스템 시간·신뢰 CA 설정 점검, TLS 검증 유지",
+          "result": "실제 오류 유형 TLS certificate로 분류. 생성 및 복구 미확인.",
+          "state": "review",
+          "link": "https://drive.google.com/open?id=1o4Ve8abEvFDmgbRCXiAcWNL8lgb77NeT",
+          "kind": "맥북 실제 결과",
+          "work_completed": true
+        },
+        {
+          "id": "AUTO51-D-88391730D6CBABFA20990CAF",
+          "time": "2026-12-04T12:16:38.896511Z",
+          "problem": "외부 API 네트워크 오류의 원인이 미분류 상태",
+          "agenda": "오류 유형을 구체화하고 증빙을 확보한다.",
+          "result": "초기 장애 보고서 초안 작성. 이후 TLS 진단 기록으로 보완.",
+          "state": "review",
+          "link": "https://drive.google.com/open?id=1In6-qUzFBYZ2m3NE4s0F_UWihTXsTxgL",
+          "kind": "맥북 실제 결과",
+          "work_completed": true
+        },
+        {
+          "id": "AUTO51-66F46E8DCE47633853315625",
+          "time": "2026-12-04T12:05:28.238010Z",
+          "problem": "당시 8개 팀에 완료·차단 기록 없음",
+          "agenda": "업무 유형 확대 및 차단 기록 검토",
+          "result": "초기 큐 감사 완료. 이후 7개 팀 공백으로 갱신됨.",
+          "state": "done",
+          "link": "https://drive.google.com/open?id=1Z4qumax41M7s639wzflFTSwX8oNU8HDN",
+          "kind": "맥북 실제 결과",
+          "work_completed": true
+        },
+        {
+          "id": "AUTO51-64A2F62CF753AC15C43F2BFB",
+          "time": "2026-12-04T12:02:39.644583Z",
+          "problem": "외부 API 4개 메타데이터 연결 실패, 오류 원인 미분류",
+          "agenda": "메타데이터 진단을 한 차례 개선해 수행",
+          "result": "초기 원인 분류 결과 저장. 이후 TLS 오류 진단으로 보완.",
+          "state": "review",
+          "link": "https://drive.google.com/open?id=1m1XI11iO_EyJdU7TJGx0zK179OESmSZP",
+          "kind": "맥북 실제 결과",
+          "work_completed": true
+        }
+      ],
+      "REVENUE": [
+        {
+          "id": "AUTO-REVENUE-FIRST-SALE-GATE-20261204",
+          "time": "2026-12-04",
+          "problem": "실제 결제·정산 정보 미확인",
+          "agenda": "미확인 값과 0원을 구분하는 결제·정산 검수",
+          "result": "첫 결제 검수 도구 작성 및 오프라인 CI 통과. 실제 구매·정산은 별도 확인.",
+          "state": "done",
+          "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47341326842",
+          "kind": "클라우드 코드·검수",
+          "work_completed": true
+        }
+      ],
+      "RELEASE": [
+        {
+          "id": "PAID-GATE-1c2b4fa",
+          "time": "2026-12-04",
+          "problem": "예산 원장과 일반 API 실행 경로가 분리되어 있음",
+          "agenda": "실제 호출 전에 예산 예약 및 미정산 호출 차단",
+          "result": "일반 실행 경로 차단 및 제한형 예약 함수 테스트 통과. 맥 설치·실제 호출 미완료.",
+          "state": "review",
+          "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47341786054",
+          "kind": "클라우드 코드·검수",
+          "work_completed": true
+        }
+      ],
+      "AI PLAYBOOK": [
+        {
+          "id": "AUTO51-659D915B0627DB7DB34F5A8F",
+          "time": "2026-12-04T12:39:37.346038Z",
+          "problem": "로컬 AI의 합성 사례 계산 정확도 미검증",
+          "agenda": "Qwen·Gemma 답변을 정답과 대조",
+          "result": "두 모델 모두 ROAS 10%·이벤트 20% 반환, 기준 320%·8%와 불일치해 기각.",
+          "state": "blocked",
+          "link": "https://drive.google.com/open?id=1i7XcwGbbgFNlLtGat1UgqccxnLl7s5r_",
+          "kind": "맥북 실제 모델 검수",
+          "work_completed": false
+        }
+      ]
     }
   }
 }
