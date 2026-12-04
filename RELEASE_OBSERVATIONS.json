@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "observations": [
+    {
+      "id": "MAC-RETURN-001",
+      "source": "https://drive.google.com/open?id=1CkSgGlot1iTAc63roXW2tGJd-P3Y_ADu",
+      "fact": "health result received",
+      "verified": true
+    },
+    {
+      "id": "MAC-RETURN-002",
+      "source": "https://drive.google.com/open?id=1NLX6gIa94AnCYSCQ-BR8frZOIO3bmXQg",
+      "fact": "synthetic GA4 result received",
+      "verified": true
+    },
+    {
+      "id": "MAC-RETURN-003",
+      "source": "https://drive.google.com/open?id=13pv-C8Zio570V55BSP5rHbPHCaZ98-qY",
+      "fact": "four providers metadata_unreachable, generation_calls=0",
+      "verified": true
+    }
+  ],
+  "notes": "2026-12-04 latest verified result files; no heartbeat returned in most recent folder listing. Historic evidence is not proof of current liveness."
+}

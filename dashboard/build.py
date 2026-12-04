@@ -9,7 +9,8 @@ assert all(t["state"] in ("done","review","waiting","blocked") and t["link"].sta
 assert len({t["id"] for t in discussion["threads"]})==len(discussion["threads"])
 team_ids={x["id"] for x in discussion["teams"]}
 assert len(team_ids)==len(discussion["teams"])
-assert len(team_ids)==11
+assert len(team_ids)==13
+assert sorted(x for g in discussion['groups'] for x in g['teams'])==sorted(team_ids)
 assert all(t["team_id"] in team_ids for t in discussion["threads"])
 ids=[m["id"] for t in discussion["threads"] for m in t["messages"]]
 assert len(set(ids))==len(ids)

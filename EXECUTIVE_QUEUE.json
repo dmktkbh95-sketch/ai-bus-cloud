@@ -3,11 +3,12 @@
   "policy": {
     "incremental_spend_krw": 0,
     "external_generation": "blocked_until_free_quota_and_no_overage_verified; paid calls require separate approval",
-    "max_new_work_per_cycle": 1,
-    "max_concurrent_projects": 2,
+    "max_new_work_per_cycle": 3,
+    "max_concurrent_projects": 3,
     "company_data": "excluded",
     "external_actions": "existing explicit approvals only",
-    "dedup": "stable task IDs; never requeue unresolved work without new evidence"
+    "dedup": "stable task IDs; never requeue unresolved work without new evidence",
+    "concurrency_scope": "independent internal jobs only; external calls, shared writes, release and approval gates remain serialized"
   },
   "source_of_truth": "Existing private Drive task queue for local worker; this file is the separate executive backlog, not an executable command queue.",
   "tasks": [
@@ -101,6 +102,20 @@
       "state": "ready",
       "next": "기존 독립 사업팀과 중복 방지, 실제 판매 상태 및 기존 상품 기능 대조, 첫 결제 실행 보드 갱신.",
       "acceptance": "실제 판매자 화면 확인 및 검수 가능한 산출물. 결제·매출 미확인 시 미확인으로 표기."
+    },
+    {
+      "id": "EX-14",
+      "project": "ISSUE AUDIT",
+      "state": "ready",
+      "next": "최신 실제 증빙으로 장애·미완료·업무 공백을 스캔하여 agenda_engine.py로 기존 릴리즈 항목에 연결.",
+      "acceptance": "고유 안건, 원인 증빙, 담당자, 해결 조건, 중복 검수"
+    },
+    {
+      "id": "EX-15",
+      "project": "RELEASE",
+      "state": "ready",
+      "next": "RELEASE_BACKLOG의 우선순위 상위 실행 가능한 개발 항목을 구현·검수하고 실제 환경 반영을 확인.",
+      "acceptance": "코드·회귀 테스트·실제 맥 설치 또는 운영 배포 증빙, 롤백 경로"
     }
   ]
 }

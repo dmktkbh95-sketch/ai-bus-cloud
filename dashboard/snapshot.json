@@ -294,6 +294,22 @@
       "state": "review",
       "detail": "실제 누락 회차와 8개 무응답 팀을 입력으로 복구 엔진 작성. 실패 원인과 해결 과제, 작업 상한, 증빙 판정 적용. 실제 무인 실행 및 독립 AI 검수는 별도.",
       "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/recovery_engine.py"
+    },
+    {
+      "id": "ORG-001",
+      "project": "ISSUE AUDIT",
+      "title": "증빙 기반 문제 탐지 및 아젠다 자동 생성",
+      "state": "review",
+      "detail": "실제 미수신 상태와 8개 기존 팀 업무 공백을 감지하고 기존 릴리즈 안건으로 연결. 자동 테스트와 실제 운영 반영 확인 필요.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/agenda_engine.py"
+    },
+    {
+      "id": "REL-TEAM-001",
+      "project": "RELEASE",
+      "title": "Direct V4 개발 및 릴리즈 책임",
+      "state": "review",
+      "detail": "기존 개발 백로그 담당자를 제품·버전 개발팀으로 변경. 실제 V4 설치와 전체 기능 검증 전 완료 처리 금지.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/RELEASE_BACKLOG.json"
     }
   ],
   "events": [

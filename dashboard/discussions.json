@@ -238,6 +238,55 @@
       "id": "SYSTEM",
       "name": "시스템 운영팀",
       "mission": "연결·보안·인프라"
+    },
+    {
+      "id": "ISSUE AUDIT",
+      "name": "문제 발굴·아젠다팀",
+      "mission": "실제 장애·미완료·품질 문제 탐지, 증빙과 해결 조건을 갖춘 안건 등록"
+    },
+    {
+      "id": "RELEASE",
+      "name": "제품·버전 개발팀",
+      "mission": "우선순위에 따른 구현, 회귀 테스트, 단계적 릴리즈 및 롤백 검증"
+    }
+  ],
+  "groups": [
+    {
+      "id": "GOV",
+      "name": "전략·운영 본부",
+      "teams": [
+        "ISSUE AUDIT",
+        "IDEAS",
+        "AI PLAYBOOK"
+      ]
+    },
+    {
+      "id": "ENG",
+      "name": "기술 개발 본부",
+      "teams": [
+        "RELEASE",
+        "AI AUTOMATION",
+        "SYSTEM",
+        "UX/UI",
+        "PERSONAL DEVELOPMENT"
+      ]
+    },
+    {
+      "id": "GROWTH",
+      "name": "사업·성장 본부",
+      "teams": [
+        "BUSINESS",
+        "REVENUE",
+        "EDIT STANDARD"
+      ]
+    },
+    {
+      "id": "CAREER",
+      "name": "커리어 본부",
+      "teams": [
+        "CAREER",
+        "CAREER ASSETS"
+      ]
     }
   ]
 }
