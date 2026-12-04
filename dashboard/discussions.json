@@ -6,11 +6,11 @@
     {
       "id": "DISC-RESUME-20261204-01",
       "title": "ROAS가 올라도 광고비를 늘려야 할까?",
-      "project": "MARKETING / BUSINESS",
+      "project": "마케팅 · 독립 사업",
       "state": "결론 및 산출물 확보",
       "decision": "ROAS만으로 예산 증액 금지. 동일 공헌이익률 50%가 손익 비교의 분기점이며 추가 예산의 인과효과를 별도로 검증한다.",
       "output": {
-        "title": "Contribution Profit Guard · 검증 코드",
+        "title": "광고 공헌이익 검증 프로그램",
         "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/contribution_guard.py"
       },
       "messages": [
@@ -54,12 +54,13 @@
           "body": "HTTP 200 / 508 tokens / reported USD 0 / finish_reason=length. 유효 발언 없음. 의견을 생성하거나 반복 호출하지 않음.",
           "source": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306973942"
         }
-      ]
+      ],
+      "original_project": "MARKETING / BUSINESS"
     },
     {
       "id": "EXP-20261204-01",
       "title": "무료 GA4 샘플이 구매로 이어질까?",
-      "project": "INDEPENDENT BUSINESS",
+      "project": "독립 사업",
       "state": "실험안 확정 · 게시 대기",
       "decision": "25명 유효 방문을 초기 실험 목표로 유지. 무료판과 유료판 차이를 명확히 하고, 실제 판매 기능 확인 후 공개. 표본 부족이면 판단 보류.",
       "output": {
@@ -97,12 +98,13 @@
           "body": "90% 및 20% 가정은 근거 미확인. 무료와 유료의 차이를 명시하고 유효 방문·클릭·구매를 분리 측정. 25명 미만이면 판단 보류. 실제 유료판 기능 대조 후 공개.",
           "source": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
         }
-      ]
+      ],
+      "original_project": "INDEPENDENT BUSINESS"
     },
     {
       "id": "CLOUD-VERIFY-20261204",
       "title": "멀티 AI 연결 및 자율 운영 검증",
-      "project": "SYSTEM",
+      "project": "시스템",
       "state": "일부 차단",
       "decision": "세 제공자의 인증은 확인. Groq 403 및 맥 heartbeat·Drive 예약 왕복은 미검증 또는 차단으로 유지한다.",
       "output": {
@@ -140,7 +142,8 @@
           "body": "실행 원문이 없는 AI의 발언을 생성하지 않음. 기존 작업 큐의 결과 파일 및 heartbeat 미확인.",
           "source": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
         }
-      ]
+      ],
+      "original_project": "SYSTEM"
     }
   ]
 }

@@ -12,180 +12,250 @@
     "cloud_metadata_ok": 3,
     "free_review_cost_usd": 0,
     "live_worker": "unknown",
-    "schedule": "hourly; last run incomplete"
+    "schedule": "매시간 실행 · 마지막 확인 회차 일부 미완료"
   },
   "providers": [
     {
       "name": "Claude",
-      "role": "Critical review",
+      "role": "비판적 검토",
       "state": "verified",
-      "detail": "Cloud metadata HTTP 200; generation not tested here",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988"
+      "detail": "클라우드 인증 HTTP 200. 이 환경에서 생성 응답은 미검증입니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988",
+      "original_role": "Critical review",
+      "original_detail": "Cloud metadata HTTP 200; generation not tested here"
     },
     {
       "name": "Gemini",
-      "role": "Research / analysis",
+      "role": "리서치 및 데이터 분석",
       "state": "verified",
-      "detail": "Cloud metadata HTTP 200; local generation reported by Buddy",
-      "link": "https://drive.google.com/open?id=1TKaq3Rxbhe97Of5ma2oi8c1_rUa3YmPh"
+      "detail": "클라우드 인증 HTTP 200. 로컬 생성 응답은 버디의 회신으로 확인했습니다.",
+      "link": "https://drive.google.com/open?id=1TKaq3Rxbhe97Of5ma2oi8c1_rUa3YmPh",
+      "original_role": "Research / analysis",
+      "original_detail": "Cloud metadata HTTP 200; local generation reported by Buddy"
     },
     {
       "name": "Groq",
-      "role": "Classification",
+      "role": "빠른 분류",
       "state": "blocked",
-      "detail": "Cloud metadata HTTP 403",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988"
+      "detail": "클라우드 인증 HTTP 403으로 접근이 차단됐습니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988",
+      "original_role": "Classification",
+      "original_detail": "Cloud metadata HTTP 403"
     },
     {
       "name": "OpenRouter",
-      "role": "Free routing",
+      "role": "무료 모델 라우팅",
       "state": "blocked",
-      "detail": "Cloud HTTP 200; one generation exhausted token cap, no review text. Reported USD 0.",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306973942"
+      "detail": "HTTP 200. 생성 호출에서 토큰 한도에 도달해 유효한 검토문 없음. 보고 비용 0달러.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306973942",
+      "original_role": "Free routing",
+      "original_detail": "Cloud HTTP 200; one generation exhausted token cap, no review text. Reported USD 0."
     },
     {
       "name": "OpenAI API",
-      "role": "Optional",
+      "role": "선택적 생성 API",
       "state": "waiting",
-      "detail": "No key configured; ChatGPT scheduling is separate",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47305576065"
+      "detail": "API 키 미등록. ChatGPT 예약 실행은 별도입니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47305576065",
+      "original_role": "Optional",
+      "original_detail": "No key configured; ChatGPT scheduling is separate"
     },
     {
       "name": "Codex / Mac",
-      "role": "Execution",
+      "role": "개발 및 실행",
       "state": "waiting",
-      "detail": "Historical local validation; no current heartbeat",
-      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+      "detail": "과거 로컬 검증 기록 있음. 현재 작동 신호는 미확인입니다.",
+      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit",
+      "original_role": "Execution",
+      "original_detail": "Historical local validation; no current heartbeat"
     }
   ],
   "tasks": [
     {
       "id": "CAR-01",
       "project": "CAREER",
-      "title": "Application tracker deduplication",
+      "title": "지원 이력 중복 확인",
       "state": "done",
-      "detail": "119 tracker rows checked in prior report; not 119 unique applications.",
-      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit"
+      "detail": "기존 보고에서 지원 트래커 119개 행을 검토했습니다. 고유 지원 건수 119건을 의미하지 않습니다.",
+      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit",
+      "original_title": "Application tracker deduplication",
+      "original_detail": "119 tracker rows checked in prior report; not 119 unique applications."
     },
     {
       "id": "CAR-02",
       "project": "CAREER",
-      "title": "F&F application and interview draft",
+      "title": "F&F 지원서 및 면접 답변 작성",
       "state": "review",
-      "detail": "Draft exists; official listing status not reverified; no application submitted.",
-      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit"
+      "detail": "초안 작성 완료. 공식 공고의 현재 상태 재확인 및 실제 지원은 미완료입니다.",
+      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit",
+      "original_title": "F&F application and interview draft",
+      "original_detail": "Draft exists; official listing status not reverified; no application submitted."
     },
     {
       "id": "CAR-03",
       "project": "CAREER",
-      "title": "P&G assessment preparation",
+      "title": "P&G 온라인 평가 준비",
       "state": "waiting",
-      "detail": "Invitation documented; candidate must complete assessment personally.",
-      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit"
+      "detail": "평가 초대 확인. 실제 평가는 지원자가 직접 응시해야 합니다.",
+      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit",
+      "original_title": "P&G assessment preparation",
+      "original_detail": "Invitation documented; candidate must complete assessment personally."
     },
     {
       "id": "BUS-01",
       "project": "BUSINESS",
-      "title": "GA4 synthetic sample and UTM QA checker",
+      "title": "GA4 가상 샘플 및 UTM 오류 점검 도구",
       "state": "review",
-      "detail": "Prior report records 8 JS assertion groups; product integration and publishing not verified.",
-      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit"
+      "detail": "기존 보고에 자바스크립트 테스트 8개 그룹 통과 기록이 있습니다. 상품 통합 및 공개 여부는 미검증입니다.",
+      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit",
+      "original_title": "GA4 synthetic sample and UTM QA checker",
+      "original_detail": "Prior report records 8 JS assertion groups; product integration and publishing not verified."
     },
     {
       "id": "BUS-02",
       "project": "BUSINESS",
-      "title": "Contribution Profit Guard",
+      "title": "광고 공헌이익 검증 프로그램",
       "state": "done",
-      "detail": "Committed; offline tests passed; optional product feature, not published.",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/contribution_guard.py"
+      "detail": "코드 반영 및 오프라인 테스트 통과. 상품 부가 기능 후보이며 아직 공개하지 않았습니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/contribution_guard.py",
+      "original_title": "Contribution Profit Guard",
+      "original_detail": "Committed; offline tests passed; optional product feature, not published."
     },
     {
       "id": "EDIT-01",
       "project": "EDIT STANDARD",
-      "title": "ROAS vs growth carousel",
+      "title": "ROAS와 매출 성장 비교 콘텐츠",
       "state": "review",
-      "detail": "Six-slide copy prepared; design and publication not verified.",
-      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit"
+      "detail": "6장 분량 원고 작성 완료. 디자인 및 게시 여부는 미검증입니다.",
+      "link": "https://docs.google.com/document/d/1v42QEl5Jc8AiFbu8BIU5TfiNMT9-g-7prL4yB_wtufI/edit",
+      "original_title": "ROAS vs growth carousel",
+      "original_detail": "Six-slide copy prepared; design and publication not verified."
     },
     {
       "id": "DEV-01",
       "project": "PERSONAL DEVELOPMENT",
-      "title": "Cloud provider metadata verification",
+      "title": "클라우드 AI 인증 및 모델 확인",
       "state": "done",
-      "detail": "Three HTTP 200; Groq 403; no generation calls in metadata check.",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988"
+      "detail": "3개 API HTTP 200, Groq HTTP 403. 이 검증에서는 생성 API 호출을 하지 않았습니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988",
+      "original_title": "Cloud provider metadata verification",
+      "original_detail": "Three HTTP 200; Groq 403; no generation calls in metadata check."
     },
     {
       "id": "DEV-02",
       "project": "PERSONAL DEVELOPMENT",
-      "title": "OpenRouter independent review",
+      "title": "OpenRouter 독립 교차 검수",
       "state": "blocked",
-      "detail": "HTTP 200; finish=length; 508 tokens, USD 0; no usable answer; no retry.",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306973942"
+      "detail": "HTTP 200, 508토큰, 보고 비용 0달러. 출력 한도 도달로 유효한 답변 없음. 재시도하지 않았습니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306973942",
+      "original_title": "OpenRouter independent review",
+      "original_detail": "HTTP 200; finish=length; 508 tokens, USD 0; no usable answer; no retry."
     },
     {
       "id": "PLAY-01",
       "project": "AI PLAYBOOK",
-      "title": "Contribution margin & verification gates",
+      "title": "공헌이익 계산 및 검증 절차 정리",
       "state": "done",
-      "detail": "Deterministic calculation and cloud metadata gate recorded.",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/tree/main/playbook"
+      "detail": "결정론적 계산 방법과 클라우드 인증 검증 절차를 기록했습니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/tree/main/playbook",
+      "original_title": "Contribution margin & verification gates",
+      "original_detail": "Deterministic calculation and cloud metadata gate recorded."
     },
     {
       "id": "SYS-01",
       "project": "SYSTEM",
-      "title": "Mac heartbeat and Drive round trip",
+      "title": "맥북 작동 신호 및 Drive 왕복 확인",
       "state": "blocked",
-      "detail": "No RESULT or heartbeat files observed; existing jobs not duplicated.",
-      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+      "detail": "결과 파일과 작동 신호를 확인하지 못했습니다. 기존 작업을 중복 등록하지 않았습니다.",
+      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit",
+      "original_title": "Mac heartbeat and Drive round trip",
+      "original_detail": "No RESULT or heartbeat files observed; existing jobs not duplicated."
     },
     {
       "id": "SYS-02",
       "project": "SYSTEM",
-      "title": "Authenticated mobile dashboard",
+      "title": "인증형 모바일 통합 대시보드",
       "state": "review",
-      "detail": "Responsive private snapshot built; authenticated web serving and phone access not verified.",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/tree/main/dashboard"
+      "detail": "V3 통합 앱 배포 READY 및 전체 인증 보호 설정 확인. 실제 휴대폰 접속과 화면 검수는 미완료입니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/tree/main/dashboard",
+      "original_title": "Authenticated mobile dashboard",
+      "original_detail": "Responsive private snapshot built; authenticated web serving and phone access not verified."
     },
     {
       "id": "SYS-03",
       "project": "SYSTEM",
-      "title": "Executive scheduling",
+      "title": "AI-BUS 자율 운영 예약 실행",
       "state": "review",
-      "detail": "Enabled hourly; latest recorded run did not complete tasks.",
-      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+      "detail": "매시간 자동 실행 활성 상태. 마지막 확인 실행에서 일부 업무가 미완료였습니다.",
+      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit",
+      "original_title": "Executive scheduling",
+      "original_detail": "Enabled hourly; latest recorded run did not complete tasks."
+    },
+    {
+      "id": "UX-001",
+      "project": "UX/UI",
+      "title": "모바일 협업 문서 바로가기 및 한국어 표기",
+      "state": "review",
+      "detail": "업무명·설명·역할·시스템 로그 한국어로 변경하고 모바일 시스템 탭에 협업 문서 링크를 추가했습니다. 코드 및 배포 검증 대상입니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/dashboard/UX_TEAM.md"
+    },
+    {
+      "id": "UX-002",
+      "project": "UX/UI",
+      "title": "데이터 갱신 시 검색 및 읽기 상태 보존",
+      "state": "review",
+      "detail": "입력 중 자동 갱신에 따른 화면 재생성을 미루도록 수정했습니다. 실제 브라우저 동작 검수는 남았습니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/dashboard/UX_BACKLOG.json"
+    },
+    {
+      "id": "UX-003",
+      "project": "UX/UI",
+      "title": "모바일·PC 화면 및 접근성 검수",
+      "state": "waiting",
+      "detail": "실제 인증 브라우저에서 탭, 검색, 채팅, 상세 화면 및 화면 폭별 동작을 검수해야 합니다.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/dashboard/UX_BACKLOG.json"
     }
   ],
   "events": [
     {
       "time": "09:29:30 UTC",
       "label": "OpenRouter",
-      "detail": "Actual HTTP 200, 508 tokens, $0; empty usable answer, finish length.",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306973942"
+      "detail": "실제 HTTP 200, 508토큰, 보고 비용 0달러. 출력 한도 도달로 유효한 응답 없음.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306973942",
+      "original_label": "OpenRouter",
+      "original_detail": "Actual HTTP 200, 508 tokens, $0; empty usable answer, finish length."
     },
     {
       "time": "2026-12-04",
-      "label": "Cloud metadata",
-      "detail": "Claude, Gemini, OpenRouter 200; Groq 403.",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988"
+      "label": "클라우드 인증 검사",
+      "detail": "Claude·Gemini·OpenRouter HTTP 200, Groq HTTP 403.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732988",
+      "original_label": "Cloud metadata",
+      "original_detail": "Claude, Gemini, OpenRouter 200; Groq 403."
     },
     {
       "time": "2026-12-04",
-      "label": "Offline CI",
-      "detail": "Tests passed for contribution guard and metadata gate.",
-      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732998"
+      "label": "오프라인 코드 테스트",
+      "detail": "공헌이익 검증 및 클라우드 인증 검사 테스트 통과.",
+      "link": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/actions/runs/47306732998",
+      "original_label": "Offline CI",
+      "original_detail": "Tests passed for contribution guard and metadata gate."
     },
     {
       "time": "17:48 KST",
-      "label": "Gemini / Buddy",
-      "detail": "Actual synthetic case response reported; subsequent deterministic contribution calculation produced.",
-      "link": "https://drive.google.com/open?id=1TKaq3Rxbhe97Of5ma2oi8c1_rUa3YmPh"
+      "label": "Gemini / 버디",
+      "detail": "실제 가상 사례 응답이 보고되었고 공헌이익 검증 계산을 제작했습니다.",
+      "link": "https://drive.google.com/open?id=1TKaq3Rxbhe97Of5ma2oi8c1_rUa3YmPh",
+      "original_label": "Gemini / Buddy",
+      "original_detail": "Actual synthetic case response reported; subsequent deterministic contribution calculation produced."
     },
     {
       "time": "17:06 KST",
-      "label": "ChatGPT scheduler",
-      "detail": "Last recorded run incomplete; no successful autonomous output claimed.",
-      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit"
+      "label": "ChatGPT 예약 실행",
+      "detail": "직전 확인 실행에서 일부 업무가 누락됐습니다. 자율 산출물 생성 성공으로 표시하지 않습니다.",
+      "link": "https://docs.google.com/document/d/1ImJgL34LzL1FqM4KviOM6i6GzIeoxQerT73jj2Q1iEA/edit",
+      "original_label": "ChatGPT scheduler",
+      "original_detail": "Last recorded run incomplete; no successful autonomous output claimed."
     }
   ]
 }
