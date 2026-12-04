@@ -645,6 +645,16 @@
       "title": "화면 사용성 점검",
       "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 반환 검증 미확인",
       "source": ""
+    },
+    {
+      "id": "MAC-OPENAI-METADATA-20261205-01",
+      "run_id": "MAC-OPENAI-METADATA-20261205-01",
+      "time": "2026-12-04T15:57:43.613947+00:00",
+      "agent": "SYSTEM",
+      "kind": "blocked",
+      "title": "OpenAI 연결 확인",
+      "summary": "노트북 작업 차단 · 원인 검수 필요 · Drive 과거 반환 검증 기록 있음",
+      "source": ""
     }
   ]
 }
