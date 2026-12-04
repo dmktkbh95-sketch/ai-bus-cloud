@@ -552,9 +552,9 @@
       "time": "2026-12-04T13:51:29.075994+00:00",
       "agent": "RELEASE",
       "kind": "completed",
-      "title": "업무 보고서 초안 작성",
-      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
-      "source": ""
+      "title": "개발 계획 검수용 초안",
+      "summary": "개발 후보 3개 우선순위와 차단 2개 기록을 정리한 초안.",
+      "source": "https://drive.google.com/open?id=1VEn1r7Zbb2Sl9RCCbBNFTy6ZD0tNPePF"
     },
     {
       "id": "AUTO51-A6F5C616F2E5E77036C0A957",
@@ -562,9 +562,9 @@
       "time": "2026-12-04T13:54:54.230807+00:00",
       "agent": "RELEASE",
       "kind": "completed",
-      "title": "개발 우선순위 선정",
-      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
-      "source": ""
+      "title": "개발 후보 우선순위 평가",
+      "summary": "개발 후보 3개 점수 29·27·25, 선행조건 미충족 2개. 가정 기반 계획 점수.",
+      "source": "https://drive.google.com/open?id=1U7qmHukOEm8LuxLR0XlnXpp4hhAb2Go7"
     },
     {
       "id": "AUTO51-D-7162BDD0842E370132A6D425",
@@ -572,9 +572,9 @@
       "time": "2026-12-04T13:54:54.232425+00:00",
       "agent": "EDIT STANDARD",
       "kind": "completed",
-      "title": "업무 보고서 초안 작성",
-      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
-      "source": ""
+      "title": "광고비 증가와 공헌이익 비교 콘텐츠 초안",
+      "summary": "가상 사례 공헌이익 168,000원 → 170,000원(+2,000원). 실제 상업 성과 아님.",
+      "source": "https://drive.google.com/open?id=1h3LiWXlLT0Ymh8iGnCTngOe_XgE7k7P"
     },
     {
       "id": "AUTO51-5A2B4DCF97E866C35A09F031",
@@ -582,9 +582,9 @@
       "time": "2026-12-04T13:54:54.286900+00:00",
       "agent": "ISSUE AUDIT",
       "kind": "completed",
-      "title": "업무가 없는 팀 조사",
-      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
-      "source": ""
+      "title": "업무 실적 없는 팀 2곳 확인",
+      "summary": "이직 지원팀·UX/UI팀의 완료 및 차단 기록이 모두 0건. AI 활용 연구팀 차단 3건.",
+      "source": "https://drive.google.com/open?id=1UwQafeXkmoUH-HWXBCzf5CAUkGSNP2ui"
     },
     {
       "id": "AUTO51-D-B53D8C17D1FA714EA1542EC3",
@@ -592,9 +592,9 @@
       "time": "2026-12-04T13:55:47.029321+00:00",
       "agent": "AI AUTOMATION",
       "kind": "completed",
-      "title": "업무 보고서 초안 작성",
-      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
-      "source": ""
+      "title": "미배정 팀 조사 보고서 작성",
+      "summary": "당시 5개 팀에 실적 공백, 4개 외부 AI 접속 문제를 기록한 운영 초안.",
+      "source": "https://drive.google.com/open?id=1_IRjl4BUv1LZhlj3SaR_i7GI2TniNMM4"
     },
     {
       "id": "AUTO51-D-AD7817F6EB8204F40A7CF037",
@@ -602,9 +602,9 @@
       "time": "2026-12-04T13:55:47.029691+00:00",
       "agent": "RELEASE",
       "kind": "completed",
-      "title": "업무 보고서 초안 작성",
-      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
-      "source": ""
+      "title": "라이브 연결·맥북 복구 개발 계획",
+      "summary": "수신 인증 및 큐 안정성 각 28점, 예산 통제 설치 27점. 당시 OpenAI 및 발행기 선행조건 미충족.",
+      "source": "https://drive.google.com/open?id=1lJUBY0-6vXBR0L91Hwy4dRz-P2GxW80s"
     },
     {
       "id": "AUTO51-D-CE284352ACC4F48FEC67FD0F",
@@ -612,9 +612,9 @@
       "time": "2026-12-04T14:04:27.015294+00:00",
       "agent": "AI AUTOMATION",
       "kind": "completed",
-      "title": "업무 보고서 초안 작성",
-      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
-      "source": ""
+      "title": "팀별 업무 공백 및 운영 개선 보고서",
+      "summary": "이직 지원팀·UX/UI팀의 완료 실적 없음, 로컬 AI 검수 3건 차단을 기록한 초안.",
+      "source": "https://drive.google.com/open?id=1LxqoENQB6--fbx_m_UT98yU8T6utbK7I"
     },
     {
       "id": "AUTO51-D-3277A84BDCAD7616CB151F36",
@@ -622,9 +622,9 @@
       "time": "2026-12-04T14:04:27.016127+00:00",
       "agent": "RELEASE",
       "kind": "completed",
-      "title": "업무 보고서 초안 작성",
-      "summary": "노트북 결과 생성 확인 · 품질 검수 별도 · Drive 과거 반환 검증 기록 있음",
-      "source": ""
+      "title": "개발 우선순위 보고서 작성",
+      "summary": "기존 개발 후보 3개 우선순위 및 선행조건 2개를 문서화. 실제 개발 실행은 아님.",
+      "source": "https://drive.google.com/open?id=1Et_cfF12MpzdwgupyVKq8sTy5fTDz4iK"
     }
   ]
 }
