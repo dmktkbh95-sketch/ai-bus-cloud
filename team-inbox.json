@@ -2,6 +2,24 @@
   "schema": "aibus-team-inbox-v1",
   "items": [
     {
+      "kind": "pricing",
+      "source": "USER-REVENUE-FIRST-SALE-20261205",
+      "inputs": {
+        "prices": [
+          9900,
+          14900
+        ],
+        "fee_bps": 2000,
+        "variable_cost": 500,
+        "fixed_cost": 0,
+        "targets": [
+          7420,
+          74200,
+          300000
+        ]
+      }
+    },
+    {
       "kind": "career",
       "source": "BUDDY-CYCLE1-20261205",
       "inputs": {
