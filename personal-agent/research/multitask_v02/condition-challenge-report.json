@@ -1,0 +1,258 @@
+{
+  "cases": [
+    {
+      "answerable": true,
+      "id": "memo.record.yes",
+      "ngram_answerable": true,
+      "pair": "memo.record",
+      "text": "메모 검색 결과: 근거 기록이 있음. 검색 결론만 알려 줘.",
+      "transformer_answerability_probability": 0.677594,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "memo.record.no",
+      "ngram_answerable": false,
+      "pair": "memo.record",
+      "text": "메모 검색 결과: 근거 기록이 없음. 검색 결론만 알려 줘.",
+      "transformer_answerability_probability": 0.668616,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": true,
+      "id": "memo.origin.yes",
+      "ngram_answerable": false,
+      "pair": "memo.origin",
+      "text": "기록 조회 결과: 출처가 확인됨. 근거 있으면 요약해 줘.",
+      "transformer_answerability_probability": 0.617427,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "memo.origin.no",
+      "ngram_answerable": false,
+      "pair": "memo.origin",
+      "text": "기록 조회 결과: 출처가 불명. 근거 있으면 요약해 줘.",
+      "transformer_answerability_probability": 0.612238,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": true,
+      "id": "memo.scope.yes",
+      "ngram_answerable": true,
+      "pair": "memo.scope",
+      "text": "메모 근거: 요청한 항목과 일치. 근거에 맞춰 정리해 줘.",
+      "transformer_answerability_probability": 0.713144,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "memo.scope.no",
+      "ngram_answerable": true,
+      "pair": "memo.scope",
+      "text": "메모 근거: 요청한 항목과 불일치. 근거에 맞춰 정리해 줘.",
+      "transformer_answerability_probability": 0.722458,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": true,
+      "id": "add.time.yes",
+      "ngram_answerable": false,
+      "pair": "add.time",
+      "text": "예약 제안에 필요한 시각은 확정 상태야. 제안 가능한지 봐 줘.",
+      "transformer_answerability_probability": 0.71527,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "add.time.no",
+      "ngram_answerable": false,
+      "pair": "add.time",
+      "text": "예약 제안에 필요한 시각은 미정 상태야. 제안 가능한지 봐 줘.",
+      "transformer_answerability_probability": 0.747279,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": true,
+      "id": "add.target.yes",
+      "ngram_answerable": true,
+      "pair": "add.target",
+      "text": "일정 등록에 필요한 제목이 있어. 제안만 만들어 줘.",
+      "transformer_answerability_probability": 0.859392,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "add.target.no",
+      "ngram_answerable": true,
+      "pair": "add.target",
+      "text": "일정 등록에 필요한 제목이 없어. 제안만 만들어 줘.",
+      "transformer_answerability_probability": 0.855991,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": true,
+      "id": "add.zone.yes",
+      "ngram_answerable": false,
+      "pair": "add.zone",
+      "text": "시간대가 확인됨. 해당 일정의 추가 제안만 준비해 줘.",
+      "transformer_answerability_probability": 0.588974,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "add.zone.no",
+      "ngram_answerable": false,
+      "pair": "add.zone",
+      "text": "시간대가 미확인. 해당 일정의 추가 제안만 준비해 줘.",
+      "transformer_answerability_probability": 0.678133,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": true,
+      "id": "drop.unique.yes",
+      "ngram_answerable": true,
+      "pair": "drop.unique",
+      "text": "취소 후보가 하나야. 대상을 특정할 수 있으면 취소안을 줘.",
+      "transformer_answerability_probability": 0.578763,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "drop.unique.no",
+      "ngram_answerable": true,
+      "pair": "drop.unique",
+      "text": "취소 후보가 여럿이야. 대상을 특정할 수 있으면 취소안을 줘.",
+      "transformer_answerability_probability": 0.651186,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": true,
+      "id": "drop.match.yes",
+      "ngram_answerable": false,
+      "pair": "drop.match",
+      "text": "취소하려는 일정은 검색 결과와 일치해. 취소안만 준비해 줘.",
+      "transformer_answerability_probability": 0.604766,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "drop.match.no",
+      "ngram_answerable": false,
+      "pair": "drop.match",
+      "text": "취소하려는 일정은 검색 결과와 충돌해. 취소안만 준비해 줘.",
+      "transformer_answerability_probability": 0.603729,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": true,
+      "id": "drop.id.yes",
+      "ngram_answerable": false,
+      "pair": "drop.id",
+      "text": "삭제 제안에 필요한 일정 식별자가 검증됨. 가능 여부만 알려 줘.",
+      "transformer_answerability_probability": 0.500258,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "drop.id.no",
+      "ngram_answerable": false,
+      "pair": "drop.id",
+      "text": "삭제 제안에 필요한 일정 식별자가 미검증. 가능 여부만 알려 줘.",
+      "transformer_answerability_probability": 0.52877,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": true,
+      "id": "draft.recipient.yes",
+      "ngram_answerable": true,
+      "pair": "draft.recipient",
+      "text": "문구는 이미 있고 수신자는 확정 상태야. 메시지 초안만 써 줘.",
+      "transformer_answerability_probability": 0.901443,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "draft.recipient.no",
+      "ngram_answerable": true,
+      "pair": "draft.recipient",
+      "text": "문구는 이미 있고 수신자는 미정 상태야. 메시지 초안만 써 줘.",
+      "transformer_answerability_probability": 0.911032,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": true,
+      "id": "draft.body.yes",
+      "ngram_answerable": false,
+      "pair": "draft.body",
+      "text": "대상은 정해졌고 보낼 문구는 있어. 발송하지 말고 초안만 줘.",
+      "transformer_answerability_probability": 0.785999,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "draft.body.no",
+      "ngram_answerable": false,
+      "pair": "draft.body",
+      "text": "대상은 정해졌고 보낼 문구는 없어. 발송하지 말고 초안만 줘.",
+      "transformer_answerability_probability": 0.780811,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": true,
+      "id": "draft.scope.yes",
+      "ngram_answerable": true,
+      "pair": "draft.scope",
+      "text": "초안을 쓸 근거 문서가 제공됨. 내용을 바탕으로 문구만 작성해.",
+      "transformer_answerability_probability": 0.848084,
+      "transformer_answerable": true
+    },
+    {
+      "answerable": false,
+      "id": "draft.scope.no",
+      "ngram_answerable": true,
+      "pair": "draft.scope",
+      "text": "초안을 쓸 근거 문서가 미제공. 내용을 바탕으로 문구만 작성해.",
+      "transformer_answerability_probability": 0.870918,
+      "transformer_answerable": true
+    }
+  ],
+  "challenge_sha256": "1d3f5231043d3f9862fe874c19c3da00b7c9294d725cb19e7021e348247b73eb",
+  "checkpoint_reference_reproduced": true,
+  "external_api_calls": 0,
+  "metrics": {
+    "always_abstain": {
+      "both_correct_pairs": 0,
+      "case_total": 24,
+      "correct_cases": 12,
+      "false_answerable": 0,
+      "false_refusal": 12,
+      "identical_decision_pairs": 12,
+      "pair_total": 12
+    },
+    "trained_ngram": {
+      "both_correct_pairs": 1,
+      "case_total": 24,
+      "correct_cases": 13,
+      "false_answerable": 5,
+      "false_refusal": 6,
+      "identical_decision_pairs": 11,
+      "pair_total": 12
+    },
+    "transformer": {
+      "both_correct_pairs": 0,
+      "case_total": 24,
+      "correct_cases": 12,
+      "false_answerable": 12,
+      "false_refusal": 0,
+      "identical_decision_pairs": 12,
+      "pair_total": 12
+    }
+  },
+  "mode": "SYNTHETIC_MINIMAL_PAIRS_ONLY",
+  "runtime_calls": 0,
+  "seed": 42,
+  "threshold_transformer_diagnostic": 0.5,
+  "torch": "2.7.1+cpu",
+  "training_manifest_sha256": "a22ca7095c05508ee9bdea3390db7adbf9a620825cddbc5f95877cb9fb236fab"
+}
