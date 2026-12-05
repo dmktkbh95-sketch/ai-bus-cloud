@@ -437,6 +437,9 @@ def _auto_ollama():
     want = ollama_model()
     if want in info['models']:
         return ('ollama', want)
+    if os.environ.get('HARU_REQUIRE_CONFIGURED_MODEL') == '1':
+        raise ProviderError('지정한 로컬 모델이 설치되지 않았어요. 다른 모델로 자동 전환하지 않습니다.',
+                            status=503, code=MODEL_NOT_INSTALLED_CODE)
     return ('ollama', info['models'][0])
 
 
@@ -802,7 +805,7 @@ def stream_chat(context, provider='', model=''):
                     partial['chunks'] += 1
                     partial['chars'] += len(piece)
                     yield ('delta', piece)
-                if isinstance(item, dict) and item.get('done'):
+                if isinstance(item, dict) and item.get('done') is True:
                     # 완료 신호를 실제로 받았다 — 여기서 확정하고, 뒤에 오는 데이터는 읽지 않는다.
                     seen_done = True
                     usage = {'input': item.get('prompt_eval_count'), 'output': item.get('eval_count')}
