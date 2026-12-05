@@ -1,0 +1,115 @@
+{
+  "schema": "aibus-team-inbox-v1",
+  "items": [
+    {
+      "kind": "career",
+      "source": "BUDDY-CYCLE1-20261205",
+      "inputs": {
+        "weekly_minutes": 300,
+        "max_applications": 3,
+        "salary_floor": 53000000
+      }
+    },
+    {
+      "kind": "portfolio",
+      "source": "BUDDY-CYCLE1-20261205",
+      "inputs": {
+        "sections": [
+          "d2c_revenue",
+          "crm",
+          "paid_media",
+          "automation",
+          "creator_program"
+        ]
+      }
+    },
+    {
+      "kind": "ga4_qa",
+      "source": "BUDDY-CYCLE1-20261205",
+      "inputs": {
+        "scenario": "zero_denominators_and_repeat_events"
+      }
+    },
+    {
+      "kind": "pricing",
+      "source": "BUDDY-CYCLE1-20261205",
+      "inputs": {
+        "prices": [
+          9900,
+          12900,
+          14900
+        ],
+        "fee_bps": 2000,
+        "variable_cost": 500,
+        "fixed_cost": 30000,
+        "targets": [
+          300000,
+          500000,
+          1000000
+        ]
+      }
+    },
+    {
+      "kind": "editorial",
+      "source": "BUDDY-CYCLE1-20261205",
+      "inputs": {
+        "before_revenue": 1000000,
+        "after_revenue": 1350000,
+        "before_spend": 100000,
+        "after_spend": 238800,
+        "margin_bps": 4000
+      }
+    },
+    {
+      "kind": "utm",
+      "source": "BUDDY-CYCLE1-20261205",
+      "inputs": {
+        "scenario": "canonical_campaign_tags"
+      }
+    },
+    {
+      "kind": "ideas",
+      "source": "REPO-OPPORTUNITIES-20261205",
+      "inputs": {
+        "items": [
+          {
+            "id": "I-001",
+            "impact": 5,
+            "confidence": 5,
+            "urgency": 5,
+            "effort": 2,
+            "cost": 0,
+            "dependency": true
+          },
+          {
+            "id": "I-002",
+            "impact": 5,
+            "confidence": 3,
+            "urgency": 4,
+            "effort": 3,
+            "cost": 0,
+            "dependency": true
+          },
+          {
+            "id": "I-003",
+            "impact": 4,
+            "confidence": 4,
+            "urgency": 4,
+            "effort": 2,
+            "cost": 0,
+            "dependency": false
+          },
+          {
+            "id": "I-004",
+            "impact": 5,
+            "confidence": 4,
+            "urgency": 4,
+            "effort": 3,
+            "cost": 0,
+            "dependency": true
+          }
+        ]
+      }
+    }
+  ]
+}
