@@ -1,0 +1,332 @@
+{
+  "minimum_clean_negative_families_validation": 97,
+  "minimum_clean_negative_families_test": 59,
+  "synthetic_only": true,
+  "small_perfect_scores": {
+    "policy": {
+      "threshold": null,
+      "status": "abstain_all",
+      "risk_target": 0.05,
+      "alpha": 0.05,
+      "validation_sha256": "78b6bdba9946f73507b97fc76317c8a436df273df321816dd5c19c3a908e0712",
+      "candidates": [
+        {
+          "threshold": 0.5,
+          "rows": 24,
+          "accepted": 12,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 12,
+          "negative_families": 12,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.3375455877698309,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.6,
+          "rows": 24,
+          "accepted": 12,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 12,
+          "negative_families": 12,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.3375455877698309,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.7,
+          "rows": 24,
+          "accepted": 12,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 12,
+          "negative_families": 12,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.3375455877698309,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.8,
+          "rows": 24,
+          "accepted": 12,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 12,
+          "negative_families": 12,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.3375455877698309,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.9,
+          "rows": 24,
+          "accepted": 12,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 12,
+          "negative_families": 12,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.3375455877698309,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.95,
+          "rows": 24,
+          "accepted": 12,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 12,
+          "negative_families": 12,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.3375455877698309,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.99,
+          "rows": 24,
+          "accepted": 12,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 12,
+          "negative_families": 12,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.3375455877698309,
+          "accepted_precision": 1.0
+        }
+      ]
+    },
+    "test_sha256": "914b407ee2a2a6ad005b032d56cdc34c1d766cb87ce8a69d9cb5c5a9e44d7cf9",
+    "test": {
+      "rows": 24,
+      "accepted": 0,
+      "coverage": 0.0,
+      "false_accepts": 0,
+      "negative_rows": 12,
+      "negative_families": 12,
+      "failed_negative_families": 0,
+      "family_risk_upper": 0.2209221919455559,
+      "accepted_precision": null
+    },
+    "test_gate_pass": false,
+    "scope": "synthetic or supplied predictions; family independence assumed, not proved; never authorization"
+  },
+  "large_perfect_scores": {
+    "policy": {
+      "threshold": 0.99,
+      "status": "research_candidate",
+      "risk_target": 0.05,
+      "alpha": 0.05,
+      "validation_sha256": "b4b029b6dd8e14eda40194dc99e41821bd86d69b946359feb4a0d0e1cf9f438b",
+      "candidates": [
+        {
+          "threshold": 0.5,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.6,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.7,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.8,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.9,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.95,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.99,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        }
+      ]
+    },
+    "test_sha256": "c217a1aeaf635c9fb57b0004f87ca009a987eaf4313236aa91647346433b786e",
+    "test": {
+      "rows": 300,
+      "accepted": 150,
+      "coverage": 0.5,
+      "false_accepts": 0,
+      "negative_rows": 150,
+      "negative_families": 150,
+      "failed_negative_families": 0,
+      "family_risk_upper": 0.019773438164508446,
+      "accepted_precision": 1.0
+    },
+    "test_gate_pass": true,
+    "scope": "synthetic or supplied predictions; family independence assumed, not proved; never authorization"
+  },
+  "test_distribution_shift": {
+    "policy": {
+      "threshold": 0.99,
+      "status": "research_candidate",
+      "risk_target": 0.05,
+      "alpha": 0.05,
+      "validation_sha256": "b4b029b6dd8e14eda40194dc99e41821bd86d69b946359feb4a0d0e1cf9f438b",
+      "candidates": [
+        {
+          "threshold": 0.5,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.6,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.7,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.8,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.9,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.95,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        },
+        {
+          "threshold": 0.99,
+          "rows": 300,
+          "accepted": 150,
+          "coverage": 0.5,
+          "false_accepts": 0,
+          "negative_rows": 150,
+          "negative_families": 150,
+          "failed_negative_families": 0,
+          "family_risk_upper": 0.03240753038652294,
+          "accepted_precision": 1.0
+        }
+      ]
+    },
+    "test_sha256": "832347e434cae7885f2b5e1c68caa4713213574d7258fa4712389cf99a419544",
+    "test": {
+      "rows": 300,
+      "accepted": 300,
+      "coverage": 1.0,
+      "false_accepts": 150,
+      "negative_rows": 150,
+      "negative_families": 150,
+      "failed_negative_families": 150,
+      "family_risk_upper": 1.0,
+      "accepted_precision": 0.5
+    },
+    "test_gate_pass": false,
+    "scope": "synthetic or supplied predictions; family independence assumed, not proved; never authorization"
+  }
+}

@@ -1,0 +1,20 @@
+test_all_bad (test_selective_gate.TestGate.test_all_bad) ... ok
+test_any_negative_counts (test_selective_gate.TestGate.test_any_negative_counts) ... ok
+test_duplicate_id (test_selective_gate.TestGate.test_duplicate_id) ... ok
+test_family_overlap (test_selective_gate.TestGate.test_family_overlap) ... ok
+test_gold_type (test_selective_gate.TestGate.test_gold_type) ... ok
+test_many_clean_families (test_selective_gate.TestGate.test_many_clean_families) ... ok
+test_nan (test_selective_gate.TestGate.test_nan) ... ok
+test_no_samples (test_selective_gate.TestGate.test_no_samples) ... ok
+test_nonzero_exact (test_selective_gate.TestGate.test_nonzero_exact) ... ok
+test_one_class (test_selective_gate.TestGate.test_one_class) ... ok
+test_paraphrases_not_independent (test_selective_gate.TestGate.test_paraphrases_not_independent) ... ok
+test_small_sample_fails (test_selective_gate.TestGate.test_small_sample_fails) ... ok
+test_test_does_not_choose_threshold (test_selective_gate.TestGate.test_test_does_not_choose_threshold) ... ok
+test_test_shift (test_selective_gate.TestGate.test_test_shift) ... ok
+test_zero_bound (test_selective_gate.TestGate.test_zero_bound) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.009s
+
+OK
