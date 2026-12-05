@@ -1,0 +1,68 @@
+// HARU runtime: local model only, no cloud fallback.
+export const OLLAMA_DEFAULT_MODEL = 'qwen2.5:7b-instruct';
+let token = '';
+export function setToken(value) { token = String(value || '').trim(); }
+export function resolveBase(raw, origin = location.origin) {
+  const value = String(raw || '').trim();
+  if (!value) {
+    const u = new URL(origin);
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['127.0.0.1','[::1]','localhost'].includes(u.hostname))) throw Error('개인 HTTPS 서버를 입력하세요.');
+    return u.origin;
+  }
+  const u = new URL(value);
+  if (u.username || u.password || u.search || u.hash || u.pathname !== '/') throw Error('서버 origin만 입력하세요.');
+  const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(u.hostname);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback && u.origin === origin)) throw Error('원격 서버는 HTTPS만 허용합니다.');
+  return u.origin;
+}
+export async function request(base, path, method = 'GET', body, ms = 20000, authToken = token) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    const headers = {accept: 'application/json'};
+    if (authToken) headers['X-Haru-Token'] = authToken;
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    const res = await fetch(resolveBase(base) + path, {method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal, redirect: 'error', cache: 'no-store'});
+    const data = await res.json();
+    if (!res.ok) { const err = Error(typeof data.error === 'string' ? data.error.slice(0,300) : 'HTTP ' + res.status); err.status = res.status; throw err; }
+    if (!data || data.ok !== true) throw Error('응답 형식 오류');
+    return data;
+  } finally { clearTimeout(timer); }
+}
+export function health(base, candidateToken = token) { return request(base, '/api/health', 'GET', undefined, 8000, candidateToken); }
+export function chatComplete({serverUrl, message, conversationId, localModel}) {
+  return request(serverUrl, '/api/chat', 'POST', {message, conversationId, provider: 'ollama', model: localModel || OLLAMA_DEFAULT_MODEL}, 200000);
+}
+export function jobs(base) { return request(base, '/api/jobs'); }
+export function memories(base) { return request(base, '/api/memories'); }
+export function messages(base, id) { return request(base, '/api/conversations/' + encodeURIComponent(id) + '/messages'); }
+export function createJob(base, payload) { return request(base, '/api/jobs', 'POST', payload); }
+export function addMemory(base, text) { return request(base, '/api/memories', 'POST', {text, source:'user'}); }
+export function deleteMemory(base,id) { return request(base, '/api/memories/' + encodeURIComponent(id), 'DELETE'); }
+
+// v0.1.2 persona endpoints. A missing endpoint is shown as unsupported, not simulated.
+export function persona(base) { return request(base, '/api/persona'); }
+export function savePersona(base, body) { return request(base, '/api/persona', 'PUT', {body}); }
+// v0.1.1 upserts memory by body. Approval is an explicit user action.
+export async function approveMemory(base, item) {
+  const data = await memories(base);
+  const current = data.memories.find(m => m.id === item.id && m.body === item.body && m.consent === 0);
+  if (!current) throw Error('기억이 변경되었습니다. 새로고침해 주세요.');
+  const result = await request(base, '/api/memories', 'POST', {text: current.body, source: 'model', consent: true});
+  if (result.memory.id !== item.id || result.memory.consent !== 1) throw Error('승인 상태를 확인하지 못했습니다.');
+  return result;
+}
+
+// Approval contract: exact server-supplied action hash, no automatic retry.
+export async function approveAndRun(base, job) {
+  if (job?.state !== 'pending_approval' || !Number.isSafeInteger(job.id) || job.id < 1 ||
+      !/^[a-f0-9]{64}$/.test(job.actionHash || '') || typeof job.summary !== 'string' || !job.summary.trim()) {
+    throw Error('검증된 승인 대상이 아닙니다. 최신 서버 계약이 필요합니다.');
+  }
+  const root='/api/jobs/'+job.id;
+  const result=await request(base,root+'/approve','POST',{expectedActionHash:job.actionHash});
+  if (result.actionHash !== job.actionHash || typeof result.approvalToken !== 'string' || !result.approvalToken || result.approvalToken.length > 2048) {
+    throw Error('승인 응답 검증 실패. 실행하지 않았습니다.');
+  }
+  return request(base,root+'/run','POST',{approvalToken:result.approvalToken},20000);
+}
