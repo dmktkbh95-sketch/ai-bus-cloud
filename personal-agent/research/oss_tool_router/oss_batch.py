@@ -13,11 +13,13 @@ import tempfile
 from oss_inventory import catalog
 from oss_extended_fixtures import FIXTURES as ORIGINAL
 from oss_extra_fixtures import EXTRA
+from oss_final_fixtures import FINAL
 from oss_local_services import SERVICES
 
-if set(ORIGINAL) & set(EXTRA):
+if (set(ORIGINAL) & set(EXTRA) or set(ORIGINAL) & set(FINAL)
+        or set(EXTRA) & set(FINAL)):
     raise ValueError('duplicate fixture names')
-FIXTURES = {**ORIGINAL, **EXTRA}
+FIXTURES = {**ORIGINAL, **EXTRA, **FINAL}
 
 HERE = Path(__file__).resolve().parent
 
