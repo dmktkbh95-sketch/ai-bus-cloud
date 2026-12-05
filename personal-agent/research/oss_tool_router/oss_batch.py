@@ -11,14 +11,20 @@ import sys
 import tempfile
 
 from oss_inventory import catalog
-from oss_extended_fixtures import FIXTURES
+from oss_extended_fixtures import FIXTURES as ORIGINAL
+from oss_extra_fixtures import EXTRA
+from oss_local_services import SERVICES
+
+if set(ORIGINAL) & set(EXTRA):
+    raise ValueError('duplicate fixture names')
+FIXTURES = {**ORIGINAL, **EXTRA}
 
 HERE = Path(__file__).resolve().parent
 
 def coverage():
     return [
         dict(row, extended_fixture=row["name"] in FIXTURES,
-             verification="not_run")
+             local_service_adapter=row["name"] in SERVICES, verification="not_run")
         for row in catalog()
     ]
 
