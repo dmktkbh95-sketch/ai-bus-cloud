@@ -1,0 +1,6 @@
+# HARU capability router — isolated pilot
+Base observed: PR #8 bf09717583a652232b6c761bba2647a530002fbf (0.4.3).
+
+The host supplies trusted grants; model JSON cannot grant permissions. Explicit capability + resource allowlists, duplicate-key rejection, bounded JSON, error redaction, result provenance. Mutating capabilities return a candidate only; the hash is NOT an approval token. There is no live job, database, network service, model reasoning or automatic execution path. Adapter handlers are trusted code, not a sandbox. Resource scope is granted by the host; this is not authentication, durable replay protection or a replacement for the existing approval gate.
+
+Two actual fixture adapters: Playwright/Chromium reads fixed HTML (JavaScript disabled, offline context); legacy eSpeak generates fixed English speech in temporary storage. No arbitrary URL, file, or shell input. Browser no-sandbox is disposable test-only; no claim of verified network isolation. Korean audio not supported here. Missing upstream packages are not integrated. No production activation. Run `python -m unittest -v test_engine` with Chromium, Playwright and eSpeak installed. 16 tests passed locally, including two actual adapters. Other tests use synthetic in-process fixtures. Existing HARU product unchanged.

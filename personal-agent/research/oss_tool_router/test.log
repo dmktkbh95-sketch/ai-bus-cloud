@@ -1,0 +1,21 @@
+test_actual_browser (test_engine.EngineTests.test_actual_browser) ... ok
+test_actual_speech (test_engine.EngineTests.test_actual_speech) ... ok
+test_bad_adapter_result (test_engine.EngineTests.test_bad_adapter_result) ... ok
+test_capability_scope (test_engine.EngineTests.test_capability_scope) ... ok
+test_duplicate_json (test_engine.EngineTests.test_duplicate_json) ... ok
+test_error_redaction (test_engine.EngineTests.test_error_redaction) ... ok
+test_injected_argument (test_engine.EngineTests.test_injected_argument) ... ok
+test_injected_authority (test_engine.EngineTests.test_injected_authority) ... ok
+test_no_grant (test_engine.EngineTests.test_no_grant) ... ok
+test_nonfinite (test_engine.EngineTests.test_nonfinite) ... ok
+test_oversize (test_engine.EngineTests.test_oversize) ... ok
+test_proposal_no_execution (test_engine.EngineTests.test_proposal_no_execution) ... ok
+test_read (test_engine.EngineTests.test_read) ... ok
+test_reject_mutating_handler (test_engine.EngineTests.test_reject_mutating_handler) ... ok
+test_resource_scope (test_engine.EngineTests.test_resource_scope) ... ok
+test_unknown (test_engine.EngineTests.test_unknown) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 1.351s
+
+OK
