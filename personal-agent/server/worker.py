@@ -152,10 +152,12 @@ _jobs_waiting_slot = 0
 
 # 승인된(=running으로 열린) 작업 중 아직 아무도 집지 않은 것 하나를 골라 표시한다.
 # started_at을 표시로 쓴다(워커가 실제로 처리를 시작한 시각).
+NEXT_CLAIM_SQL = (
+    "SELECT id FROM jobs WHERE state = 'running' AND started_at IS NULL "
+    "AND approved_at IS NOT NULL ORDER BY id LIMIT 1"
+)
 CLAIM_SQL = (
-    "UPDATE jobs SET started_at = ?, updated_at = ? "
-    "WHERE id = (SELECT id FROM jobs WHERE state = 'running' AND started_at IS NULL "
-    "AND approved_at IS NOT NULL ORDER BY id LIMIT 1) "
+    f"UPDATE jobs SET started_at = ?, updated_at = ? WHERE id = ({NEXT_CLAIM_SQL}) "
     "AND state = 'running' AND started_at IS NULL AND approved_at IS NOT NULL"
 )
 
@@ -261,10 +263,9 @@ def _log(message):
 def claim(con, now=None):
     """승인된 running 작업 1건을 원자적으로 집는다. 집었으면 id, 없으면 None.
 
-    - 한 문장 UPDATE(서브쿼리 + 조건 재확인)로만 집는다. 조회 후 갱신 사이의 틈이 없다.
+    - RETURNING을 지원하면 한 문장 UPDATE로 집고 해당 id를 돌려준다.
     - started_at을 표시로 쓰므로, 같은 문장이 두 번 성공할 수 없다.
-    - RETURNING을 지원하지 않는 오래된 SQLite에서는 같은 문장을 RETURNING 없이 실행하고
-      방금 찍은 started_at으로 id를 다시 찾는다(표시가 유일하므로 같은 결과).
+    - 구형 SQLite에서는 쓰기 잠금을 잡은 상태로 작업 id를 고르고 그 행을 갱신한다.
     - 집기 전에 승인 없이 running이 된 비정상 행을 정리한다(v0.3.0, jobs.sweep_orphan_running).
       정리한 건수는 로그로 남기고, 그 행들은 모델을 부르지 않으므로 CLAIM_SQL에도 걸리지 않는다.
       v0.4.0: 옛 행 구제(approved_at → approval_consumed_at)는 attempt=0인 행만 — attempt>0인데
@@ -287,16 +288,16 @@ def claim(con, now=None):
             raise
         _rollback(con)
 
-    cur = con.execute(CLAIM_SQL, args)
-    if cur.rowcount != 1:
-        con.commit()
-        return None
-    row = con.execute(
-        "SELECT id FROM jobs WHERE state = 'running' AND started_at = ? ORDER BY id DESC LIMIT 1",
-        (stamp,),
-    ).fetchone()
-    con.commit()
-    return row['id'] if row is not None else None
+    with con:
+        con.execute('BEGIN IMMEDIATE')
+        row = con.execute(NEXT_CLAIM_SQL).fetchone()
+        if row is None:
+            return None
+        job_id = row['id']
+        updated = con.execute(
+            'UPDATE jobs SET started_at = ?, updated_at = ? WHERE id = ?', (stamp, stamp, job_id)
+        )
+        return job_id if updated.rowcount == 1 else None
 
 
 def _rollback(con):

@@ -44,6 +44,8 @@ jobs:
           python-version: '3.12'
       - name: Document streaming and approval over HTTP
         run: python -B tests/test_unified_candidate.py
+      - name: Worker claim identity and process contention
+        run: python -B tests/test_worker_claim.py
       - name: Chat and storage smoke tests
         run: python -B tests/smoke_test.py
       - name: Approval state and concurrency checks
