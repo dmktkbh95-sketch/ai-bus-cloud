@@ -1,0 +1,12 @@
+test_artifact_reload (test_experiment.TestExperiment.test_artifact_reload) ... ok
+test_balance (test_experiment.TestExperiment.test_balance) ... ok
+test_families (test_experiment.TestExperiment.test_families) ... ok
+test_ids (test_experiment.TestExperiment.test_ids) ... ok
+test_perfect (test_experiment.TestExperiment.test_perfect) ... ok
+test_report_matches_predictions (test_experiment.TestExperiment.test_report_matches_predictions) ... ok
+test_sizes (test_experiment.TestExperiment.test_sizes) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.076s
+
+OK

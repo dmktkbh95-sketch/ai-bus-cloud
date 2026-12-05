@@ -1,0 +1,224 @@
+{
+  "scope": "synthetic intent-only comparison, fixed folds, no actual user/generalization or authorization claims",
+  "seed": 42,
+  "families": {
+    "train": 48,
+    "val": 16,
+    "test": 16
+  },
+  "train_rows": 384,
+  "mlp_parameters": 541252,
+  "models": {
+    "char": {
+      "val": {
+        "rows": 64,
+        "correct": 55,
+        "accuracy": 0.859375,
+        "macro_f1": 0.8523076923076923,
+        "families": 16,
+        "all_correct_families": 13,
+        "confusion": [
+          [
+            16,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            15,
+            1,
+            0
+          ],
+          [
+            0,
+            8,
+            8,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            16
+          ]
+        ]
+      },
+      "test": {
+        "rows": 96,
+        "correct": 85,
+        "accuracy": 0.8854166666666666,
+        "macro_f1": 0.8743129922375206,
+        "families": 16,
+        "all_correct_families": 14,
+        "confusion": [
+          [
+            24,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            24,
+            0,
+            0
+          ],
+          [
+            5,
+            6,
+            13,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            24
+          ]
+        ]
+      }
+    },
+    "hybrid": {
+      "val": {
+        "rows": 64,
+        "correct": 53,
+        "accuracy": 0.828125,
+        "macro_f1": 0.8216361416361416,
+        "families": 16,
+        "all_correct_families": 13,
+        "confusion": [
+          [
+            12,
+            0,
+            0,
+            4
+          ],
+          [
+            0,
+            16,
+            0,
+            0
+          ],
+          [
+            0,
+            7,
+            9,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            16
+          ]
+        ]
+      },
+      "test": {
+        "rows": 96,
+        "correct": 80,
+        "accuracy": 0.8333333333333334,
+        "macro_f1": 0.8048049248480973,
+        "families": 16,
+        "all_correct_families": 13,
+        "confusion": [
+          [
+            24,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            24,
+            0,
+            0
+          ],
+          [
+            5,
+            11,
+            8,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            24
+          ]
+        ]
+      }
+    },
+    "mlp": {
+      "val": {
+        "rows": 64,
+        "correct": 57,
+        "accuracy": 0.890625,
+        "macro_f1": 0.8902882205513785,
+        "families": 16,
+        "all_correct_families": 13,
+        "confusion": [
+          [
+            14,
+            1,
+            1,
+            0
+          ],
+          [
+            0,
+            16,
+            0,
+            0
+          ],
+          [
+            0,
+            5,
+            11,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            16
+          ]
+        ]
+      },
+      "test": {
+        "rows": 96,
+        "correct": 84,
+        "accuracy": 0.875,
+        "macro_f1": 0.8601426024955436,
+        "families": 16,
+        "all_correct_families": 13,
+        "confusion": [
+          [
+            24,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            24,
+            0,
+            0
+          ],
+          [
+            2,
+            7,
+            12,
+            3
+          ],
+          [
+            0,
+            0,
+            0,
+            24
+          ]
+        ]
+      }
+    }
+  },
+  "external_api_calls": 0
+}
