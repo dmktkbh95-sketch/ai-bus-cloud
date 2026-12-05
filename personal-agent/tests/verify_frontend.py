@@ -126,8 +126,11 @@ def main():
     for path in js_files:
         src = path.read_text(encoding='utf-8')
         if esprima is not None:
+            # esprima(py)는 ES2020 문법을 모른다. 옵셔널 체이닝·널 병합만 같은 뜻의
+            # 구문으로 바꿔 검사하고, 실제 오류(괄호·따옴표·잘못된 토큰)는 그대로 잡는다.
+            probe = src.replace('?.', '.').replace('??', '||')
             try:
-                esprima.parseModule(src)
+                esprima.parseModule(probe)
                 check('%s ES 모듈 파싱' % path.name, True)
             except Exception as err:
                 check('%s ES 모듈 파싱' % path.name, False, str(err))

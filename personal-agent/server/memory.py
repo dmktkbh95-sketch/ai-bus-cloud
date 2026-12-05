@@ -24,8 +24,15 @@ LIST_DEFAULT = 50
 
 _WS = re.compile(r'\s+')
 _CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
-_MEMORY_TAG = re.compile(r'</?memory\s*>', re.I)
-_ROLE_MARKER = re.compile(r'(?m)^\s*(system|assistant|user|tool)\s*:', re.I)
+# 구획 태그 모양. `<`·`/`·`>` 주변의 공백(`</memory >`, `< memory>`)도 같은 태그로 본다.
+_MEMORY_TAG = re.compile(r'<\s*/?\s*memory\s*>', re.I)
+# 전각 부등호(＜ ＞)와 그 변형을 반각으로 되돌린다 — 되돌려 놓아야 태그 제거가 잡는다.
+_FULLWIDTH_ANGLE = str.maketrans({'＜': '<', '＞': '>', '﹤': '<', '﹥': '>'})
+# 역할 마커. `(?m)^` 앵커를 쓰지 않는다 — normalize()가 개행을 공백으로 합친 뒤라
+# 문장 중간의 `system:`이 앵커에 걸리지 않아 그대로 통과했다.
+_ROLE_MARKER = re.compile(r'(?<!\w)(system|assistant|user|tool)\s*:', re.I)
+# 태그 제거를 반복하는 최대 횟수(겹쳐 쓴 태그가 되살아나는 것을 따라가기 위한 상한).
+MAX_TAG_PASSES = 5
 
 
 def _now():
@@ -52,20 +59,39 @@ def normalize_many(items, limit=MAX_ITEMS):
     return out
 
 
+def _strip_memory_tags(text):
+    """구획 태그를 더 줄지 않을 때까지(최대 MAX_TAG_PASSES회) 지운다.
+
+    한 번만 지우면 `<mem<memory>ory>`에서 가운데 태그를 지운 자리에 `<memory>`가 되살아나
+    기억 구획 격리가 깨진다. 전각 부등호·공백 변형은 sanitize()가 먼저 반각·표준 모양으로
+    되돌리므로 여기서는 같은 정규식으로 반복 제거만 한다.
+    """
+    for _ in range(MAX_TAG_PASSES):
+        stripped = _MEMORY_TAG.sub('', text)
+        if stripped == text:
+            break
+        text = stripped
+    return text
+
+
 def sanitize(body):
     """프롬프트에 넣기 전 정리.
 
     문서(ARCHITECTURE.md)의 규칙: 기억은 지시가 아니라 데이터다.
     구획 태그(`<memory>`, `</memory>`), 역할 마커(`system:` 등), 제어문자를 지워
     기억 본문이 지시처럼 읽히지 않게 한다.
+
+    태그는 한 번 지우고 끝내지 않는다 — 겹쳐 쓴 입력에서 태그가 되살아나면
+    기억 구획(`<memory>…</memory>`) 밖으로 문장이 빠져나가 지시처럼 읽힌다.
     """
     text = normalize(body)
     if not text:
         return ''
     text = _CONTROL.sub('', text)
-    text = _MEMORY_TAG.sub('', text)
+    text = text.translate(_FULLWIDTH_ANGLE)
+    text = _strip_memory_tags(text)
     text = _ROLE_MARKER.sub(lambda m: m.group(1) + ' ', text)
-    return text.strip()[:MAX_CHARS]
+    return _WS.sub(' ', text).strip()[:MAX_CHARS]
 
 
 def _row(row):
@@ -90,7 +116,11 @@ def add(con, body, source='user', consent=1, scope='user'):
         'INSERT INTO memories (body, scope, source, consent, created_at, updated_at) '
         'VALUES (?, ?, ?, ?, ?, ?) '
         'ON CONFLICT(body) DO UPDATE SET '
-        '  updated_at = excluded.updated_at, source = excluded.source, consent = excluded.consent',
+        '  updated_at = excluded.updated_at, '
+        # 승인은 한 번 받으면 유지된다. 모델이 같은 문장을 다시 제안해도 consent를 0으로 깎지 않는다.
+        '  consent = MAX(memories.consent, excluded.consent), '
+        '  source = CASE WHEN memories.source = \'user\' OR excluded.source = \'user\' '
+        '                THEN \'user\' ELSE memories.source END',
         (text, scope, source, 1 if consent else 0, now, now),
     )
     row = con.execute(
