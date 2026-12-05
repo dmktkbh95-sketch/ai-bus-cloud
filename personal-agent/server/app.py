@@ -10,7 +10,7 @@
   - 바인딩은 127.0.0.1. 외부 인터페이스(HARU_HOST=0.0.0.0 등)는 HARU_TOKEN이 없으면 기동을 거부한다.
   - HARU_TOKEN이 있으면 모든 /api/* 요청에 Authorization: Bearer <token> 또는 X-Haru-Token 헤더가 필요하다.
   - CORS는 HARU_ORIGINS(쉼표 구분) + 동일 출처 + Capacitor 앱 오리진만 허용한다(전체 허용 없음).
-  - 외부 AI API는 HARU_ALLOW_EXTERNAL=1, 연구용 로컬 모델은 HARU_ENABLE_RESEARCH=1일 때만 호출된다.
+  - 외부 AI API는 런타임에서 항상 차단한다. 연구용 로컬 모델은 HARU_ENABLE_RESEARCH=1일 때만 명시 호출한다.
 
 계약(닷과 문서로 확정, docs/API.md)
   GET  /api/health
@@ -41,6 +41,7 @@ import context
 import jobs
 import memory
 import providers
+import approvals
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT.parent / 'app'
@@ -60,6 +61,8 @@ DEFAULT_ORIGINS = ('capacitor://localhost', 'http://localhost')
 MEMORY_ID_PATH = re.compile(r'^/api/memories/(\d+)$')
 JOB_ID_PATH = re.compile(r'^/api/jobs/(\d+)$')
 JOB_STATE_PATH = re.compile(r'^/api/jobs/(\d+)/state$')
+JOB_APPROVE_PATH = re.compile(r'^/api/jobs/(\d+)/approve$')
+JOB_RUN_PATH = re.compile(r'^/api/jobs/(\d+)/run$')
 CONVERSATION_MESSAGES_PATH = re.compile(r'^/api/conversations/([^/]+)/messages$')
 
 # 예전 DB에 없을 수 있는 컬럼 — 시작할 때 안전하게 붙인다.
@@ -160,6 +163,7 @@ def connect():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(DB_PATH), timeout=5)
     con.row_factory = sqlite3.Row
+    con.execute('PRAGMA foreign_keys=ON')
     return con
 
 
@@ -411,6 +415,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/jobs':
                 self._handle_job_list(url)
                 return
+            if path == '/api/schedules':
+                self._handle_local_schedule_list()
+                return
             job_id = JOB_ID_PATH.match(path)
             if job_id:
                 self._handle_job_get(int(job_id.group(1)))
@@ -456,6 +463,14 @@ class Handler(BaseHTTPRequestHandler):
         job_state = JOB_STATE_PATH.match(path)
         if job_state:
             self._handle_job_state(int(job_state.group(1)))
+            return
+        job_approve = JOB_APPROVE_PATH.match(path)
+        if job_approve:
+            self._handle_job_approve(int(job_approve.group(1)))
+            return
+        job_run = JOB_RUN_PATH.match(path)
+        if job_run:
+            self._handle_job_run(int(job_run.group(1)))
             return
         if path == '/api/chat':
             self._handle_chat()
@@ -566,6 +581,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(200, {'ok': True, 'jobs': items})
 
+    def _handle_local_schedule_list(self):
+        """Only schedules saved inside HARU; this is not a device calendar."""
+        try:
+            with connect() as con:
+                rows = con.execute('SELECT id, title, starts_at FROM local_schedules '
+                                   'WHERE active=1 ORDER BY starts_at, id LIMIT 200').fetchall()
+        except sqlite3.Error as err:
+            self._db_error(err, '내부 일정 조회')
+            return
+        self._json(200, {'ok': True, 'schedules': [dict(row) for row in rows],
+                         'scope': 'haru_local_only'})
+
     def _handle_job_get(self, job_id):
         try:
             with connect() as con:
@@ -630,6 +657,48 @@ class Handler(BaseHTTPRequestHandler):
             return
         except sqlite3.Error as err:
             self._db_error(err, '작업 상태 변경')
+            return
+        self._json(200, {'ok': True, 'job': job})
+
+    def _handle_job_approve(self, job_id):
+        # Local no-token mode has no stable actor to bind a one-use approval to.
+        if not auth_token():
+            self._error(403, '승인에는 서버 토큰이 필요합니다.')
+            return
+        payload, problem = self._read_json(limit=4096)
+        if problem:
+            self._error(*problem)
+            return
+        try:
+            with connect() as con:
+                result = approvals.approve(con, job_id, payload.get('expectedActionHash'), auth_token())
+        except jobs.JobError as err:
+            self._error(err.status, str(err))
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '승인 저장')
+            return
+        self._json(200, {'ok': True, **result})
+
+    def _handle_job_run(self, job_id):
+        if not auth_token():
+            self._error(403, '승인 실행에는 서버 토큰이 필요합니다.')
+            return
+        payload, problem = self._read_json(limit=4096)
+        if problem:
+            self._error(*problem)
+            return
+        try:
+            with connect() as con:
+                job = approvals.run_local(con, job_id, payload.get('approvalToken'), auth_token())
+        except jobs.JobError as err:
+            self._error(err.status, str(err))
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '승인 실행')
+            return
+        except (ValueError, KeyError, TypeError):
+            self._error(500, '승인 작업의 저장 형식이 올바르지 않습니다.')
             return
         self._json(200, {'ok': True, 'job': job})
 
