@@ -469,6 +469,31 @@ def _as_id(job_id):
         raise JobError('작업 id가 올바르지 않아요.', status=400)
 
 
+def _secrets_equal(left, right):
+    """비밀값 비교(상수 시간). 비ASCII str도 예외 없이 '다르다'로 끝난다.
+
+    `hmac.compare_digest`는 str을 받을 때 **ASCII만** 허용한다(Python 3). 승인 토큰과
+    expectedActionHash는 클라이언트가 보내는 값이라 비ASCII가 올 수 있고, 그대로 넘기면
+    `TypeError`가 핸들러 밖으로 올라가 **응답 없이 연결이 끊긴다**(2026-12-05 확정 결함).
+    UTF-8 bytes로 바꿔 비교하면 ASCII 값의 결과는 한 글자도 바뀌지 않고(ASCII는 UTF-8에서
+    같은 바이트), 비ASCII는 불일치로 처리된다 — 토큰 불일치 403, 해시 불일치
+    409 `action_mismatch`라는 기존 계약 그대로다.
+    """
+    def _to_bytes(value):
+        if isinstance(value, bytes):
+            return value
+        if isinstance(value, str):
+            return value.encode('utf-8', 'surrogatepass')
+        # str·bytes가 아니면 비교하지 않는다(fail-closed). 예전 `bytes(value)` 방식은
+        # None·''·b''가 서로 같아지고 int 5가 b'\x00'*5가 되는 구멍이었다(Claude 검수 2026-12-05).
+        return None
+
+    left_bytes = _to_bytes(left)
+    right_bytes = _to_bytes(right)
+    if not left_bytes or not right_bytes:
+        return False
+    return hmac.compare_digest(left_bytes, right_bytes)
+
 # approval_token · approved_at · approved_hash는 migrate()가 보장하는 컬럼이라 항상 같이 읽는다.
 # attempt·invalidated_reason·invalidated_at은 v0.4.0 컬럼이다(migrate가 붙인다).
 _COLUMNS = ('id, request_id, conversation_id, title, state, payload, error, error_code, approval_token, approved_at, '
@@ -591,7 +616,8 @@ def approve(con, job_id, expected_hash=None, request_started_at=None):
 
     - pending_approval 작업만 승인할 수 있다(실행 중·끝난 작업은 409).
     - body의 expectedActionHash(승인 화면이 본 해시)가 현재 내용의 해시와 같아야 한다.
-      다르면 409 — 화면이 낡았다는 뜻이므로 새로 읽고 다시 승인받아야 한다.
+      다르면 409 — 화면이 낡았다는 뜻이므로 새로 읽고 다시 승인받아야 한다. 비ASCII 해시도
+      예외 없이 409 `action_mismatch`다(비교는 `_secrets_equal`).
     - 승인 시점의 해시를 approved_hash에 저장한다(실행 직전에 다시 대조한다).
     - 승인 유효 시각(approval_expires_at)을 함께 남긴다(기본 30분, HARU_APPROVAL_TTL_SEC).
     - 다시 승인하면 토큰을 새로 발급해 이전 토큰을 무효로 만든다.
@@ -618,7 +644,8 @@ def approve(con, job_id, expected_hash=None, request_started_at=None):
             status=400,
         )
     current = action_hash(row)
-    if not hmac.compare_digest(expected, current):
+    # 비ASCII expectedActionHash도 여기서 409 action_mismatch로 끝난다(_secrets_equal — 예외 아님).
+    if not _secrets_equal(expected, current):
         raise JobError('작업 내용이 바뀌었어요. 새로 승인해 주세요.', status=409, code='action_mismatch')
 
     # 이 요청이 시작된 뒤에 승인이 만들어졌다면, 같은 승인을 두 번 누른 것으로 본다(동시 승인).
@@ -672,7 +699,8 @@ def run(con, job_id, approval_token=None, expected_hash=None):
     승인 토큰을 지워 버릴 수 있다(만료 뒤 정리는 토큰·만료 시각을 NULL로 만든다).
 
     - 승인 이력이 없으면 409.
-    - 토큰이 없거나 틀리면 403(hmac.compare_digest). 이때는 만료됐어도 아무것도 지우지 않는다.
+    - 토큰이 없거나 틀리면 403(상수 시간 비교, 비ASCII도 불일치로 처리). 이때는 만료됐어도
+      아무것도 지우지 않는다.
     - 승인 유효 시간을 읽을 수 없거나(NULL·손상) 지났으면 409 'approval_expired' — 토큰·만료 시각을
       지우고 state는 pending_approval로 둔다(fail-closed).
     - 이미 실행 중이거나 끝났으면 409.
@@ -712,7 +740,8 @@ def run(con, job_id, approval_token=None, expected_hash=None):
     given = approval_token.strip() if isinstance(approval_token, str) else ''
     if not given:
         raise JobError('승인 토큰이 필요해요. 승인할 때 받은 approvalToken을 body에 담아 주세요.', status=403)
-    if not hmac.compare_digest(given, stored):
+    # 비ASCII 토큰도 여기서 403으로 끝난다(_secrets_equal — compare_digest가 내던 TypeError 없음).
+    if not _secrets_equal(given, stored):
         raise JobError('승인 토큰이 올바르지 않아요.', status=403)
 
     # body의 expectedActionHash(앱이 본 해시) — 형식부터 본다(토큰을 맞힌 호출자에게만 형식 안내).
@@ -751,11 +780,11 @@ def run(con, job_id, approval_token=None, expected_hash=None):
     # approved_hash가 비어 있는 옛 승인도 "승인한 내용과 지금 내용이 같음을 증명할 수 없다"로 같은 처리다.
     # 무효화는 **자기 트랜잭션으로 먼저 커밋**하고 그 뒤 409를 만든다(v0.4.0) — 판정 트랜잭션 안에서
     # 지우면 응답을 만들다 예외가 날 때 롤백되어 무효화되지 않은 토큰이 살아남는다.
-    if not approved_hash or not hmac.compare_digest(approved_hash, current_hash):
+    if not approved_hash or not _secrets_equal(approved_hash, current_hash):
         _payload_changed_response(con, job_id, row, current_hash)
 
     # (ii) 앱이 보낸 해시만 다르다 — 서버 내용은 승인한 그대로다. 토큰을 보존하고 화면 갱신용 해시를 준다.
-    if expected is not None and not hmac.compare_digest(expected, current_hash):
+    if expected is not None and not _secrets_equal(expected, current_hash):
         raise JobError(ACTION_MISMATCH_ERROR, status=409, code=ACTION_MISMATCH_CODE,
                        extra={'actionHash': current_hash})
 
@@ -844,7 +873,7 @@ def _payload_changed_response(con, job_id, row, current_hash):
             raise JobError('이미 %s 상태라 실행할 수 없어요.' % fresh['state'], status=409)
         fresh_current = action_hash(fresh)
         fresh_approved = fresh['approved_hash'] or ''
-        if not fresh_approved or not hmac.compare_digest(fresh_approved, fresh_current):
+        if not fresh_approved or not _secrets_equal(fresh_approved, fresh_current):
             # 여전히 승인 내용 ≠ 현재 내용 — 최신 값으로 다시 CAS한다.
             row, current_hash = fresh, fresh_current
             continue

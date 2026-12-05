@@ -282,6 +282,7 @@ v0.3.0은 해시를 세 개로 나눠 판정한다.
 | `approvalToken`이 문자열이 아님 | 400 | — | `approvalToken은 문자열이어야 해요.` |
 
 - 오류 본문은 `{"error": "<한국어 문장>"}`이고, 위에 `code`가 적힌 경우에만 `code`가 함께 온다(모르는 클라이언트는 `error`만 읽으면 된다).
+- `approvalToken`·`expectedActionHash`에 **비ASCII 문자**가 와도 응답은 끊기지 않는다(2026-12-05 수정). 토큰은 403 `승인 토큰이 올바르지 않아요.`, 해시는 409 `action_mismatch`로 끝나고 게이트 상태(토큰 보존·미실행·attempt 0)는 그대로다. 비교는 ASCII/비ASCII를 같은 경로(UTF-8 bytes 상수 시간 비교)로 처리하므로 ASCII 입력의 결과는 예전과 같다. (`/run`의 `expectedActionHash`는 형식 검사가 먼저라 비ASCII면 지금처럼 400 `invalid_action_hash`.)
 
 `/approve` 요청·응답:
 

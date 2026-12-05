@@ -91,6 +91,7 @@ import providers
 import worker
 
 import attachments
+import document_bridge
 import backup
 import pwa
 import tools
@@ -294,7 +295,7 @@ def token_matches(headers):
             given = auth[7:].strip()
     if not given:
         return False
-    return hmac.compare_digest(given, token)
+    return jobs._secrets_equal(given, token)
 
 
 # ---------------------------------------------------------------- DB
@@ -1978,6 +1979,24 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     seed = []
                 built = context.build_context(con, message, conversation_id=conversation_id, history=seed)
+                if 'haru_attachments' in payload:
+                    if not auth_token() or os.environ.get('HARU_V1_ATTACHMENTS') != '1':
+                        self._v1_error(403, '문서 연결 기능이 비활성 상태예요.', code='attachment_bridge_disabled')
+                        return
+                    if conversation_source == 'server_new':
+                        self._v1_error(400, '문서 요청에는 명시적인 대화방이 필요해요.', code='attachment_room_required')
+                        return
+                    if provider_name not in ('', 'ollama') or urlparse(providers.ollama_host()).hostname not in ('127.0.0.1', '::1', 'localhost'):
+                        self._v1_error(403, '문서는 로컬 Ollama에만 전달할 수 있어요.', code='attachment_local_only')
+                        return
+                    provider_name = 'ollama'
+                    document_bridge.attach(con, built, payload['haru_attachments'], owner, conversation_id)
+        except providers.ProviderError as err:
+            self._v1_error(err.status, str(err), code=v1_error_code(err.status))
+            return
+        except attachments.AttachmentError as err:
+            self._v1_error(err.status, str(err), code=err.code, param='haru_attachments')
+            return
         except sqlite3.Error as err:
             sys.stderr.write('DB 오류(v1 대화 준비): %s\n' % err)
             self._v1_error(500, '대화를 준비하다 DB 오류가 났어요.')
@@ -2040,6 +2059,7 @@ class Handler(BaseHTTPRequestHandler):
                 'contextContinued': bool(context_continued),
                 'memoryUsed': len(built['memories']),
                 'persona': built['persona'],
+                **({'documentEvidence': built['documentEvidence']} if 'documentEvidence' in built else {}),
             },
         }, headers={V1_CONVERSATION_HEADER: conversation_id})
 
@@ -2096,6 +2116,9 @@ class Handler(BaseHTTPRequestHandler):
                       # 방을 어떻게 정했는지도 청크에 싣는다(server_new면 문맥 없이 시작한 것).
                       'conversationSource': conversation_source,
                       'contextContinued': bool(context_continued)}
+
+        if 'documentEvidence' in built:
+            base_chunk['x_haru'] = {'documentEvidence': built['documentEvidence']}
 
         def save_turn():
             """생성이 끝난 교환만 이력에 남긴다(중간에 끊긴 턴은 남기지 않는다)."""

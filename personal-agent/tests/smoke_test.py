@@ -736,6 +736,15 @@ def main():
                                   {'expectedActionHash': 'f' * 64})
         check('해시 불일치 approve 409 + 한국어 안내',
               status == 409 and '바뀌었' in body.decode('utf-8'), str(status))
+        # 비ASCII expectedActionHash(2026-12-05 확정 결함의 회귀): 예전에는 핸들러 밖 TypeError로
+        # 응답 없이 연결이 끊겼다(RemoteDisconnected). 지금은 409 action_mismatch로 답하고 승인하지 않는다.
+        status, _, body = request(base, '/api/jobs/%s/approve' % jid, 'POST',
+                                  {'expectedActionHash': '가' * 64})
+        check('비ASCII 해시 approve 409 action_mismatch(연결 유지)',
+              status == 409 and json.loads(body).get('code') == 'action_mismatch', str(status))
+        status, _, body = request(base, '/api/jobs/%s' % jid)
+        check('비ASCII 해시 거부 뒤에도 미승인 유지',
+              (json.loads(body).get('job') or {}).get('approved') is False, str(body)[:160])
         status, _, body = request(base, '/api/jobs/%s/approve' % jid, 'POST',
                                   {'expectedActionHash': job.get('actionHash')})
         approved = json.loads(body)
@@ -755,6 +764,13 @@ def main():
 
         status, _, body = request(base, '/api/jobs/%s/run' % jid, 'POST', {'approvalToken': 'wrong-token'})
         check('잘못된 토큰 run 403', status == 403 and '토큰' in body.decode('utf-8'), str(status))
+        # 비ASCII 토큰(2026-12-05 확정 결함의 회귀): 403으로 답하고 토큰·상태를 건드리지 않는다.
+        status, _, body = request(base, '/api/jobs/%s/run' % jid, 'POST', {'approvalToken': '틀림'})
+        check('비ASCII 토큰 run 403(연결 유지)', status == 403 and '토큰' in body.decode('utf-8'), str(status))
+        with app.connect() as con:
+            raw = con.execute('SELECT approval_token, state FROM jobs WHERE id = ?', (jid,)).fetchone()
+        check('비ASCII 토큰 거부 뒤에도 토큰 보존·미실행',
+              raw['approval_token'] == token and raw['state'] == 'pending_approval', str(dict(raw)))
         status, _, body = request(base, '/api/jobs/%s/run' % jid, 'POST', {})
         check('토큰 없이 run 403', status == 403, str(status))
         status, _, body = request(base, '/api/jobs/%s/run' % jid, 'POST', {'approvalToken': token})
