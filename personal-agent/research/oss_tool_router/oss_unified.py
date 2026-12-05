@@ -12,6 +12,7 @@ from oss_batch import FIXTURES, run
 from oss_cli import CLI_NAMES, VERSION, check
 from oss_local_services import SERVICES, probe, infer_fixture
 from oss_host_routes import GATEWAYS, HOST_NAMES, gateway_check, local_check
+from oss_native_agents import SERVICES as NATIVE_SERVICES, inspect as native_inspect
 
 ROUTER_NAMES = {
     "Playwright":"read_browser_fixture", "eSpeak":"speak_fixture",
@@ -30,6 +31,7 @@ def registry():
         if n in FIXTURES: modes.append("library_fixture")
         if n in CLI_NAMES: modes.append("cli_discovery" if n in VERSION else "cli_fixture")
         if n in SERVICES: modes.append("local_service")
+        if n in NATIVE_SERVICES: modes.append("native_inspection")
         if n in HOST_NAMES: modes.append("gateway_contract" if n in GATEWAYS else "host_service")
         if not modes:
             raise ValueError("missing_route:"+n)
@@ -60,6 +62,7 @@ def execute(name,mode,*,port=None,model=None,tools=(),egress_blocked=False):
     if mode=="local_service":
         result=infer_fixture(name,port,model) if model else probe(name,port)
         return {"status":"response_validated","result":result}
+    if mode=="native_inspection": return native_inspect(name,port,isolated=True)
     if mode=="host_service": return local_check(name,port,model,egress_blocked=True)
     if mode=="gateway_contract":
         return asyncio.run(gateway_check(name,port,tools,egress_blocked=True))
@@ -88,7 +91,8 @@ def main():
     print(json.dumps({"name":a.name,"mode":a.mode,"result":result,"production_enabled":False}))
     return 0 if result.get("status") in {"fixture_passed","functional_passed",
         "router_response_validated","cli_detected","response_validated",
-        "service_config_read","service_version_read","gateway_schema_match"} else 1
+        "service_config_read","service_version_read","gateway_schema_match",
+        "native_response_validated","native_schema_validated"} else 1
 
 if __name__=="__main__":
     raise SystemExit(main())
