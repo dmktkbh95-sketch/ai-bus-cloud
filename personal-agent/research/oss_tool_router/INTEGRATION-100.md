@@ -50,3 +50,30 @@ a quality benchmark. The adapter is not a production server route.
 Coverage: 10 router fixtures + 41 host fixtures + six service adapters
 (Qdrant overlaps), 56 unique catalog entries with code. All new verification
 is pending execution; code presence is not an operational connection.
+
+## Full catalog entrypoint
+
+    python -B oss_unified.py --catalog
+    python -B -m unittest -v test_oss_unified test_oss_batch test_oss_local_services
+
+All 100 names now have an explicit route: 10 router fixtures, 55 library
+fixtures, 6 CLI functional fixtures, 13 CLI discovery checks, 6 local HTTP
+service adapters, 3 host service routes and 8 MCP gateway contracts.
+Qdrant is in two categories. The previous 56-entry coverage statement is
+historical, superseded by this registry.
+
+Example isolated host check (only after dependency, license, version,
+provenance and actual egress isolation are independently reviewed):
+
+    python -B oss_unified.py --name Git --mode cli_fixture --confirm-local-egress-blocked
+    python -B oss_unified.py --name Qwen --mode host_service --port 11434 --model qwen:14b --confirm-local-egress-blocked
+
+For OpenClaw, Hermes Agent, OpenHands, Letta, Google Workspace MCP, Mem0,
+PaddleOCR and PyAutoGUI, the MCP route is a client contract only. Each
+requires an independently implemented and reviewed loopback gateway; this
+PR does not supply those gateways or assert upstream native MCP support.
+It lists expected tool names, never calls them. CLI discovery does not
+prove functionality. Library fixtures may only test types or configuration.
+No fixture result proves production authorization or real model quality.
+All execution remains opt-in by the host, not by the model. No automatic
+installation or live verification occurred in this change.
