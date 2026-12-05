@@ -14,8 +14,20 @@ test_read (test_engine.EngineTests.test_read) ... ok
 test_reject_mutating_handler (test_engine.EngineTests.test_reject_mutating_handler) ... ok
 test_resource_scope (test_engine.EngineTests.test_resource_scope) ... ok
 test_unknown (test_engine.EngineTests.test_unknown) ... ok
+test_content_proposal (test_bridge.BridgeTests.test_content_proposal) ... ok
+test_duplicate_arguments (test_bridge.BridgeTests.test_duplicate_arguments) ... ok
+test_injected_authority (test_bridge.BridgeTests.test_injected_authority) ... ok
+test_multiple_calls (test_bridge.BridgeTests.test_multiple_calls) ... ok
+test_mutation_proposal (test_bridge.BridgeTests.test_mutation_proposal) ... ok
+test_native_call (test_bridge.BridgeTests.test_native_call) ... ok
+test_partial (test_bridge.BridgeTests.test_partial) ... ok
+test_prose_not_executed (test_bridge.BridgeTests.test_prose_not_executed) ... ok
+test_real_browser_via_bridge (test_bridge.BridgeTests.test_real_browser_via_bridge) ... ok
+test_role_spoof (test_bridge.BridgeTests.test_role_spoof) ... ok
+test_scope (test_bridge.BridgeTests.test_scope) ... ok
+test_unknown (test_bridge.BridgeTests.test_unknown) ... ok
 
 ----------------------------------------------------------------------
-Ran 16 tests in 1.351s
+Ran 28 tests in 2.322s
 
 OK
