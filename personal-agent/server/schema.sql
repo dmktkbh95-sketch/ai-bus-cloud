@@ -63,3 +63,30 @@ CREATE TABLE IF NOT EXISTS jobs (
 
 CREATE INDEX IF NOT EXISTS idx_jobs_state
   ON jobs (state, id DESC);
+
+-- Actions are staged only by the trusted worker after guard validation.
+-- No model output, token or raw action arguments are returned by GET /api/jobs.
+CREATE TABLE IF NOT EXISTS job_actions (
+  job_id         INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  action_json    TEXT NOT NULL,
+  action_hash    TEXT NOT NULL,
+  summary        TEXT NOT NULL,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS job_approvals (
+  job_id         INTEGER PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+  action_hash    TEXT NOT NULL,
+  actor_hash     TEXT NOT NULL,
+  token_hash     TEXT NOT NULL,
+  expires_at     INTEGER NOT NULL,
+  consumed_at    INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS local_schedules (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  title          TEXT NOT NULL,
+  starts_at      TEXT NOT NULL,
+  active         INTEGER NOT NULL DEFAULT 1,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);

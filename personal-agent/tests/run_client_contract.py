@@ -17,7 +17,9 @@ try:
                 try: urllib.request.urlopen(base,timeout=.4).close();break
                 except OSError: time.sleep(.1)
             else: raise RuntimeError('server failed to start')
-            subprocess.run(['node','--experimental-default-type=module','tests/client_contract.mjs'],cwd=ROOT,env=env,check=True,timeout=30)
+            major=int(subprocess.check_output(['node','--version'], text=True).lstrip('v').split('.')[0])
+            flags=[] if major >= 24 else ['--experimental-default-type=module']
+            subprocess.run(['node',*flags,'tests/client_contract.mjs'],cwd=ROOT,env=env,check=True,timeout=30)
             assert len(fake.received)==2
             assert any('커피는 아메리카노' in m['content'] for m in fake.received[0]['messages'])
             assert any(m['content']=='내 커피 취향은?' for m in fake.received[1]['messages'])

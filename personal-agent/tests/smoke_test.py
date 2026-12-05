@@ -547,11 +547,16 @@ def main():
         origin_at = job.get('created_at')
 
         status, _, body = request(base, '/api/jobs', 'POST',
-                                  {'requestId': 'req-1', 'message': '다시 보낸 같은 요청'})
+                                  {'requestId': 'req-1', 'conversationId': 'conv-iso-a',
+                                   'message': '아침 브리핑 정리'})
         again = json.loads(body)
         check('같은 requestId 재전송 → 200, 새로 만들지 않음',
               status == 200 and again.get('created') is False and (again.get('job') or {}).get('id') == jid,
               str(status))
+        status, _, _ = request(base, '/api/jobs', 'POST',
+                               {'requestId': 'req-1', 'conversationId': 'conv-iso-a',
+                                'message': '변조된 다른 작업'})
+        check('같은 requestId로 다른 작업 거부', status == 409, str(status))
         status, _, body = request(base, '/api/jobs')
         check('job은 1건만', len(json.loads(body).get('jobs') or []) == 1,
               str(len(json.loads(body).get('jobs') or [])))
