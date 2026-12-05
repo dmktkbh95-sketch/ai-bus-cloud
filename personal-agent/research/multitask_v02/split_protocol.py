@@ -7,6 +7,7 @@ import re
 import unicodedata
 
 from disjoint_dataset import INTENT_VOCAB, SLOT_VOCAB
+from bio_from_spans import byte_bio_from_spans
 
 FOLDS = {
     "train": {
@@ -38,21 +39,21 @@ WORD = re.compile(r"[^\w<>]+", re.UNICODE)
 
 
 def render(template, values):
-    parts, ids = [], []
-    pos = 0
+    parts, spans = [], []
+    pos, chars = 0, 0
     for m in FIELD.finditer(template):
         fixed = template[pos:m.start()]
         parts.append(fixed)
-        ids.extend([0] * len(fixed.encode()))
+        chars += len(fixed)
         key = m.group(1)
         val = values[key]
         parts.append(val)
-        ids.extend([SLOT_VOCAB["B-" + TAGS[key]]] +
-                   [SLOT_VOCAB["I-" + TAGS[key]]] * (len(val.encode()) - 1))
+        spans.append((chars, chars + len(val), TAGS[key]))
+        chars += len(val)
         pos = m.end()
     parts.append(template[pos:])
-    ids.extend([0] * len(parts[-1].encode()))
-    return "".join(parts), ids
+    text = "".join(parts)
+    return text, byte_bio_from_spans(text, spans)
 
 
 def masked_signature(row):
@@ -122,9 +123,22 @@ def validate_splits(splits, max_bytes=128):
     if set(splits) != set(FOLDS):
         raise ValueError("unexpected split keys")
     sets, counts, keys, digests = {}, {}, {}, {}
+    all_ids = set()
+    families = {}
     for fold, rows in splits.items():
         if not rows:
             raise ValueError("empty split")
+        for r in rows:
+            ident, family, intent = r["id"], r["template"], r["intent_name"]
+            if (type(ident) is not str or not ident.strip() or ident in all_ids
+                    or type(family) is not str or not family.strip()
+                    or intent not in INTENT_VOCAB or type(r["intent"]) is not int
+                    or r["intent"] != INTENT_VOCAB[intent] or type(r["answerable"]) is not bool):
+                raise ValueError("invalid metadata or duplicate row ID")
+            all_ids.add(ident)
+            shape = (intent, masked_signature(r))
+            if families.setdefault(family, shape) != shape:
+                raise ValueError("conflicting signature or intent within a template family")
         classes = Counter(r["intent_name"] for r in rows)
         if set(classes) != set(INTENT_VOCAB) or {r["answerable"] for r in rows} != {True, False}:
             raise ValueError("missing label coverage")
