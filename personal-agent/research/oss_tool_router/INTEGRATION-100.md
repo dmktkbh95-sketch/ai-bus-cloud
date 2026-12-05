@@ -28,3 +28,25 @@ one integration branch, then implement local host adapters with separate
 dependency environments. Use heavier models when the host can support them;
 do not silently substitute a smaller model. Keep competing inference engines,
 agent frameworks and vector stores optional instead of launching all at once.
+
+## Local service pilot
+
+Host-only HTTP adapters cover Ollama, llama.cpp, vLLM, MLX-LM, Qdrant and
+Open WebUI. Only explicit loopback ports and fixed API paths are used.
+No redirects, cloud fallback, credential inheritance or vector mutations.
+Host must independently establish egress blocking and model provenance.
+Example (only after those conditions are satisfied):
+
+    python -B oss_local_services.py Ollama --port 11434 --confirm-local-egress-blocked
+    python -B oss_local_services.py Ollama --port 11434 --fixture-model qwen:14b --confirm-local-egress-blocked
+
+The example model is not installed automatically and must match an installed
+model ID exactly. No small-model fallback. The service response check is not
+a quality benchmark. The adapter is not a production server route.
+
+    python -B -m unittest -v test_oss_batch test_oss_local_services
+    python -B oss_batch.py --coverage
+
+Coverage: 10 router fixtures + 41 host fixtures + six service adapters
+(Qdrant overlaps), 56 unique catalog entries with code. All new verification
+is pending execution; code presence is not an operational connection.
