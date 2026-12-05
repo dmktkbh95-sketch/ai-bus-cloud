@@ -29,3 +29,21 @@ jobs:
           name: AI-BUS-verified-team-batch
           path: /tmp/aibus-team-batch/*.json
           retention-days: 7
+
+  haru-schedule-approval:
+    name: HARU local schedule approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: personal-agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -B tests/test_approval_server.py
+      - name: Open WebUI confirmation and SQLite schedule changes
+        run: |
+          python -m pip install 'httpx==0.28.1'
+          python -B tests/test_webui_schedule_action.py

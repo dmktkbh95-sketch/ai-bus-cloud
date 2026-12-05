@@ -33,6 +33,32 @@ def _canonical(job_id, intent, slots):
                       ensure_ascii=False, sort_keys=True, separators=(',', ':'))
 
 
+def _action_details(action, job_id):
+    try:
+        payload = json.loads(action['action_json'])
+        intent, slots = payload['intent'], payload['slots']
+        expected = {'schedule_create': {'title', 'datetime'}, 'schedule_cancel': {'target'}}
+        if (payload['jobId'] != job_id or intent not in expected or type(slots) is not dict
+                or set(slots) != expected[intent] or any(type(v) is not str for v in slots.values())
+                or not hmac.compare_digest(_hash(_canonical(job_id, intent, slots)), action['action_hash'])):
+            raise ValueError
+    except (ValueError, KeyError, TypeError) as exc:
+        raise jobs.JobError('저장된 일정 내용을 확인할 수 없습니다.', status=409) from exc
+    return intent, slots
+
+
+def preview(con, job_id):
+    row = con.execute(
+        "SELECT a.*, j.conversation_id FROM job_actions a JOIN jobs j ON j.id=a.job_id "
+        "WHERE j.id=? AND j.state='queued'", (job_id,)
+    ).fetchone()
+    if row is None:
+        raise jobs.JobError('승인 대기 중인 내부 일정이 없습니다.', status=409)
+    intent, slots = _action_details(row, job_id)
+    return {'jobId': job_id, 'conversationId': row['conversation_id'], 'scope': 'haru_local_only',
+            'intent': intent, 'schedule': slots, 'actionHash': row['action_hash']}
+
+
 def stage_action(con, job_id, model_output, trusted):
     """Internal-only. Host owns trusted evidence, never the model response."""
     try:
@@ -93,21 +119,16 @@ def run_local(con, job_id, token, actor, now=None):
             not hmac.compare_digest(approval['action_hash'], action['action_hash']) or
             not hmac.compare_digest(job['actionHash'], action['action_hash'])):
         raise jobs.JobError('승인이 만료되었거나 내용이 다릅니다.', status=403)
-    payload = json.loads(action['action_json'])
-    if not hmac.compare_digest(_hash(_canonical(job['id'], payload['intent'], payload['slots'])), action['action_hash']):
-        raise jobs.JobError('작업 내용 무결성 오류.', status=409)
-    intent, args = payload['intent'], payload['slots']
-    if intent == 'schedule_create' and set(args) == {'title', 'datetime'}:
+    intent, args = _action_details(action, job['id'])
+    if intent == 'schedule_create':
         con.execute('INSERT INTO local_schedules (title, starts_at) VALUES (?, ?)',
                     (args['title'], args['datetime']))
-    elif intent == 'schedule_cancel' and set(args) == {'target'}:
+    else:
         matches = con.execute('SELECT id FROM local_schedules WHERE title=? AND active=1 LIMIT 2',
                               (args['target'],)).fetchall()
         if len(matches) != 1:
             raise jobs.JobError('취소 대상이 없거나 하나로 특정되지 않습니다.', status=409)
         con.execute('UPDATE local_schedules SET active=0 WHERE id=? AND active=1', (matches[0]['id'],))
-    else:
-        raise jobs.JobError('지원하지 않는 로컬 작업입니다.', status=403)
     con.execute('UPDATE job_approvals SET consumed_at=? WHERE job_id=? AND consumed_at IS NULL', (at, job['id']))
     changed = con.execute("UPDATE jobs SET state='done', updated_at=? WHERE id=? AND state='queued'",
                           (jobs._now(), job['id']))
