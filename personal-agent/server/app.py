@@ -83,7 +83,7 @@ APP_DIR = ROOT.parent / 'app'
 SCHEMA_PATH = ROOT / 'schema.sql'
 DB_PATH = Path(os.environ.get('HARU_DB', str(ROOT / 'data' / 'app.db'))).resolve()
 
-VERSION = '0.3.0'
+VERSION = '0.4.0'
 MAX_BODY = 1_000_000
 MAX_MESSAGE = 4000
 MAX_CONVERSATION_ID = 64
@@ -137,6 +137,12 @@ MIGRATION_COLUMNS = {
              'approval_expires_at': 'TEXT',
              # 승인을 실제로 소비해 실행을 열었다는 시각(v0.3.0). running인데 NULL이면 비정상 행.
              'approval_consumed_at': 'TEXT',
+             # 실행 회차(v0.4.0). /run이 running으로 올릴 때 +1 — 늦게 도착한 1회차 결과가
+             # 재승인된 2회차 행의 증거를 덮어쓰지 않게 evidence UPDATE가 이 값을 조건으로 건다.
+             'attempt': 'INTEGER NOT NULL DEFAULT 0',
+             # 승인이 무효가 된 이유·시각(v0.4.0). 무효화 COMMIT 뒤 응답이 유실되어 클라이언트가
+             # 409를 못 받아도, /run의 미승인 응답이 이 값으로 원인을 알려 줄 수 있다.
+             'invalidated_reason': 'TEXT', 'invalidated_at': 'TEXT',
              # 워커: result=응답 본문, started_at=처리 시작(클레임 표시), finished_at=끝난 시각.
              'result': 'TEXT', 'started_at': 'TEXT', 'finished_at': 'TEXT',
              # 실행 중 취소(A-11): 취소 요청 시각. running이면 워커가 집어 failed로 정리한다.
@@ -165,6 +171,9 @@ CREATE TABLE jobs_migrating (
   approved_hash    TEXT,
   approval_expires_at TEXT,
   approval_consumed_at TEXT,
+  attempt          INTEGER NOT NULL DEFAULT 0,
+  invalidated_reason TEXT,
+  invalidated_at   TEXT,
   result           TEXT,
   started_at       TEXT,
   finished_at      TEXT,
@@ -284,11 +293,12 @@ def migrate(con):
         con.execute(JOBS_REBUILD_SQL)
         con.execute(
             'INSERT INTO jobs_migrating (id, request_id, conversation_id, title, state, payload, error, error_code, '
-            'approval_token, approved_at, approved_hash, approval_expires_at, approval_consumed_at, result, started_at, finished_at, cancel_requested_at, evidence, created_at, updated_at) '
+            'approval_token, approved_at, approved_hash, approval_expires_at, approval_consumed_at, attempt, '
+            'invalidated_reason, invalidated_at, result, started_at, finished_at, cancel_requested_at, evidence, created_at, updated_at) '
             'SELECT id, request_id, conversation_id, title, '
             "CASE WHEN state = 'queued' THEN 'pending_approval' ELSE state END, "
             "COALESCE(payload, '{}'), error, error_code, approval_token, approved_at, approved_hash, approval_expires_at, "
-            'approval_consumed_at, result, '
+            'approval_consumed_at, COALESCE(attempt, 0), invalidated_reason, invalidated_at, result, '
             'started_at, finished_at, cancel_requested_at, evidence, COALESCE(created_at, datetime(\'now\')), '
             "COALESCE(updated_at, datetime('now')) FROM jobs"
         )
@@ -310,6 +320,11 @@ def migrate(con):
         "ON CONFLICT(id) DO NOTHING",
         (DEFAULT_PERSONA_BODY,),
     )
+    # 토큰을 교체했을 때 기존 대화가 잠기지 않게 옛 소유자를 새 토큰 소유자로 옮긴다(HARU_TOKEN_PREVIOUS).
+    moved_owners = migrate_conversation_owners(con)
+    if moved_owners:
+        sys.stderr.write('[conversations] 옛 토큰 소유자로 묶인 대화방 %d건을 지금 토큰 소유자로 옮겼습니다.\n'
+                         % moved_owners)
     # 재시작 복구: 결과를 알 수 없는 running(처리 시작됨) 작업을 failed로 내린다(자동 재실행 없음).
     # started_at IS NULL인 running(승인만 되고 워커가 아직 안 집은 것)은 그대로 둔다 — 워커가 이어 집는다.
     orphans = jobs.recover_orphans(con)
@@ -321,6 +336,11 @@ def migrate(con):
     if stray:
         sys.stderr.write('[jobs] 승인 기록(approval_consumed_at)이 없는 running %d건 — 워커가 집을 때 정리합니다(%s).\n'
                          % (stray, jobs.ORPHAN_RUNNING_CODE))
+    # 실행 증거 보존 기간(v0.4.0): 30일 지난 종료 작업의 evidence만 NULL로 지운다(해시·시각의 무기한 보관 금지).
+    # result·error·state는 사용자 화면의 기록이라 건드리지 않는다 — docs/DECISIONS.md 19.
+    swept = jobs.sweep_evidence(con)
+    if swept:
+        sys.stderr.write('[jobs] 보존 기간(30일)이 지난 실행 증거 %d건을 지웠습니다.\n' % swept)
 
 
 def init_db():
@@ -445,14 +465,52 @@ LOCAL_OWNER = 'local'
 def conversation_owner():
     """지금 요청의 인증 주체(대화방 소유자) 식별자.
 
-    이 서버는 **단일 사용자 토큰 하나**만 지원한다(HARU_TOKEN). 다중 사용자·세션별 분리는 범위 밖이다.
+    이 서버 **단일 사용자 토큰 하나**만 지원한다(HARU_TOKEN). 다중 사용자·세션별 분리는 범위 밖이다.
     소유자 값은 그 토큰의 sha256 앞 16자(`token_...`)이고, 토큰이 없으면 `local`이다.
     토큰 원문은 DB에 저장하지 않는다.
+
+    **토큰을 교체하면** 기존 방의 소유자 값이 달라져 잠긴다. 교체 직후 한 번
+    `HARU_TOKEN_PREVIOUS`(쉼표 구분 옛 토큰)을 넣고 기동하면 migrate가 소유자를 새 값으로 옮긴다(v0.4.0).
     """
     token = auth_token()
     if not token:
         return LOCAL_OWNER
     return 'token_' + hashlib.sha256(token.encode('utf-8')).hexdigest()[:16]
+
+
+def previous_token_owners():
+    """HARU_TOKEN_PREVIOUS(쉼표 구분 옛 토큰들)의 소유자 값 목록(v0.4.0).
+
+    소유자는 토큰 해시다 — 토큰을 바꾸면 기존 방이 "남의 방"이 되어 내 이력이 잠긴다.
+    교체 직후 옛 토큰을 이 환경변수에 넣고 한 번 기동하면 소유자를 이어받을 수 있다.
+    토큰을 지정하지 않는(단일 기기 개발) 경우는 해당 없다.
+    """
+    owners = []
+    for item in (os.environ.get('HARU_TOKEN_PREVIOUS') or '').split(','):
+        value = item.strip()
+        if value:
+            owners.append('token_' + hashlib.sha256(value.encode('utf-8')).hexdigest()[:16])
+    return owners
+
+
+def migrate_conversation_owners(con):
+    """옛 토큰의 소유자를 지금 토큰 소유자로 옮긴다(HARU_TOKEN_PREVIOUS). 반환: 옮긴 방 수.
+
+    기동 때 migrate가 한 번 부른다. 같은 기동에서 다시 돌면 0건이다(남은 옛 소유자가 없다).
+    현재 토큰이 없으면(local) 옮기지 않는다 — 어느 소유자로 옮겨야 할지 정할 수 없다.
+    """
+    current = conversation_owner()
+    if current == LOCAL_OWNER:
+        return 0
+    moved = 0
+    for old in previous_token_owners():
+        if old == current:
+            continue
+        cur = con.execute('UPDATE conversations SET owner = ? WHERE owner = ?', (current, old))
+        moved += cur.rowcount
+    if moved:
+        con.commit()
+    return moved
 
 
 def claim_conversation(con, conversation_id, owner=None):
@@ -462,15 +520,24 @@ def claim_conversation(con, conversation_id, owner=None):
     남의 방 id를 아는 사람이 그 이력을 이어받을 수 있다. 해법은 방 id를 소유자(인증 주체)와
     묶어 두고, 같은 id로 다른 소유자가 오면 **방을 넘겨주지 않는 것**이다(400).
 
-    - 행이 없으면 이 소유자의 새 방이다('new'). 행 생성은 save_exchange가 한다.
+    - 행이 없으면 **먼저 INSERT로 내 소유자로 만든다**('new'). 단순히 "없으면 새 방"이라고 답하면,
+      동시 첫 요청 두 건이 둘 다 통과해 진 쪽의 메시지가 이긴 쪽 방에 섞인다(v0.4.0에서 닫았다).
+      INSERT는 SQLite 쓰기 직렬화로 정확히 하나만 성공하고, 진 쪽은 아래 비교로 400을 받는다.
     - 소유자 기록이 비어 있는 옛 방(이 기능 전에 만들어진 행, owner NULL)이나 토큰 없이 쓰던 시절의 방
       (owner 'local')은 이 소유자로 채우고 이력을 그대로 쓴다('adopted'). 토큰을 처음 켰을 때 기존 대화가
       "남의 방"이 되어 막히면 안 되기 때문이다(인증 없이 쓰던 방은 인증이 생긴 뒤 첫 주인에게 귀속된다).
     - 그 밖에 다른 소유자의 방이면 ConversationOwnerError — 이력도 모델 문맥도 넘기지 않는다.
     """
     owner = owner or conversation_owner()
+    cur = con.execute(
+        'INSERT INTO conversations (id, owner) VALUES (?, ?) ON CONFLICT(id) DO NOTHING',
+        (conversation_id, owner),
+    )
+    if cur.rowcount == 1:
+        return owner, 'new'
     row = con.execute('SELECT id, owner FROM conversations WHERE id = ?', (conversation_id,)).fetchone()
     if row is None:
+        # 그 사이 누가 지웠다 — 다음 저장이 새 방을 만든다.
         return owner, 'new'
     stored = (row['owner'] or '').strip()
     if stored in ('', LOCAL_OWNER):

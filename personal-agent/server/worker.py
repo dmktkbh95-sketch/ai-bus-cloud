@@ -23,11 +23,23 @@
   한 문장의 조건부 UPDATE로만 집는다. 두 스레드·두 프로세스가 동시에 불러도
   SQLite 쓰기 직렬화 + `started_at IS NULL` 조건 때문에 정확히 하나만 rowcount 1을 받는다.
 
-동시 호출 상한 1 (v0.3.0)
+동시 호출 상한 1 (v0.3.0 → v0.4.0에서 슬롯 유지로 보강)
   워커는 작업 1건을 집어 1건만 처리하고, 모델 호출은 `MAX_CONCURRENT_CALLS=1` 세마포어로
-  한 번에 하나만 **시작**한다. 다만 타임아웃으로 응답 대기를 포기한 호출은 데몬 스레드에서
-  계속될 수 있어, 그 뒤에 시작하는 호출과는 겹칠 수 있다 — 이 사실은 evidence의 timedOutAt으로 남는다
-  ("중단됐다"고 적지 않는 이유와 같다).
+  한 번에 하나만 **시작**한다. v0.3.0은 타임아웃으로 응답 대기를 포기하면 세마포어를 바로 놓아서,
+  실제로는 계속 도는 호출 위에 다음 호출이 올라갔다. v0.4.0은 슬롯을 **실제 호출 스레드가 끝날 때까지**
+  잡고 있다(스레드의 finally에서 반납) — 타임아웃 뒤에도 슬롯이 차 있으면 다음 작업은 기다린다.
+  그대신 두 겹의 상한을 둔다: ①provider 호출에는 항상 유한한 소켓 타임아웃이 걸린다(providers의
+  urlopen timeout — 응답 없는 hang으로 스레드가 영원히 남지 않게) ②슬롯 대기에도 상한
+  (`HARU_SLOT_WAIT`, 기본 300초)을 두고 넘기면 `failed` + `code=slot_timeout`(모델 미호출)으로 끝낸다.
+  기다리는 작업 수는 `/api/health`의 `worker.jobsWaitingSlot`에, 진행 중 호출 수는
+  `worker.callsInFlight`·`worker.slotsHeld`에 실린다("타임아웃으로 실패 처리됐지만 호출은 진행 중"을 관측).
+
+실행 회차(attempt)와 늦은 결과 (v0.4.0)
+  `/run`이 running으로 올릴 때 `jobs.attempt`가 +1 된다. 워커의 evidence 갱신은 전부
+  `WHERE id=? AND COALESCE(attempt,0)=?`를 건다. 그래야 타임아웃으로 포기한 1회차 호출 스레드가
+  늦게 깨어나도, 그 사이 재승인돼 running이 된 2회차 행의 증거를 덮어쓰지 않는다(불일치면 버리고 로그).
+  타임아웃된 호출이 늦게 결과를 내면 `evidence`에 `lateResultAt`·`lateResponseChars`·`lateResponseHmac`만
+  남긴다 — `result`에는 절대 넣지 않고 자동 재실행·자동 반영도 하지 않는다.
 
 타임아웃의 정직한 표기 (v0.3.0, 닷 지적)
   daemon 스레드 join만 끝난 것이므로 모델 호출은 계속될 수 있다. 그래서
@@ -44,17 +56,23 @@
 승인 소비 표시(approval_consumed_at)
   정상 running 행은 /run이 approval_consumed_at을 남긴다. 집기 전에 옛 running 행을 구제한 뒤
   `running AND approval_consumed_at IS NULL`(승인 기록 자체가 없는 비정상 행)만 failed +
-  `orphan_running_no_approval`로 정리한다(jobs.sweep_orphan_running). 모델은 부르지 않는다.
+  `orphan_running_no_approval`로 정리한다(jobs.sweep_orphan_running). 옛 행 구제(approved_at으로
+  consumed 채우기)는 **`attempt = 0`인 행으로 한정**한다(v0.4.0) — /run이 attempt를 1 이상으로 올리면서
+  consumed를 같이 쓰므로, attempt > 0인데 consumed가 NULL이면 진짜 비정상이다. 모델은 부르지 않는다.
 
 승인 창 검사
   잡은 작업의 approval_expires_at이 지난 값이면 모델을 부르지 않고 failed로 끝낸다
   (error_code=approval_expired). /run이 running으로 올릴 때 만료 시각을 지우므로 정상 경로에는 없고,
   옛 행·다른 기록 경로가 남긴 running 행을 막는 안전망이다.
 
-실행 증거(evidence) — A-11
+실행 증거(evidence) — A-11 / v0.4.0 키드 HMAC
   모델을 부른 작업에는 `jobs.evidence`에 **최소 메타데이터만** 남긴다(JSON 문자열, 원문 없음):
     callId(uuid) · status(started|returned|cancelled) · provider · model · startedAt · returnedAt ·
-    cancelledAt · requestChars · responseChars · responseSha256(원문 해시만) · promptSha256
+    cancelledAt · timedOutAt · lateResultAt · lateResponseChars · lateResponseHmac ·
+    requestChars · responseChars · responseHmac · promptHmac · hmacVersion
+  v0.3.0의 `promptSha256`·`responseSha256`은 v0.4.0에서 **키드 HMAC(`promptHmac`·`responseHmac`)으로 교체**했다
+  — "안녕" 같은 저엔트로피 문장은 sha256도 대입으로 알아낼 수 있으므로 서버 키로 HMAC한다(evidence.py).
+  키는 `HARU_HMAC_KEY` 또는 `server/data/.hmac-key`(0600)이고 `hmacVersion`이 키 세대를 표시한다.
   모델 응답은 외부 부작용의 영수증이 아니고, 원문을 따로 보관하면 유출·보존 정책 문제가 생긴다.
   그래서 원문은 `result`(사용자에게 보여 줄 답)에만 남기고, evidence에는 해시·글자수만 남긴다.
   호출 전에 status=started를 먼저 기록하므로, 호출 도중 프로세스가 죽어 재시작 복구가
@@ -70,7 +88,6 @@
 """
 
 import atexit
-import hashlib
 import json
 import os
 import sqlite3
@@ -81,6 +98,7 @@ import uuid
 from datetime import datetime, timezone
 
 import context
+import evidence as evidence_store
 import jobs
 import providers
 
@@ -94,10 +112,27 @@ RESULT_MAX = 20000               # 응답 본문 저장 상한(자)
 ERROR_MAX = 500                  # jobs.set_state와 같은 상한
 THREAD_NAME = 'haru-worker'
 
-# 동시 모델 호출 상한(v0.3.0) — 상수로 고정한다. 타임아웃으로 포기한 호출은 계속될 수 있으므로
-# "시작을 직렬화한다"는 뜻이다(모듈 docstring 참고).
+# 동시 모델 호출 상한(v0.3.0) — 상수로 고정한다. v0.4.0부터 슬롯은 **실제 호출 스레드가 끝날 때까지**
+# 잡고 있다(타임아웃으로 대기를 포기해도 다음 호출이 그 위에 올라가지 않는다).
 MAX_CONCURRENT_CALLS = 1
 _call_slots = threading.Semaphore(MAX_CONCURRENT_CALLS)
+
+# 슬롯 대기 상한(v0.4.0) — provider가 응답 없이 hang해 슬롯이 잡혀 있어도 작업이 조용히 사라지지 않게
+# 일정 시간 뒤 `failed` + slot_timeout으로 끝낸다. HARU_SLOT_WAIT로 바꾼다.
+DEFAULT_SLOT_WAIT = 300.0
+MIN_SLOT_WAIT = 0.1
+MAX_SLOT_WAIT = 3600.0
+SLOT_TIMEOUT_CODE = 'slot_timeout'
+SLOT_TIMEOUT_ERROR = (
+    '앞선 모델 호출이 끝나기를 기다렸지만 동시 호출 상한(1)이 비지 않아 실행을 시작하지 못했어요. '
+    '이 작업은 모델을 호출하지 않았습니다. 자동 재실행하지 않았으니 잠시 뒤 새 requestId로 다시 시도해 주세요.'
+)
+
+# 진행 중 호출·잡고 있는 슬롯·슬롯을 기다리는 작업 수(v0.4.0 관측). 락 하나로 센다.
+_calls_lock = threading.Lock()
+_calls_in_flight = 0
+_slots_held = 0
+_jobs_waiting_slot = 0
 
 # 승인된(=running으로 열린) 작업 중 아직 아무도 집지 않은 것 하나를 골라 표시한다.
 # started_at을 표시로 쓴다(워커가 실제로 처리를 시작한 시각).
@@ -143,6 +178,57 @@ def job_timeout():
     return _env_seconds('HARU_JOB_TIMEOUT', DEFAULT_JOB_TIMEOUT, MIN_JOB_TIMEOUT, MAX_JOB_TIMEOUT)
 
 
+def slot_wait():
+    """슬롯이 빌 때까지 기다리는 상한(초). HARU_SLOT_WAIT."""
+    return _env_seconds('HARU_SLOT_WAIT', DEFAULT_SLOT_WAIT, MIN_SLOT_WAIT, MAX_SLOT_WAIT)
+
+
+def call_stats():
+    """실제 진행 중 호출 수·잡고 있는 슬롯·슬롯을 기다리는 작업 수(v0.4.0 관측)."""
+    with _calls_lock:
+        return {
+            'callsInFlight': _calls_in_flight,
+            'slotsHeld': _slots_held,
+            'jobsWaitingSlot': _jobs_waiting_slot,
+            'maxConcurrentCalls': MAX_CONCURRENT_CALLS,
+        }
+
+
+def acquire_slot():
+    """동시 호출 슬롯 1개를 잡는다. 반환: 잡았으면 True, 대기 상한(HARU_SLOT_WAIT)을 넘기면 False.
+
+    잡은 슬롯은 **반드시 실제 호출 스레드**가 끝날 때 `release_slot()`으로 반납한다(호출자 아님).
+    타임아웃으로 응답 대기를 포기해도 반납하지 않는다 — 그 호출이 아직 돌고 있기 때문이다.
+    """
+    global _slots_held, _jobs_waiting_slot
+    if _call_slots.acquire(blocking=False):
+        with _calls_lock:
+            _slots_held += 1
+        return True
+    with _calls_lock:
+        _jobs_waiting_slot += 1
+        stats = {'callsInFlight': _calls_in_flight, 'slotsHeld': _slots_held}
+    _log('동시 호출 상한(%d)이 차 있어 기다립니다 — 앞선 호출이 아직 진행 중입니다(callsInFlight=%d, slotsHeld=%d, 상한 %gs).'
+         % (MAX_CONCURRENT_CALLS, stats['callsInFlight'], stats['slotsHeld'], slot_wait()))
+    try:
+        got = _call_slots.acquire(timeout=slot_wait())
+    finally:
+        with _calls_lock:
+            _jobs_waiting_slot -= 1
+    if got:
+        with _calls_lock:
+            _slots_held += 1
+    return got
+
+
+def release_slot():
+    """슬롯을 반납한다(실제 호출 스레드의 finally에서만 부른다)."""
+    global _slots_held
+    with _calls_lock:
+        _slots_held = max(0, _slots_held - 1)
+    _call_slots.release()
+
+
 def _connect():
     # app.py가 worker를 import하므로 여기서는 함수 안에서 가져온다(순환 import 방지).
     import app
@@ -165,6 +251,8 @@ def claim(con, now=None):
       방금 찍은 started_at으로 id를 다시 찾는다(표시가 유일하므로 같은 결과).
     - 집기 전에 승인 없이 running이 된 비정상 행을 정리한다(v0.3.0, jobs.sweep_orphan_running).
       정리한 건수는 로그로 남기고, 그 행들은 모델을 부르지 않으므로 CLAIM_SQL에도 걸리지 않는다.
+      v0.4.0: 옛 행 구제(approved_at → approval_consumed_at)는 attempt=0인 행만 — attempt>0인데
+      consumed가 NULL이면 진짜 비정상이므로 구제하지 않고 failed로 내린다.
     """
     swept = jobs.sweep_orphan_running(con)
     if swept:
@@ -247,12 +335,12 @@ def _cancel_requested(job_id):
 
 # ---------------------------------------------------------------- 증거
 
-def _sha256(text):
-    return hashlib.sha256(text.encode('utf-8')).hexdigest()
-
-
 def _prompt_digest(built):
-    """모델에 보낸 프롬프트의 (글자수, sha256). 원문이 아니라 해시·길이만 남긴다."""
+    """모델에 보낸 프롬프트의 (글자수, promptHmac). 원문이 아니라 HMAC·길이만 남긴다.
+
+    sha256이 아니라 **키드 HMAC**을 쓰는 이유: 저엔트로피 문장은 sha256도 대입으로 원문을
+    알아낼 수 있다(v0.4.0). 계산은 evidence.py 한 곳에서만 한다.
+    """
     system = built.get('system') if isinstance(built.get('system'), str) else ''
     messages = built.get('messages') or []
     chars = len(system)
@@ -261,7 +349,7 @@ def _prompt_digest(built):
             chars += len(item['content'])
     canonical = json.dumps({'system': system, 'messages': messages},
                            ensure_ascii=False, sort_keys=True, separators=(',', ':'))
-    return chars, _sha256(canonical)
+    return chars, evidence_store.hmac_hex(canonical)
 
 
 def _evidence_json(evidence):
@@ -271,7 +359,7 @@ def _evidence_json(evidence):
     return json.dumps(evidence, ensure_ascii=False, sort_keys=True)
 
 
-def _new_evidence(provider, model, request_chars, prompt_sha256):
+def _new_evidence(provider, model, request_chars, prompt_hmac):
     """호출 시작 시점의 증거. 응답을 받으면 _returned_evidence가 채운다."""
     return {
         'callId': str(uuid.uuid4()),
@@ -282,29 +370,37 @@ def _new_evidence(provider, model, request_chars, prompt_sha256):
         'returnedAt': None,
         'cancelledAt': None,
         'timedOutAt': None,
+        'lateResultAt': None,
+        'lateResponseChars': None,
+        'lateResponseHmac': None,
         'requestChars': request_chars,
         'responseChars': 0,
-        'responseSha256': None,
-        'promptSha256': prompt_sha256,
+        'responseHmac': None,
+        'promptHmac': prompt_hmac,
+        'hmacVersion': evidence_store.hmac_version(),
     }
 
 
-def _timed_out_evidence(evidence, timed_out_at=None):
-    """응답 대기를 포기한 호출의 증거.
+def _timed_out_patch(timed_out_at=None):
+    """응답 대기를 포기한 호출의 증거 patch.
 
     status는 **started 그대로** 둔다 — 호출은 시작됐고 응답은 돌아오지 않았다. 그 호출이 실제로
     계속되고 있을 수 있으므로 returned/cancelled 어느 쪽으로도 적지 않는다.
     """
-    if evidence is None:
+    return {'status': 'started', 'timedOutAt': timed_out_at or _now()}
+
+
+def _safe_hmac(text):
+    """HMAC 계산 — 키를 읽지 못해도 호출 경로를 죽이지 않는다(evidence 관측만 비운다)."""
+    try:
+        return evidence_store.hmac_hex(text)
+    except Exception as err:  # noqa: BLE001 — 실행 결과는 저장해야 한다(관측 실패로 멈추지 않는다)
+        _log('응답 HMAC 계산 실패(증거 필드를 비웁니다): %s' % err)
         return None
-    updated = dict(evidence)
-    updated['status'] = 'started'
-    updated['timedOutAt'] = timed_out_at or _now()
-    return updated
 
 
 def _returned_evidence(evidence, result):
-    """호출이 응답을 돌려준 경우. 해시는 **원문 문자열**의 sha256이다(원문은 저장하지 않는다)."""
+    """호출이 응답을 돌려준 경우. HMAC은 **원문 문자열**의 키드 HMAC이다(원문은 저장하지 않는다)."""
     reply = result.get('reply') if isinstance(result, dict) else None
     text = reply if isinstance(reply, str) else ''
     updated = dict(evidence)
@@ -314,13 +410,24 @@ def _returned_evidence(evidence, result):
         'provider': (result or {}).get('provider') or evidence['provider'],
         'model': (result or {}).get('model') or evidence['model'],
         'responseChars': len(text),
-        'responseSha256': _sha256(text),
+        'responseHmac': _safe_hmac(text),
     })
     return updated
 
 
+def _late_fields(result, late_at=None):
+    """늦게 도착한 결과의 증거 필드(v0.4.0) — result에는 넣지 않는다."""
+    reply = result.get('reply') if isinstance(result, dict) else None
+    text = reply if isinstance(reply, str) else ''
+    return {
+        'lateResultAt': late_at or _now(),
+        'lateResponseChars': len(text),
+        'lateResponseHmac': _safe_hmac(text),
+    }
+
+
 def _cancelled_evidence(evidence, cancelled_at):
-    """결과를 버린 경우(호출 뒤 취소). 응답 해시·길이는 남기고 상태만 cancelled로 바꾼다."""
+    """결과를 버린 경우(호출 뒤 취소). 응답 HMAC·길이는 남기고 상태만 cancelled로 바꾼다."""
     if evidence is None:
         return None
     updated = dict(evidence)
@@ -329,7 +436,50 @@ def _cancelled_evidence(evidence, cancelled_at):
     return updated
 
 
-def _record_started_evidence(job_id, evidence):
+def _evidence_where(job_id, attempt, running_only=False):
+    """evidence 갱신의 WHERE·인자. **회차(attempt)를 반드시 건다**(v0.4.0)."""
+    where = 'id = ?'
+    args = [job_id]
+    if attempt is not None:
+        where += ' AND COALESCE(attempt, 0) = ?'
+        args.append(int(attempt))
+    if running_only:
+        where += " AND state = 'running'"
+    return where, args
+
+
+def _patch_evidence(job_id, patch, attempt=None, running_only=False):
+    """evidence를 읽어 patch만 덮어쓴다(다른 필드를 지우지 않는다). 반환 'ok'|'stale'|'error'.
+
+    읽기·쓰기를 `BEGIN IMMEDIATE` 한 트랜잭션으로 묶어, 늦은 결과 기록과 타임아웃 표시가
+    서로를 지우지 않게 한다. **회차가 다르면(stale)** 아무것도 쓰지 않는다 — 늦게 살아난
+    1회차 호출이 재승인된 2회차 행의 증거를 덮어쓰는 사고를 막는다.
+    """
+    where, args = _evidence_where(job_id, attempt, running_only=running_only)
+    try:
+        with _connect() as con:
+            con.execute('BEGIN IMMEDIATE')
+            row = con.execute('SELECT evidence FROM jobs WHERE ' + where, args).fetchone()
+            if row is None:
+                con.rollback()
+                return 'stale' if attempt is not None else 'error'
+            current = {}
+            if row['evidence']:
+                try:
+                    current = json.loads(row['evidence'])
+                except (TypeError, ValueError):
+                    current = {}
+            if not isinstance(current, dict):
+                current = {}
+            current.update(patch)
+            con.execute('UPDATE jobs SET evidence = ? WHERE ' + where, [_evidence_json(current)] + args)
+        return 'ok'
+    except sqlite3.Error as err:
+        _log('작업 %s 증거 갱신 실패(회차 %s): %s' % (job_id, attempt, err))
+        return 'error'
+
+
+def _record_started_evidence(job_id, attempt, evidence):
     """호출 **전에** status=started를 기록한다. 반환: 기록됐는가(v0.3.0).
 
     그래야 호출 도중 프로세스가 죽어도 "모델 호출은 시작됐다"는 사실이 남는다
@@ -337,83 +487,76 @@ def _record_started_evidence(job_id, evidence):
     **이 기록이 실패하면 호출자는 모델을 부르면 안 된다** — 기록 없는 실행은 나중에 확인할 수 없다
     (fail-closed). 그래서 성공 여부를 돌려준다.
     """
+    where, args = _evidence_where(job_id, attempt, running_only=True)
     try:
         with _connect() as con:
-            con.execute(
-                "UPDATE jobs SET evidence = ? WHERE id = ? AND state = 'running'",
-                (_evidence_json(evidence), job_id),
-            )
+            con.execute('UPDATE jobs SET evidence = ? WHERE ' + where, [_evidence_json(evidence)] + args)
         return True
     except sqlite3.Error as err:
         _log('작업 %s 증거 기록 실패(모델을 부르지 않습니다): %s' % (job_id, err))
         return False
 
 
-def _update_evidence(job_id, evidence):
-    """호출 **뒤** 증거 갱신(응답 해시·시각·status=returned/cancelled). 실패하면 False.
+def _update_evidence(job_id, attempt, evidence):
+    """호출 **뒤** 증거 갱신(응답 HMAC·시각·status=returned/cancelled). 실패하면 False.
 
     실패해도 실행(모델 호출)은 되돌릴 수 없으므로 결과 저장을 막지 않는다. 호출자가
     `code=evidence_incomplete`로 표시한다.
     """
+    return _patch_evidence(job_id, evidence, attempt=attempt, running_only=True) == 'ok'
+
+
+def _mark_evidence_incomplete(job_id, attempt):
+    """호출 뒤 증거 갱신에 실패한 작업을 표시한다. result·state는 건드리지 않는다."""
+    where, args = _evidence_where(job_id, attempt)
     try:
         with _connect() as con:
             con.execute(
-                "UPDATE jobs SET evidence = ?, updated_at = ? WHERE id = ? AND state = 'running'",
-                (_evidence_json(evidence), _now(), job_id),
-            )
-        return True
-    except sqlite3.Error as err:
-        _log('작업 %s 증거 갱신 실패(결과는 저장하고 evidence_incomplete로 표시): %s' % (job_id, err))
-        return False
-
-
-def _mark_evidence_incomplete(job_id):
-    """호출 뒤 증거 갱신에 실패한 작업을 표시한다. result·state는 건드리지 않는다.
-
-    error 미쓰기.
-    """
-    try:
-        with _connect() as con:
-            con.execute(
-                "UPDATE jobs SET error_code = ?, updated_at = ? WHERE id = ? AND state = 'done'",
-                (jobs.EVIDENCE_INCOMPLETE_CODE, _now(), job_id),
+                "UPDATE jobs SET error_code = ?, updated_at = ? WHERE " + where + " AND state = 'done'",
+                [jobs.EVIDENCE_INCOMPLETE_CODE, _now()] + args,
             )
     except sqlite3.Error as err:
         _log('작업 %s evidence_incomplete 표시 실패: %s' % (job_id, err))
 
 
-def _finish(job_id, result=None, error=None, code=None, evidence=None):
+def _finish(job_id, attempt=None, result=None, error=None, code=None, evidence=None):
     """클레임한 작업을 done 또는 failed로 끝낸다(running일 때만). `code`는 실패 사유의 기계용 이름.
 
     `evidence`는 모델 호출 메타데이터 dict다. None이면 기존 값을 건드리지 않는다(COALESCE) —
     모델을 부르지 않은 종료(만료·취소·DB 오류)가 남아 있는 증거를 지우지 않게.
+    `attempt`(회차)도 조건에 건다(v0.4.0) — 재승인으로 회차가 바뀐 뒤에 늦게 도착한 종료가
+    다음 회차의 running 행을 failed로 내리지 않게.
     """
     now = _now()
+    guard, guard_args = '', []
+    if attempt is not None:
+        guard = ' AND COALESCE(attempt, 0) = ?'
+        guard_args = [int(attempt)]
     try:
         with _connect() as con:
             if error is not None:
                 cur = con.execute(
                     "UPDATE jobs SET state = 'failed', error = ?, error_code = ?, result = NULL, finished_at = ?, "
-                    "updated_at = ?, evidence = COALESCE(?, evidence) WHERE id = ? AND state = 'running'",
-                    (str(error).strip()[:ERROR_MAX], code, now, now, _evidence_json(evidence), job_id),
+                    "updated_at = ?, evidence = COALESCE(?, evidence) WHERE id = ? AND state = 'running'" + guard,
+                    (str(error).strip()[:ERROR_MAX], code, now, now, _evidence_json(evidence), job_id) + tuple(guard_args),
                 )
             else:
                 text = result if isinstance(result, str) else ''
                 cur = con.execute(
                     "UPDATE jobs SET state = 'done', result = ?, error = NULL, error_code = NULL, finished_at = ?, "
                     "updated_at = ?, evidence = COALESCE(?, evidence) "
-                    "WHERE id = ? AND state = 'running' AND cancel_requested_at IS NULL",
-                    (text[:RESULT_MAX], now, now, _evidence_json(evidence), job_id),
+                    "WHERE id = ? AND state = 'running' AND cancel_requested_at IS NULL" + guard,
+                    (text[:RESULT_MAX], now, now, _evidence_json(evidence), job_id) + tuple(guard_args),
                 )
                 if cur.rowcount != 1:
                     # 확인과 저장 사이(마이크로초)에 취소가 들어왔다 — 결과를 쓰지 않고 취소 문구로 끝낸다.
-                    # 증거도 cancelled로 바꾼다(응답 해시·길이는 그대로 — 호출은 끝났다는 사실이 남는다).
+                    # 증거도 cancelled로 바꾼다(응답 HMAC·길이는 그대로 — 호출은 끝났다는 사실이 남는다).
                     cur = con.execute(
                         "UPDATE jobs SET state = 'failed', error = ?, error_code = ?, result = NULL, finished_at = ?, "
                         "updated_at = ?, evidence = COALESCE(?, evidence) "
-                        "WHERE id = ? AND state = 'running' AND cancel_requested_at IS NOT NULL",
+                        "WHERE id = ? AND state = 'running' AND cancel_requested_at IS NOT NULL" + guard,
                         (jobs.CANCEL_AFTER_CALL_ERROR, jobs.CANCEL_ERROR_CODE, now, now,
-                         _evidence_json(_cancelled_evidence(evidence, now)), job_id),
+                         _evidence_json(_cancelled_evidence(evidence, now)), job_id) + tuple(guard_args),
                     )
             return cur.rowcount == 1
     except sqlite3.Error as err:
@@ -421,26 +564,64 @@ def _finish(job_id, result=None, error=None, code=None, evidence=None):
         return False
 
 
-def _call_with_timeout(chat_fn, built, provider, model, timeout):
+def _record_late_result(job_id, attempt, evidence, result):
+    """타임아웃으로 포기한 호출이 **늦게** 결과를 냈을 때(1회차 스레드).
+
+    evidence에 `lateResultAt`·`lateResponseChars`·`lateResponseHmac`만 남긴다. `result`에는 절대
+    넣지 않고, 자동 재실행·자동 반영도 하지 않는다. 회차(attempt)가 다르면(그 사이 재승인돼
+    2회차가 돌고 있으면) 아무것도 쓰지 않고 로그만 남긴다 — 남의 행을 덮어쓰지 않는다.
+    """
+    patch = _late_fields(result)
+    status = _patch_evidence(job_id, patch, attempt=attempt)
+    if status == 'stale':
+        _log('작업 %s 회차 %s의 늦은 결과는 버렸습니다(그 사이 새 회차). lateResponseChars=%d'
+             % (job_id, attempt, patch['lateResponseChars']))
+    elif status != 'ok':
+        _log('작업 %s 늦은 결과(회차 %s)를 증거에 남기지 못했습니다.' % (job_id, attempt))
+    return status
+
+
+def _call_with_timeout(chat_fn, built, provider, model, timeout, job_id=None, attempt=None, evidence=None):
     """모델 호출 1회에 시간 상한을 건다. (결과, 오류문장, 시간초과여부).
 
     anthropic·gemini SDK 없이 표준 라이브러리만 쓰므로, 호출을 데몬 스레드에서 돌리고
     join(timeout)으로 기다린다. **join이 끝난 것은 응답 대기를 그만둔 것이지 모델 호출을 중단한
     것이 아니다** — 늦게 끝난 호출은 계속될 수 있고 결과만 버린다. 그래서 문구도 "중단"이라고 쓰지 않는다.
-    동시 호출은 `MAX_CONCURRENT_CALLS`(=1) 세마포어로 시작을 직렬화한다.
+    동시 호출은 `MAX_CONCURRENT_CALLS`(=1) 세마포어로 시작을 직렬화하되, 슬롯은 **이 스레드가 끝날 때**
+    반납한다(v0.4.0) — 타임아웃으로 대기를 포기해도 그 호출이 도는 동안 다음 호출은 올라가지 않는다.
+    늦게 나온 결과는 `_record_late_result`로 evidence에만 남긴다(클로저가 job_id·attempt를 캡처).
     """
     box = {}
+    gave_up = threading.Event()
 
     def target():
+        global _calls_in_flight
+        with _calls_lock:
+            _calls_in_flight += 1
         try:
             box['result'] = chat_fn(built, provider=provider, model=model)
         except BaseException as err:  # noqa: BLE001 — 워커가 죽지 않게 전부 받는다
             box['error'] = err
+        finally:
+            with _calls_lock:
+                _calls_in_flight = max(0, _calls_in_flight - 1)
+            release_slot()   # 실제 호출 스레드가 끝날 때만 슬롯을 반납한다
+        # 이미 타임아웃으로 실패 처리된 작업이면 결과는 evidence에만 남긴다(result에는 넣지 않는다).
+        if gave_up.is_set() and 'result' in box:
+            _record_late_result(job_id, attempt, evidence, box['result'])
 
     thread = threading.Thread(target=target, name='haru-job-call', daemon=True)
-    thread.start()
+    try:
+        thread.start()
+    except BaseException:
+        release_slot()
+        return None, '모델 호출 스레드를 시작하지 못해 작업을 실행하지 못했어요.', False
     thread.join(timeout)
     if thread.is_alive():
+        gave_up.set()
+        stats = call_stats()
+        _log('작업 %s 응답 대기를 포기했습니다(%.2fs) — 실제 호출은 계속 진행 중일 수 있습니다 '
+             '(callsInFlight=%d, slotsHeld=%d).' % (job_id, timeout, stats['callsInFlight'], stats['slotsHeld']))
         error_text = '모델 응답이 %g초 안에 오지 않아 작업을 실패로 표시했어요. %s' % (
             timeout, jobs.PROVIDER_TIMEOUT_TEXT)
         return None, error_text, True
@@ -475,7 +656,7 @@ def process(job_id, chat=None, timeout=None):
         with _connect() as con:
             row = con.execute(
                 "SELECT id, title, payload, conversation_id, state, started_at, approved_at, "
-                "approval_expires_at FROM jobs WHERE id = ?",
+                "approval_expires_at, COALESCE(attempt, 0) AS attempt FROM jobs WHERE id = ?",
                 (job_id,),
             ).fetchone()
     except sqlite3.Error as err:
@@ -483,22 +664,24 @@ def process(job_id, chat=None, timeout=None):
         return None
     if row is None or row['state'] != 'running':
         return None
+    # 실행 회차(v0.4.0) — 이 회차의 증거에만 쓴다.
+    attempt = int(row['attempt'] or 0)
 
     # 승인 유효 시간이 지난 작업은 실행하지 않는다 — 승인 창은 실행 자격의 일부다.
     # /run이 running으로 올릴 때 만료 시각을 지우므로 정상 경로에서는 걸리지 않는다.
     # 옛 행이나 다른 기록 경로가 남긴 running 행을 막는 안전망이고, 모델은 부르지 않는다.
     if jobs.approval_window_passed(row['approval_expires_at']):
         _log('작업 %s 승인 유효 시간이 지나 실행하지 않습니다.' % job_id)
-        return 'failed' if _finish(job_id, error=jobs.APPROVAL_EXPIRED_ERROR,
+        return 'failed' if _finish(job_id, attempt, error=jobs.APPROVAL_EXPIRED_ERROR,
                                    code=jobs.APPROVAL_EXPIRED_ERROR_CODE) else None
 
     message = job_message(row)
     if not message:
-        return 'failed' if _finish(job_id, error='작업에 실행할 내용(message)이 없어요.') else None
+        return 'failed' if _finish(job_id, attempt, error='작업에 실행할 내용(message)이 없어요.') else None
 
     # A-11: 실행 전에 취소 요청이 와 있으면 모델을 부르지 않는다(비용·부수효과 없음).
     if _cancel_requested(job_id):
-        return 'failed' if _finish(job_id, error=jobs.CANCEL_BEFORE_CALL_ERROR,
+        return 'failed' if _finish(job_id, attempt, error=jobs.CANCEL_BEFORE_CALL_ERROR,
                                    code=jobs.CANCEL_ERROR_CODE) else None
 
     provider, model = job_provider(row)
@@ -507,52 +690,69 @@ def process(job_id, chat=None, timeout=None):
             built = context.build_context(con, message, conversation_id=row['conversation_id'] or '')
     except sqlite3.Error as err:
         _log('작업 %s context 조립 실패: %s' % (job_id, err))
-        return 'failed' if _finish(job_id, error='작업 내용을 준비하다 DB 오류가 났어요.') else None
+        return 'failed' if _finish(job_id, attempt, error='작업 내용을 준비하다 DB 오류가 났어요.') else None
     except providers.ProviderError as err:
-        return 'failed' if _finish(job_id, error=_describe_error(err)) else None
+        return 'failed' if _finish(job_id, attempt, error=_describe_error(err)) else None
 
     # context를 만드는 사이에 취소가 들어올 수 있다 — 호출 직전에 다시 본다.
     if _cancel_requested(job_id):
-        return 'failed' if _finish(job_id, error=jobs.CANCEL_BEFORE_CALL_ERROR,
+        return 'failed' if _finish(job_id, attempt, error=jobs.CANCEL_BEFORE_CALL_ERROR,
                                    code=jobs.CANCEL_ERROR_CODE) else None
 
-    # 호출 증거(A-11) — 원문 없이 해시·길이·시각만. 호출 전에 status=started를 먼저 기록한다.
+    # 호출 증거(A-11) — 원문 없이 HMAC·길이·시각만. 호출 전에 status=started를 먼저 기록한다.
     # **기록에 실패하면 모델을 부르지 않는다**(v0.3.0 fail-closed) — 기록 없는 실행은 확인할 수 없다.
-    prompt_chars, prompt_sha = _prompt_digest(built)
-    evidence = _new_evidence(provider, model, prompt_chars, prompt_sha)
-    if not _record_started_evidence(job_id, evidence):
-        return 'failed' if _finish(job_id, error=jobs.EVIDENCE_WRITE_FAILED_ERROR,
+    # 키를 읽지 못해도 기록할 수 없으므로 같은 게이트로 끝낸다(모델 미호출).
+    try:
+        prompt_chars, prompt_hmac = _prompt_digest(built)
+        evidence = _new_evidence(provider, model, prompt_chars, prompt_hmac)
+    except evidence_store.EvidenceKeyError as err:
+        _log('작업 %s HMAC 키를 읽지 못해 모델을 부르지 않습니다: %s' % (job_id, err))
+        return 'failed' if _finish(job_id, attempt, error=jobs.EVIDENCE_WRITE_FAILED_ERROR,
                                    code=jobs.EVIDENCE_WRITE_FAILED_CODE) else None
 
     chat_fn = chat or providers.chat
     limit = job_timeout() if timeout is None else timeout
-    with _call_slots:   # 동시 모델 호출 상한(MAX_CONCURRENT_CALLS=1) — 시작을 직렬화한다
-        result, error_text, timed_out = _call_with_timeout(chat_fn, built, provider, model, limit)
+    # 동시 호출 상한(MAX_CONCURRENT_CALLS=1): 슬롯은 실제 호출 스레드가 끝날 때 반납된다(v0.4.0).
+    # 대기 상한(HARU_SLOT_WAIT)을 넘기면 모델을 부르지 않고 failed + slot_timeout으로 끝낸다.
+    # (증거를 쓰기 전에 슬롯을 잡는다 — 슬롯을 못 잡았는데 "호출이 시작됐다"는 증거를 남기지 않는다.)
+    if not acquire_slot():
+        _log('작업 %s 동시 호출 슬롯을 %gs 안에 잡지 못해 실행하지 않았습니다(%s).'
+             % (job_id, slot_wait(), SLOT_TIMEOUT_CODE))
+        return 'failed' if _finish(job_id, attempt, error=SLOT_TIMEOUT_ERROR,
+                                   code=SLOT_TIMEOUT_CODE) else None
+    if not _record_started_evidence(job_id, attempt, evidence):
+        release_slot()   # 호출 스레드가 없으니 슬롯은 여기서 반납한다.
+        return 'failed' if _finish(job_id, attempt, error=jobs.EVIDENCE_WRITE_FAILED_ERROR,
+                                   code=jobs.EVIDENCE_WRITE_FAILED_CODE) else None
+    result, error_text, timed_out = _call_with_timeout(
+        chat_fn, built, provider, model, limit, job_id=job_id, attempt=attempt, evidence=evidence)
     # 모델 호출이 도는 동안 취소가 들어올 수 있다 — 응답은 버리고 결과를 저장하지 않는다.
-    # 증거에는 호출이 끝났다는 사실(returnedAt·응답 해시)과 취소 시각만 남긴다(원문 없음).
+    # 증거에는 호출이 끝났다는 사실(returnedAt·응답 HMAC)과 취소 시각만 남긴다(원문 없음).
     cancelled_at = _cancel_signal(job_id)
     if cancelled_at:
         finished = _returned_evidence(evidence, result) if isinstance(result, dict) else evidence
-        return 'failed' if _finish(job_id, error=jobs.CANCEL_AFTER_CALL_ERROR,
+        return 'failed' if _finish(job_id, attempt, error=jobs.CANCEL_AFTER_CALL_ERROR,
                                    code=jobs.CANCEL_ERROR_CODE,
                                    evidence=_cancelled_evidence(finished, cancelled_at)) else None
     if error_text is not None:
         # 응답을 받지 못한 실패 중 타임아웃은 evidence에 timedOutAt을 남기고 code로 구분한다(v0.3.0).
         # (제공자 오류는 status=started 그대로 — "호출은 시작됐고 응답은 돌아오지 않았다".)
         if timed_out:
-            timed = _update_evidence(job_id, _timed_out_evidence(evidence))
-            if not timed:
-                _log('작업 %s 타임아웃 증거(timedOutAt) 갱신 실패' % job_id)
-            return 'failed' if _finish(job_id, error=error_text, code=jobs.PROVIDER_TIMEOUT_CODE) else None
-        return 'failed' if _finish(job_id, error=error_text, evidence=evidence) else None
+            # lateResultAt·lateResponseHmac 같은 다른 필드를 지우지 않도록 patch로 합친다(v0.4.0).
+            timed = _patch_evidence(job_id, _timed_out_patch(), attempt=attempt, running_only=True)
+            if timed != 'ok':
+                _log('작업 %s 타임아웃 증거(timedOutAt) 갱신 실패(%s)' % (job_id, timed))
+            return 'failed' if _finish(job_id, attempt, error=error_text,
+                                       code=jobs.PROVIDER_TIMEOUT_CODE) else None
+        return 'failed' if _finish(job_id, attempt, error=error_text, evidence=evidence) else None
 
     # 정상 완료 — 증거 갱신을 결과 저장과 분리한다(v0.3.0).
     # 갱신이 실패해도 실행은 되돌릴 수 없으므로 결과는 그대로 남기고 evidence_incomplete로 표시만 한다.
     returned = _returned_evidence(evidence, result)
-    evidence_ok = _update_evidence(job_id, returned)
-    finished = _finish(job_id, result=result.get('reply'))
+    evidence_ok = _update_evidence(job_id, attempt, returned)
+    finished = _finish(job_id, attempt, result=result.get('reply'))
     if finished and not evidence_ok:
-        _mark_evidence_incomplete(job_id)
+        _mark_evidence_incomplete(job_id, attempt)
     return 'done' if finished else None
 
 
@@ -583,8 +783,10 @@ class Worker:
         return bool(self._thread and self._thread.is_alive())
 
     def status(self):
-        return {'running': self.is_running(), 'pollInterval': self.poll_interval,
+        info = {'running': self.is_running(), 'pollInterval': self.poll_interval,
                 'timeout': self.timeout, 'processed': self.processed}
+        info.update(call_stats())
+        return info
 
     # -- 실행
     def claim_once(self):
@@ -640,12 +842,16 @@ _current = None
 
 def status():
     worker = _current
-    return {
+    info = {
         'enabled': enabled(),
         'running': bool(worker and worker.is_running()),
         'pollInterval': worker.poll_interval if worker else poll_interval(),
         'timeout': worker.timeout if worker else job_timeout(),
+        'slotWait': slot_wait(),
     }
+    # v0.4.0 관측: "타임아웃으로 실패 처리됐지만 호출은 진행 중"을 health에서 볼 수 있게 한다.
+    info.update(call_stats())
+    return info
 
 
 def start(**kwargs):

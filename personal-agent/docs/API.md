@@ -43,7 +43,7 @@ X-Haru-Token: <token>
 
 ```json
 {
-  "ok": true, "app": "haru", "version": "0.3.0",
+  "ok": true, "app": "haru", "version": "0.4.0",
   "time": "2026-12-05T08:02:35+00:00",
   "providers": {
     "gemini": false, "groq": false, "openrouter": false,
@@ -54,13 +54,16 @@ X-Haru-Token: <token>
   "policy": {"externalAllowed": false, "researchEnabled": false,
              "tokenRequired": false, "origins": ["capacitor://localhost", "http://localhost"],
              "localEndpointOk": true, "localEndpointIssues": []},
-  "worker": {"enabled": true, "running": true, "pollInterval": 1.0, "timeout": 120.0},
+  "worker": {"enabled": true, "running": true, "pollInterval": 1.0, "timeout": 120.0,
+             "slotWait": 300.0, "callsInFlight": 0, "slotsHeld": 0, "jobsWaitingSlot": 0,
+             "maxConcurrentCalls": 1},
   "db": {"ok": true, "messages": 0, "memories": 0, "jobs": 0, "orphanRunning": 0, "path": ".../app.db"}
 }
 ```
 
 - `worker.enabled`는 `HARU_WORKER=1`로 설정됐는지, `running`은 이 서버 프로세스에서 워커 스레드가 살아 있는지다. 둘이 다르면(켰는데 스레드가 없거나 그 반대) 뭔가 잘못된 것이다.
 - `policy.localEndpointOk`는 로컬 provider 주소(`OLLAMA_HOST`·`HARU_RESEARCH_URL`)가 loopback·허용 목록 안인지다(v0.3.0). `false`면 `localEndpointIssues`에 어느 설정이 문제인지 읽을 수 있게 적는다.
+- `worker.callsInFlight`·`worker.slotsHeld`·`worker.jobsWaitingSlot`은 v0.4.0 관측값이다. `callsInFlight`는 **지금 실제로 돌고 있는 모델 호출 스레드 수**, `slotsHeld`는 잡혀 있는 동시 호출 슬롯 수(최대 `maxConcurrentCalls`), `jobsWaitingSlot`은 슬롯이 비기를 기다리는 작업 수다. 타임아웃으로 실패 처리된 작업이 있는데 `callsInFlight`가 1이면 **그 모델 호출은 아직 진행 중**이라는 뜻이다(자동 재실행 금지). `jobsWaitingSlot`이 계속 0이 아니면 앞선 호출이 끝나지 않은 것이다(슬롯 대기 상한 `slotWait`을 넘기면 `slot_timeout`으로 실패).
 - `db.orphanRunning`은 **승인을 소비하지 않은 채 `running`으로 남은 작업 수**다(v0.3.0 진단). 정상이면 0이고, 0보다 크면 승인 없이 실행 중이 된 비정상 행이 있다는 뜻이다(워커가 집기 전에 `failed` + `orphan_running_no_approval`로 정리한다).
 
 DB를 읽지 못하면 `500` + `{"error": "..."}` (성공으로 넘기지 않는다).
@@ -149,7 +152,7 @@ DB를 읽지 못하면 `500` + `{"error": "..."}` (성공으로 넘기지 않는
 | `POST /api/jobs` | 생성(아래 본문). 상태는 `pending_approval`. |
 | `GET /api/jobs/{id}` | 단건. 없으면 404. |
 | `POST /api/jobs/{id}/approve` | **사용자 승인**. body `{"expectedActionHash": "<64-hex>"}` 필수. 승인 화면이 본 해시와 현재 내용의 해시가 다르면 409(내용이 바뀌었으니 새로 승인). `pending_approval`일 때만. `approvalToken`을 응답에 1회 발급하고 `approved_at`·`approved_hash`·`approval_expires_at`(기본 30분)을 기록. `running`/`done`/`failed`면 409. 같은 순간에 두 번 들어온 승인은 한 번만 기록된다(409 `approval_race`). |
-| `POST /api/jobs/{id}/run` | **실행 시작**. body `{"approvalToken": "..."}` 필수, `expectedActionHash`(선택 — 앱이 본 해시)로 **3자 판정**을 한다: (i) 승인 뒤 서버 내용이 바뀌었으면(`approved_hash` ≠ 현재 해시) 409 `payload_changed` + **승인 무효화**(토큰·approved_at·approved_hash·만료 시각 NULL, state는 `pending_approval`), (ii) 서버 내용은 승인한 그대로이고 앱 해시만 다르면 409 `action_mismatch` + **토큰 보존** + 응답에 현재 `actionHash`, (iii) 셋이 같으면 200 `running`. 검사 순서는 **토큰 → 형식(400 `invalid_action_hash`) → 만료 → 상태 → 3자 판정**이고, 읽기·판정·UPDATE는 **한 트랜잭션**(`BEGIN IMMEDIATE`)이다. 토큰 없음·불일치 403(만료됐어도 아무것도 지우지 않는다), 미승인(또는 이미 실행/종료) 409, 토큰이 맞는데 승인 유효 시간이 지났거나 읽을 수 없으면 409 `approval_expired`(토큰·만료 시각을 지우고 `pending_approval` 유지 — fail-closed). 성공 시 `pending_approval → running` + `approval_consumed_at` 기록. 그 뒤 처리는 워커가 맡는다(아래 "작업 실행 워커"). |
+| `POST /api/jobs/{id}/run` | **실행 시작**. body `{"approvalToken": "..."}` 필수, `expectedActionHash`(선택 — 앱이 본 해시)로 **3자 판정**을 한다: (i) 승인 뒤 서버 내용이 바뀌었으면(`approved_hash` ≠ 현재 해시) 409 `payload_changed` + **승인 무효화**(토큰·approved_at·approved_hash·만료 시각 NULL, state는 `pending_approval`, 사유는 `invalidated_reason`), (ii) 서버 내용은 승인한 그대로이고 앱 해시만 다르면 409 `action_mismatch` + **토큰 보존** + 응답에 현재 `actionHash`, (iii) 셋이 같으면 200 `running`. 검사 순서는 **토큰 → 형식(400 `invalid_action_hash`) → 만료 → 상태 → 3자 판정**이고, (iii)의 읽기·판정·승인 소비·state 전이가 **한 트랜잭션**(`BEGIN IMMEDIATE`, `attempt` +1)이다. (i)의 무효화는 **별도 트랜잭션으로 커밋한 뒤** 409를 낸다(v0.4.0 — 응답 직렬화·전송이 실패해도 무효화는 남는다). 토큰 없음·불일치 403(만료됐어도 아무것도 지우지 않는다), 미승인(또는 이미 실행/종료) 409, 이미 무효화된 승인이면 409 `approval_invalidated`(+`reason`), 토큰이 맞는데 승인 유효 시간이 지났거나 읽을 수 없으면 409 `approval_expired`(토큰·만료 시각을 지우고 `pending_approval` 유지 — fail-closed). 성공 시 `pending_approval → running` + `approval_consumed_at`·`attempt` 기록. 그 뒤 처리는 워커가 맡는다(아래 "작업 실행 워커"). |
 | `POST /api/jobs/{id}/cancel` | **사용자 취소**(A-10 실행 전 · A-11 실행 중). body 없음(또는 `{}`). `pending_approval`이면 지금처럼 즉시 `failed` + `error` `사용자가 실행 전에 취소했어요.` + `finished_at` + `approval_token`·`approval_expires_at` NULL. `running`이면 **200으로 접수**하고 `state`는 `running` 그대로, `cancel_requested_at`만 기록한다(워커가 집어 정리 — 아래 "실행 중 취소"). `done`/`failed`는 409, 없는 작업은 404. 두 경우 모두 응답에 `cancelRequestedAt`이 실린다. |
 | `POST /api/jobs/{id}/state` | 내부 진행 보고용 `{"state": "done", "error": "..."}`. **`pending_approval → running`은 막혀 있다(409)** — 실행은 `/run`으로만. |
 
@@ -206,8 +209,11 @@ v0.3.0은 해시를 세 개로 나눠 판정한다.
 
 - (i)이 (ii)보다 먼저다. 서버 내용이 바뀌었으면 앱 해시도 틀렸어도 `payload_changed`다(승인 자체가 무효인 쪽이 근본).
 - `approved_hash`가 비어 있는 옛 승인(승인만 하고 해시를 남기지 않던 버전)도 (i)로 처리한다 — 승인한 내용과 지금 내용이 같다는 것을 증명할 수 없기 때문이다. 다시 승인하면 실행된다.
-- **한 트랜잭션**: `/run`은 `BEGIN IMMEDIATE`로 쓰기 잠금을 잡고 SELECT·판정·UPDATE를 같은 트랜잭션에서 끝낸다. 그래서 해시를 대조한 시점과 UPDATE 사이에 다른 연결이 payload를 바꿀 수 있는 창이 없다(다른 연결의 쓰기는 트랜잭션이 끝날 때까지 기다린다).
-- (i)의 무효화는 `UPDATE … WHERE id=? AND approval_token IS ?`로 한다 — 그 사이 새 승인이 들어왔으면 그것을 건드리지 않는다.
+- **한 트랜잭션**: `/run`의 (iii) 정상 경로는 `BEGIN IMMEDIATE`로 쓰기 잠금을 잡고 SELECT·판정·승인 소비·UPDATE를 같은 트랜잭션에서 끝낸다. 그래서 해시를 대조한 시점과 UPDATE 사이에 다른 연결이 payload를 바꿀 수 있는 창이 없다(다른 연결의 쓰기는 트랜잭션이 끝날 때까지 기다린다).
+- (i)의 무효화는 **자기 트랜잭션**이다(v0.4.0): 관정 트랜잭션을 끝낸 뒤 `BEGIN IMMEDIATE`·무효화 UPDATE·`COMMIT`을 먼저 끝내고 그 다음 409를 만든다. 같은 트랜잭션 안에서 지우면 응답을 만들다(직렬화·전송) 예외가 날 때 롤백되어 **무효가 되어야 할 토큰이 살아남는다**.
+- 무효화 UPDATE는 **CAS**다: `WHERE id=? AND COALESCE(approved_hash,'')=? AND state='pending_approval'`. 그사이 누군가 다시 승인·실행했으면 0행으로 끝나 새 승인을 건드리지 않고, 최신 행으로 다시 판정해 응답한다(여전히 내용이 다르면 다시 CAS, 새 내용으로 승인되어 있으면 `action_mismatch`).
+- 무효화 **사유**: `invalidated_reason`(`payload_changed`)·`invalidated_at`을 남기고, 작업 객체에 `invalidatedReason`·`invalidatedAt`으로 실린다. 무효화는 응답보다 먼저 확정되므로 그 409를 받지 못한 클라이언트가 이후 `/run`하면 **409 `approval_invalidated`**(`reason` 포함)로 원인을 알 수 있다. 그래서 409 전달 자체는 best-effort다(강한 보장이 아니다 — docs/DECISIONS.md 20).
+- **실행 회차(`attempt`)**: `/run`이 running으로 올릴 때 +1. 워커의 실행 기록(evidence) 갱신은 `attempt`를 조건으로 걸어 타임아웃으로 포기한 이전 회차가 늦게 깨어나도 새 회차 행을 덮어쓰지 않는다(작업 객체에 `attempt`로 실린다).
 
 - `approval_token`은 `/approve`에서만 발급되는 32자 내외 랜덤이고, 응답 `approvalToken`으로 한 번만 나간다.
   작업 객체(`job`)와 목록에는 싣지 않는다. 다시 `/approve`하면 새 토큰이 발급되어 이전 토큰은 무효가 된다.
@@ -380,7 +386,8 @@ pending_approval ──▶ running ──▶ done
 | `recovery_cancelled` | 취소 요청을 받은 채 서버가 재시작됨 | 결과는 반영하지 않았지만 모델 호출은 끝났을 수 있다 | 새로 실행하기 전에 결과부터 확인 · 자동 재실행 안 함 |
 | `approval_expired` | 승인 유효 시간이 지나 워커가 집기 전에 실행 자격을 잃음(모델 미호출) | 이 작업은 아니다 | 승인 유효 시간이 지나 실행하지 않았다 · 새로 실행 전에 확인 · 자동 재실행 안 함 |
 | `cancelled` | 사용자가 실행 전에 취소 | 아니다 | 사용자가 실행 전에 취소했어요 |
-| `provider_timeout` | 응답 대기 시간이 끝나 실패로 표시(v0.3.0). daemon 스레드 `join`만 끝난 것 | **알 수 없다** — 모델 호출이 계속됐을 수 있다 | `응답 대기가 끝났을 뿐 모델 호출이 실제로 중단됐다고 보장할 수 없습니다. 자동 재실행하지 않았습니다` |
+| `provider_timeout` | 응답 대기 시간이 끝나 실패로 표시(v0.3.0). daemon 스레드 `join`만 끝난 것 | **알 수 없다** — 모델 호출이 계속됐을 수 있다(작업 객체 `sideEffectUnknown: true`, v0.4.0) | `응답 대기가 끝났을 뿐 모델 호출이 실제로 중단됐다고 보장할 수 없습니다. 자동 재실행하지 않았습니다` |
+| `slot_timeout` | 앞선 모델 호출이 끝나지 않아 동시 호출 슬롯을 기다리다 상한(`HARU_SLOT_WAIT`, 기본 300초)을 넘겼다(v0.4.0) | 아니다(모델 미호출) | 동시 호출 상한이 비지 않아 실행하지 않았다 · 모델 미호출 · 자동 재실행 안 함 |
 | `evidence_write_failed` | 호출 **전** 실행 기록(증거)을 남기지 못해 모델을 부르지 않았다(v0.3.0, fail-closed) | 아니다(호출 안 함) | 기록 없는 실행은 확인할 수 없어 실행하지 않았다 · DB 상태 확인 뒤 다시 실행 |
 | `evidence_incomplete` | 호출 **뒤** 증거 갱신 실패. `state`는 `done`이고 `result`는 남아 있다(v0.3.0) | 결과는 반영됐다(성공) | 관측 기록만 불완전 — 결과는 그대로 쓴다 |
 | `orphan_running_no_approval` | 승인을 소비하지 않은 채 `running`으로 남아 있던 행을 워커가 정리(v0.3.0) | 아니다(모델 미호출) | 승인 기록 없는 running이라 실행하지 않고 정리 · 모델 호출 없음 |
@@ -414,8 +421,10 @@ pending_approval ──▶ running ──▶ done
   `state=failed`, `errorCode=provider_timeout`, `result=NULL`, `evidence.status=started` + `evidence.timedOutAt`으로 남기고,
   문구에 `응답 대기가 끝났을 뿐 모델 호출이 실제로 중단됐다고 보장할 수 없습니다. 자동 재실행하지 않았습니다`를 넣는다.
   "작업을 중단했다"고 적으면 거짓이다.
-- **동시 호출 상한은 1**: 워커는 한 번에 작업 1건을 처리하고, 모델 호출은 `worker.MAX_CONCURRENT_CALLS = 1` 세마포어로 **시작을 직렬화**한다(동시에 2건이 들어오면 두 번째는 기다린다).
-  다만 타임아웃으로 포기한 호출은 백그라운드에서 계속될 수 있으므로, 그 뒤에 시작하는 호출과 겹칠 수 있다 — 그 사실은 `timedOutAt` 증거로 남는다.
+- **동시 호출 상한은 1이고, 슬롯은 실제 호출이 끝날 때까지 잡혀 있다**(v0.4.0): 워커는 한 번에 작업 1건을 처리하고, 모델 호출은 `worker.MAX_CONCURRENT_CALLS = 1` 세마포어로 시작을 직렬화한다. 슬롯은 **실제 호출 스레드가 끝날 때** 반납된다 — 타임아웃으로 응답 대기를 포기한 호출이 계속 도는 중이면 다음 작업은 슬롯이 빌 때까지 기다린다(v0.3.0은 바로 놓아서 실제 호출 위에 다음 호출이 올라갔다).
+  - 교착 방지 두 겹: ①모든 provider 호출에는 유한한 소켓 타임아웃이 걸린다(`HARU_PROVIDER_TIMEOUT`으로 덮기 가능, 기본 호출별 30~180초) — 응답 없는 hang이 스레드를 영원히 남기지 않는다 ②슬롯 대기에도 상한(`HARU_SLOT_WAIT`, 기본 300초)을 두고 넘기면 `failed` + `errorCode=slot_timeout`(모델 미호출)으로 끝낸다.
+  - 관측: `/api/health`의 `worker.callsInFlight`(진행 중 호출)·`worker.slotsHeld`(잡힌 슬롯)·`worker.jobsWaitingSlot`(기다리는 작업). 로그에도 타임아웃 시 `callsInFlight`/`slotsHeld`를 남긴다.
+- **늦게 도착한 결과는 evidence에만**(v0.4.0): 타임아웃으로 포기한 호출이 나중에 결과를 내면 `evidence`에 `lateResultAt`·`lateResponseChars`·`lateResponseHmac`만 남긴다. `result`에는 **절대 넣지 않고**, 자동 재실행·자동 반영도 하지 않는다. 워커의 evidence 갱신은 `WHERE id=? AND attempt=?`로 회차를 걸어, 그 사이 재승인으로 2회차가 시작됐으면 1회차의 늦은 결과는 버리고 로그만 남긴다(다른 행을 덮어쓰지 않는다).
 - **자동 재시도 금지**: 타임아웃으로 끝난 작업과 **같은 requestId**로 `POST /api/jobs`를 다시 보내면 `409` `code=request_after_timeout`이다(그 모델 호출이 실제로 계속됐을 수 있어 조용히 같은 작업을 돌려주면 "다시 실행됐다"로 읽힌다). 새로 실행하려면 **새 requestId**를 쓴다.
 - **증거 기록 실패는 실행 게이트다**(v0.3.0): 호출 **전** `status=started` 기록이 실패하면 **모델을 부르지 않고** `failed` + `errorCode=evidence_write_failed`로 끝낸다(fail-closed — 기록 없는 실행은 나중에 확인할 수 없다). 호출 **뒤** 갱신이 실패하면 실행을 되돌릴 수 없으므로 `result`는 그대로 두고 `errorCode=evidence_incomplete`만 남긴다(로그에 원인).
 - **폴링**: `HARU_WORKER_INTERVAL`(기본 1초), 한 번에 1건.
@@ -431,9 +440,11 @@ pending_approval ──▶ running ──▶ done
   "callId": "5c1f...uuid", "status": "returned",
   "provider": "ollama", "model": "qwen2.5:7b-instruct",
   "startedAt": "2026-12-05T10:02:11.204+00:00", "returnedAt": "2026-12-05T10:02:13.881+00:00",
-  "cancelledAt": null,
+  "cancelledAt": null, "timedOutAt": null,
+  "lateResultAt": null, "lateResponseChars": null, "lateResponseHmac": null,
   "requestChars": 1284, "responseChars": 96,
-  "responseSha256": "9a2b...64자", "promptSha256": "41f0...64자"
+  "responseHmac": "9a2b...64자", "promptHmac": "41f0...64자",
+  "hmacVersion": "v1"
 }
 ```
 
@@ -444,10 +455,16 @@ pending_approval ──▶ running ──▶ done
 | `provider`·`model` | 실제로 부른 제공자·모델(응답을 받으면 응답의 값, 시작 시점에는 요청 값, `auto`면 `auto`) |
 | `startedAt`·`returnedAt`·`cancelledAt` | 호출 시작·응답 도착·취소 확인 시각(UTC ISO, 없으면 `null`) |
 | `timedOutAt` | 응답 대기를 포기한 시각(v0.3.0). 값이 있으면 `status`는 `started` 그대로다 — **호출이 중단됐다는 뜻이 아니다** |
+| `lateResultAt` | 타임아웃으로 포기한 호출이 **나중에** 결과를 낸 시각(v0.4.0). 결과는 `result`에 넣지 않는다 |
+| `lateResponseChars`·`lateResponseHmac` | 늦은 응답의 길이·키드 HMAC(원문 없음) |
 | `requestChars` | 모델에 보낸 프롬프트(system+messages) 글자수 |
 | `responseChars` | 받은 응답 글자수(0이면 응답 없음) |
-| `responseSha256` | **응답 원문의 sha256** — 원문은 저장하지 않고 해시만 남긴다 |
-| `promptSha256` | 프롬프트(system+messages 정규화 JSON)의 sha256 |
+| `responseHmac` | **응답 원문의 키드 HMAC**(HMAC-SHA256, v0.4.0 — v0.3.0의 `responseSha256`을 교체) |
+| `promptHmac` | 프롬프트(system+messages 정규화 JSON)의 키드 HMAC |
+| `hmacVersion` | 이 값을 만든 키 세대(`HARU_HMAC_VERSION`, 기본 `v1`). 키를 회전하면 올린다 — 회전 전 evidence의 HMAC은 그 뒤 검증할 수 없다 |
+
+- **HMAC을 쓰는 이유**(v0.4.0): "안녕"처럼 저엔트로피한 문장은 sha256 해시도 후보를 대입해 원문을 알아낼 수 있다. 서버만 아는 키로 HMAC하면 키 없이는 되살릴 수 없다. 키는 `HARU_HMAC_KEY` 환경변수 또는 `server/data/.hmac-key`(권한 0600, 없으면 32바이트 랜덤 생성)이고, DB·저장소에 커밋하지 않는다(보존·회전 정책: docs/DECISIONS.md 19).
+- **보존 기간은 30일**: `jobs.sweep_evidence()`(구현 `server/evidence.py`)가 종료된(`done`/`failed`) 작업 중 `finished_at`(없으면 updated_at·created_at)이 30일 지난 행의 `evidence`만 NULL로 지운다. 서버 기동(`migrate`) 때 한 번 돈다. `result`·`error`·`state`는 사용자 화면의 기록이라 건드리지 않는다.
 
 - **모델 응답 원문을 evidence에 저장하지 않는다.** 모델 응답은 외부 부작용의 영수증이 아니고, 원문을 따로 보관하면 유출·보존 정책 문제가 생긴다. 원문은 `result`(사용자에게 보여 줄 답)에만 있고, evidence에는 해시·글자수·시각만 남는다.
 - **API로 내보내지 않는다**: 작업 객체·목록·승인 응답 어디에도 `evidence` 키가 없다(내부 관측용). 필요하면 서버 DB(`SELECT evidence FROM jobs WHERE id=?`)로 본다.
@@ -490,7 +507,7 @@ POST /api/jobs/{id}/cancel  (state='running')
 |---|---|---|
 | `running` + `started_at` 있음(워커가 모델을 부르기 시작함) | `failed` + `result` NULL + `finished_at` = 복구 시각 | 실제로 반영됐는지 알 수 없다. **자동으로 다시 실행하지 않는다** |
 | `running` + `started_at` NULL(승인·실행만 되고 워커가 아직 안 집음) | 그대로 `running` | 워커가 이어서 집으면 된다(승인을 소비한 행이면). 승인을 소비하지 않은 행은 아래 |
-| `running` + `approval_consumed_at` NULL(승인 없이 실행 중이 된 행) | 워커가 집기 전에 `failed` + `errorCode: orphan_running_no_approval` | 승인 없이 실행된 작업은 실행하지 않는다(모델 미호출). 옛 행(approved_at 있음)은 `approval_consumed_at`을 그 값으로 채워 구제한다 |
+| `running` + `approval_consumed_at` NULL(승인 없이 실행 중이 된 행) | 워커가 집기 전에 `failed` + `errorCode: orphan_running_no_approval` | 승인 없이 실행된 작업은 실행하지 않는다(모델 미호출). **옛 행 구제는 `attempt = 0`인 행만**(v0.4.0): `approved_at`이 있으면 그 값으로 `approval_consumed_at`을 채워 running을 유지한다. `attempt > 0`인데 consumed가 NULL이면 진짜 비정상이다(`/run`은 둘을 같이 쓴다) — 구제하지 않고 failed로 내린다 |
 | `pending_approval` · `done` · `failed` | 그대로 | — |
 
 - 복구된 작업의 `error`는 "실패했으니 다시 눌러라"가 아니라 **"결과가 반영됐을 수 있으니 새로 실행하기 전에 확인하라"**는 뜻이다.
@@ -558,6 +575,18 @@ POST /api/jobs/{id}/cancel  (state='running')
 - `/api/chat`이 이 거절을 내면 응답 `code`가 `local_endpoint_not_loopback`이다(다른 제공자로 대체하지 않는다).
 - 허용 목록은 개발·검수에서 다른 기기의 로컬 모델을 부를 때만 쓴다(`HARU_LOCAL_ENDPOINTS=192.168.0.10`). 제품 기본값은 비어 있다(loopback만).
 
+#### 프록시·리다이렉트 차단 (v0.4.0, 세 AI 검토 공통 지적)
+
+loopback 검사만으로는 부족하다 — HTTP는 **프록시**와 **리다이렉트**로도 밖으로 나간다.
+
+| 탈출구 | 막는 법 | 끝나는 방법 |
+|---|---|---|
+| 환경 프록시(`http_proxy`·`https_proxy`·`HTTP_PROXY`·`HTTPS_PROXY`) | 로컬 호출은 프록시 맵이 빈 opener(`ProxyHandler({})`)로 연다 — 환경변수를 읽지 않는다(NO_PROXY 강제와 같은 효과) | 프록시로 가지 않고 직접 연결(성공하면 정상 응답) |
+| 리다이렉트(3xx) | 리다이렉트 핸들러를 끈다 — `Location`을 따라가지 않는다 | `502` + `{"code": "local_endpoint_redirected"}`, 문구에 대상 주소 |
+
+- 대상: `OLLAMA_HOST`로 가는 호출(/api/tags 상태 확인·/api/chat·스트리밍)과 `HARU_RESEARCH_URL`로 가는 호출.
+- **소켓 타임아웃은 항상 유한값**이다: `/api/chat`은 180초, 연구 서버는 30초, 상태 확인은 1.5초. `HARU_PROVIDER_TIMEOUT`(1~600초)을 넣으면 모든 모델 호출에 그 값이 우선한다 — 응답 없는 hang이 호출 스레드를 영원히 남겨 동시 호출 슬롯을 잡고 있지 않게. (타임아웃은 "중단"이 아니라 "대기 포기"다 — 위 워커 설명 참고.)
+
 ## 5. 연구용 로컬 모델(openai_compatible) 붙이는 법
 
 `vendor/research-adapter/`의 자체 학습 모델(v0.2)을 OpenAI 호환 서버로 띄워 붙인다.
@@ -603,9 +632,15 @@ HARU_ENABLE_RESEARCH=1 python3 server/app.py       # 그리고 앱 설정에서 
 | `HARU_WORKER` | 꺼짐 | `1`이면 승인·실행된 작업을 처리하는 워커 스레드를 켠다 |
 | `HARU_WORKER_INTERVAL` | `1` | 워커 폴링 간격(초). 0.01~60으로 제한 |
 | `HARU_JOB_TIMEOUT` | `120` | 작업 1건의 모델 호출 제한 시간(초). 0.1~3600으로 제한 |
+| `HARU_SLOT_WAIT` | `300` | 동시 호출 슬롯을 기다리는 상한(초, v0.4.0). 0.1~3600. 넘기면 `failed` + `code=slot_timeout`(모델 미호출) |
+| `HARU_PROVIDER_TIMEOUT` | 없음 | 모든 provider 호출의 소켓 타임아웃(초, v0.4.0). 1~600. 없으면 호출별 기본(30~180초) |
+| `HARU_HMAC_KEY` | 없음 | evidence HMAC 키(v0.4.0). 있으면 이 값을 쓴다(키 파일보다 우선) |
+| `HARU_HMAC_KEY_PATH` | `server/data/.hmac-key` | HMAC 키 파일 경로. 없으면 32바이트 랜덤 생성·권한 0600 |
+| `HARU_HMAC_VERSION` | `v1` | 키 세대 이름 — evidence의 `hmacVersion`에 기록. 키를 회전할 때 올린다 |
 | `HARU_APPROVAL_TTL_SEC` | `1800` | 승인 유효 시간(초). 만료 뒤 `/run`은 409 `approval_expired`. 0 이하·해석 불가는 1800 |
 | `OLLAMA_HOST` / `OLLAMA_MODEL` | `http://127.0.0.1:11434` / `qwen2.5:7b-instruct` | 로컬 모델. **주소는 loopback만**(아니면 400 `local_endpoint_not_loopback`) |
 | `HARU_LOCAL_ENDPOINTS` | 없음 | 로컬 provider 예외 허용 목록(쉼표 구분 호스트). 비우면 loopback만 |
+| `HARU_TOKEN_PREVIOUS` | 없음 | **토큰을 교체할 때** 옛 토큰(쉼표 구분). 기동(migrate) 때 옛 소유자로 묶인 대화방을 지금 토큰 소유자로 옮긴다(v0.4.0). 옮긴 뒤에는 지워도 된다 |
 | `HARU_PROVIDER` | 없음 | `/v1`에서 `model: "haru"`일 때 쓸 제공자(`ollama`·`gemini` 등). 비우면 auto(로컬 우선) |
 
 ## 7. OpenAI 호환 엔드포인트 (`/v1/*`) — Open WebUI가 붙는 입구
@@ -670,6 +705,14 @@ HARU_ENABLE_RESEARCH=1 python3 server/app.py       # 그리고 앱 설정에서 
 - **이 서버는 단일 사용자 토큰 하나(`HARU_TOKEN`)만 지원한다.** 다중 사용자·세션별 분리(사용자 계정, 권한, 토큰별 데이터 분리)는 **범위 밖**이다. 소유자 값은 그 토큰의 sha256 앞 16자(`token_…`) 또는 토큰이 없을 때 `local`이고, 토큰 원문은 DB에 저장하지 않는다.
   즉 소유권은 "한 서버를 여러 사람이 함께 쓰는 경우"를 위한 장치가 아니라, **토큰이 바뀌었거나 다른 기기에서 온 요청이 이전 방을 이어받지 못하게** 하는 경계다.
 - `conversations.owner` 컬럼이 없던 DB는 `migrate()`가 붙인다(기존 행은 NULL → 첫 접근에 채움).
+
+#### 등록 경쟁·토큰 교체 (v0.4.0)
+
+- **동시 첫 요청**: 같은 새 방 id로 두 소유자가 **동시에** 첫 요청하면, 방 생성은 `INSERT … ON CONFLICT DO NOTHING`으로 원자적이다 — 정확히 한 명만 `new`가 되고 다른 쪽은 400 `conversation_owner_mismatch`다. (v0.3.0은 "행이 없으면 통과" 뒤에 저장해서, 진 쪽 메시지가 이긴 쪽 방에 섞을 수 있었다.)
+- **토큰 교체**: 소유자가 토큰 해시라 `HARU_TOKEN`을 바꾸면 그 전에 만든 방은 잠긴다(의도된 경계). 교체 직후 **한 번** `HARU_TOKEN_PREVIOUS=<옛 토큰>`을 넣고 기동하면 `migrate()`가 옛 소유자로 묶인 방을 지금 토큰 소유자로 옮긴다(기동 로그에 옮긴 건수). 그 뒤에는 환경변수를 지워도 된다. 옮기기는 멱등이다.
+  - 현재 요청에 토큰이 없으면(`local`) 옮기지 않는다 — 어느 소유자로 옮길지 정할 수 없다.
+  - 옮긴 뒤에는 옛 토큰으로는 그 방에 더 접근할 수 없다(소유자가 이미 새 값으로 바뀌었다).
+
 
 - **계약**: 응답으로 받은 `X-Haru-Conversation` 헤더(또는 본문 `conversationId`)를 다음 요청의
   `X-Haru-Conversation` 헤더에 그대로 넣어야 같은 방이 이어진다. 넣지 않으면 **매 요청이 새 방**이 된다
@@ -789,5 +832,10 @@ data: [DONE]
    - `evidence_write_failed` — 실행 전 기록을 남기지 못해 모델을 부르지 않았다. 서버 저장 상태를 확인하라는 안내.
    - `evidence_incomplete` — `state`는 `done`이다. **결과는 유효하다**(관측 기록만 불완전). 실패 화면으로 보이지 않게 한다.
    - `orphan_running_no_approval` — 승인 없이 실행 중이던 행을 서버가 정리했다(모델 미호출). 다시 만들고 승인받으면 된다.
+5-3-1. v0.4.0 409 코드·필드:
+   - **`approval_invalidated`** — 이 승인은 이미 무효화됐다(`reason`·`invalidatedAt`이 온다). 보통은 앞선 `payload_changed` 409를 받지 못했을 때다. 작업을 다시 읽어 내용을 보여 주고 **사용자에게 다시 승인**받는다. `GET /api/jobs/{id}`의 `invalidatedReason`·`invalidatedAt`으로도 볼 수 있다.
+   - `slot_timeout`(failed) — 앞선 모델 호출이 끝나지 않아 실행을 시작하지 못했다(모델 미호출). "잠시 뒤 다시" 안내만 하고, 원터치 재시도 대신 새 requestId로 새 작업을 만든다.
+   - `sideEffectUnknown`(작업 객체, bool) — `provider_timeout`으로 끝난 작업이면 `true`다. 모델 호출이 계속됐을 수 있어 **외부 효과가 이미 일어났을 수 있다**는 표시다. 재실행 전에 결과 확인을 더 강하게 안내한다.
+   - `attempt`(작업 객체, int) — 실행 회차. 1회차 늦은 결과는 새 회차에 반영되지 않는다는 것을 관측할 수 있다.
 5-4. `/v1`을 직접 부르는 화면이 응답의 `x_haru.conversationSource`를 보면: `server_new`는 **문맥 없이 시작한 새 방**이다(`contextContinued: false`). 이를 "대화가 이어졌다"로 표시하지 않는다. 방을 이어가려면 받은 `conversationId`를 다음 요청의 `X-Haru-Conversation` 헤더로 되보내야 한다.
 5. 앱의 `MODEL_CHOICES`에 연구용 모델을 넣을 경우 `provider: 'openai_compatible'`, `model: 'haru-tiny-ab-v02'`로 하고 "연구용 · 일반 대화 불가" 라벨을 붙일 것.

@@ -26,6 +26,23 @@
               running이면 cancel_requested_at만 남기고 state는 running 유지 — 워커가 집어 정리한다.
               done/failed는 409, 없는 id는 404. 두 경우 모두 cancel_requested_at을 남겨 관측 가능하다.
 
+승인 무효화의 커밋 경계(v0.4.0)
+  (i) 승인 뒤 내용이 바뀐 경우의 무효화 UPDATE는 **판정 트랜잭션과 분리해 자기 트랜잭션으로 커밋**한
+  뒤에 409 `payload_changed`를 만든다. 판정 트랜잭션 안에서 지우면, 응답을 만들다(직렬화·전송) 예외가
+  나 `with connect()`가 롤백할 때 무효화까지 사라져 무효가 되어야 할 토큰이 살아남는다.
+  반대로 (iii) 정상 경로(판정·승인 소비·state 전이)는 **한 트랜잭션 그대로**다 — 쪼개면 판정과 승인
+  소비 사이에 다른 실행이 끼어들어 이중 실행이 생긴다.
+  무효화 UPDATE는 CAS다(`WHERE id=? AND COALESCE(approved_hash,'')=? AND state='pending_approval'`).
+  그 사이 다시 승인·실행됐으면 0행으로 끝나 새 승인을 건드리지 않고, 최신 행으로 다시 판정해 응답한다.
+  무효화 사유는 `invalidated_reason`·`invalidated_at`에 남긴다 — 무효화는 응답보다 먼저 확정되므로
+  그 409를 받지 못한 클라이언트는 이후 `/run`에서 409 `approval_invalidated`(extra.reason)로 원인을
+  알 수 있다. 그래서 409 자체는 best-effort다(docs/DECISIONS.md 20).
+
+실행 회차(attempt, v0.4.0)
+  `/run`이 running으로 올릴 때 `attempt`를 +1 한다. 워커의 evidence 갱신은 `WHERE id=? AND attempt=?`를
+  걸어, 타임아웃으로 포기한 1회차 호출이 늦게 깨어나도 재승인된 2회차 행의 증거를 덮어쓰지 않는다
+  (불일치면 그냥 버리고 로그만 남긴다 — 별도 테이블 없음).
+
 actionHash 정의(docs/CONTRACT-ALIGNMENT.md): 실행에 영향을 주는 필드만 정규화해 sha256.
   {"id", "requestId", "conversationId", "title", "message", "payload"} — 상태·시각·결과·에러는 넣지 않는다.
   payload는 값 전체를 넣는다(워커가 payload.provider·payload.model을 읽는다).
@@ -81,6 +98,8 @@ import re
 import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
+
+import evidence as evidence_store
 
 STATES = ('pending_approval', 'running', 'done', 'failed')
 TRANSITIONS = {
@@ -138,6 +157,20 @@ ACTION_MISMATCH_ERROR = (
     '앱이 본 actionHash와 지금 작업 내용이 달라요. 앱이 낡은 화면을 들고 있을 수 있으니 '
     '작업을 다시 읽어 새 actionHash로 새로 승인해 주세요.'
 )
+
+# 승인이 **이미** 무효화된 뒤에 실행을 시도한 경우(v0.4.0).
+# 무효화는 응답보다 먼저 커밋되므로(그래야 응답이 유실되어도 무효화가 남는다) 409를 받지 못한
+# 클라이언트가 올 수 있다. 그때 "승인되지 않았어요"만 보이면 이유를 알 수 없으므로,
+# 남겨 둔 invalidated_reason으로 원인을 알려 준다.
+APPROVAL_INVALIDATED_CODE = 'approval_invalidated'
+APPROVAL_INVALIDATED_ERROR = (
+    '이 작업의 승인은 이미 무효가 되었어요(이유: %s). 그때 안내(409)를 받지 못했을 수 있습니다. '
+    '작업을 다시 조회해 내용을 확인한 뒤 새로 승인해 주세요. 자동으로 다시 실행하지 않았습니다.'
+)
+# invalidated_reason의 사람용 설명(모르는 값은 그대로 보여 준다).
+INVALIDATION_REASONS = {
+    'payload_changed': '승인한 뒤 저장된 작업 내용이 바뀜',
+}
 
 # 워커의 응답 대기(타임아웃)로 끝난 작업(v0.3.0). 데몬 스레드 join만 끝난 것이라
 # **모델 호출이 실제로 중단됐다고 보장할 수 없다** — "작업 중단"이라고 적으면 거짓이다.
@@ -373,6 +406,15 @@ def _row(row):
         'approvedAt': approved_at,
         # 승인 유효 시각(UTC ISO). 만료된 뒤에는 null(지웠다). 토큰은 여기에도 싣지 않는다.
         'approvalExpiresAt': row['approval_expires_at'] if 'approval_expires_at' in keys else None,
+        # 실행 회차(v0.4.0). /run이 running으로 올릴 때 +1 — 늦은 결과 귀속을 가른다.
+        'attempt': row['attempt'] if 'attempt' in keys else 0,
+        # 승인이 무효가 된 이유·시각(v0.4.0). 무효화 뒤에는 토큰이 없으므로, 앱이 이유를 볼 수 있는 곳은 여기다.
+        'invalidatedReason': row['invalidated_reason'] if 'invalidated_reason' in keys else None,
+        'invalidatedAt': row['invalidated_at'] if 'invalidated_at' in keys else None,
+        # 타임아웃(provider_timeout)은 "모델 호출이 중단됐다"고 보장할 수 없다 — 외부 부작용이
+        # 실제로 일어났을 수 있다는 표시(v0.4.0). 자동 재실행 금지 규칙과 함께 본다.
+        'sideEffectUnknown': ((row['error_code'] if 'error_code' in keys else None)
+                              == PROVIDER_TIMEOUT_CODE),
         'created_at': row['created_at'],
         'updated_at': row['updated_at'],
     }
@@ -386,9 +428,10 @@ def _as_id(job_id):
 
 
 # approval_token · approved_at · approved_hash는 migrate()가 보장하는 컬럼이라 항상 같이 읽는다.
+# attempt·invalidated_reason·invalidated_at은 v0.4.0 컬럼이다(migrate가 붙인다).
 _COLUMNS = ('id, request_id, conversation_id, title, state, payload, error, error_code, approval_token, approved_at, '
-            'approved_hash, approval_expires_at, result, started_at, finished_at, cancel_requested_at, '
-            'created_at, updated_at')
+            'approved_hash, approval_expires_at, approval_consumed_at, attempt, invalidated_reason, invalidated_at, '
+            'result, started_at, finished_at, cancel_requested_at, created_at, updated_at')
 
 
 def get(con, job_id):
@@ -550,7 +593,7 @@ def approve(con, job_id, expected_hash=None, request_started_at=None):
     expires_at = (moment + timedelta(seconds=approval_ttl_sec())).isoformat(timespec='milliseconds')
     cur = con.execute(
         "UPDATE jobs SET approval_token = ?, approved_hash = ?, approved_at = ?, "
-        "approval_expires_at = ?, updated_at = ? "
+        "approval_expires_at = ?, invalidated_reason = NULL, invalidated_at = NULL, updated_at = ? "
         "WHERE id = ? AND state = 'pending_approval' AND approval_token IS ?",
         (token, current, now, expires_at, now, job_id, row['approval_token']),
     )
@@ -599,6 +642,7 @@ def run(con, job_id, approval_token=None, expected_hash=None):
     """
     job_id = _as_id(job_id)
     # 판정과 실행을 한 트랜잭션으로 — 이 사이에 다른 연결의 쓰기는 잠긴다.
+    # (iii) 정상 경로를 둘로 쪼개면 판정과 승인 소비 사이에 다른 실행이 끼어들어 이중 실행이 생긴다.
     _begin_write(con)
     row = con.execute('SELECT %s FROM jobs WHERE id = ?' % _COLUMNS, (job_id,)).fetchone()
     if row is None:
@@ -606,6 +650,17 @@ def run(con, job_id, approval_token=None, expected_hash=None):
 
     stored = row['approval_token'] or ''
     if not stored or not row['approved_at']:
+        # 승인이 이미 무효화된 작업이면 이유를 알려 준다(v0.4.0) — 무효화는 응답보다 먼저 커밋되므로
+        # 그 409를 받지 못한 클라이언트가 여기로 올 수 있다.
+        invalidated_reason = row['invalidated_reason'] if 'invalidated_reason' in row.keys() else None
+        if invalidated_reason:
+            raise JobError(
+                APPROVAL_INVALIDATED_ERROR % INVALIDATION_REASONS.get(invalidated_reason, invalidated_reason),
+                status=409,
+                code=APPROVAL_INVALIDATED_CODE,
+                extra={'reason': invalidated_reason,
+                       'invalidatedAt': row['invalidated_at'] if 'invalidated_at' in row.keys() else None},
+            )
         raise JobError(
             '아직 승인되지 않은 작업이에요. 앱에서 먼저 승인(POST /api/jobs/%s/approve)해야 실행할 수 있어요.' % job_id,
             status=409,
@@ -651,29 +706,27 @@ def run(con, job_id, approval_token=None, expected_hash=None):
 
     # (i) 승인 뒤 서버 쪽 내용이 실제로 바뀌었다 — 이 승인으로는 절대 실행하지 않고 승인을 무효로 만든다.
     # approved_hash가 비어 있는 옛 승인도 "승인한 내용과 지금 내용이 같음을 증명할 수 없다"로 같은 처리다.
+    # 무효화는 **자기 트랜잭션으로 먼저 커밋**하고 그 뒤 409를 만든다(v0.4.0) — 판정 트랜잭션 안에서
+    # 지우면 응답을 만들다 예외가 날 때 롤백되어 무효화되지 않은 토큰이 살아남는다.
     if not approved_hash or not hmac.compare_digest(approved_hash, current_hash):
-        _invalidate_approval(con, job_id, row)
-        raise JobError(PAYLOAD_CHANGED_ERROR, status=409, code=PAYLOAD_CHANGED_CODE,
-                       extra={'actionHash': current_hash})
+        _payload_changed_response(con, job_id, row, current_hash)
 
     # (ii) 앱이 보낸 해시만 다르다 — 서버 내용은 승인한 그대로다. 토큰을 보존하고 화면 갱신용 해시를 준다.
     if expected is not None and not hmac.compare_digest(expected, current_hash):
         raise JobError(ACTION_MISMATCH_ERROR, status=409, code=ACTION_MISMATCH_CODE,
                        extra={'actionHash': current_hash})
 
-    approved_hash = row['approved_hash'] or ''
-    if not approved_hash or not hmac.compare_digest(approved_hash, current_hash):
-        raise JobError('승인한 뒤 작업 내용이 바뀌었어요. 새로 승인해 주세요.', status=409,
-                       code=ACTION_MISMATCH_CODE)
-
     # 같은 순간에 다시 승인됐으면(토큰이 바뀌었다) 방금 대조한 토큰으로는 실행하지 않는다.
     # WHERE에 읽은 내용과 승인 해시를 함께 걸어, 대조와 UPDATE 사이에 내용이 바뀌어도 실행되지 않게 한다.
     # approval_consumed_at: 승인을 실제로 소비해 실행을 열었다는 증거(v0.3.0). running인데 이 값이
     # 없는 행은 승인 없이 running이 된 비정상 행으로 워커가 정리한다.
+    # attempt: 실행 회차(v0.4.0). 늦게 끝난 1회차 호출의 결과가 재승인된 2회차 행에 붙지 않게,
+    # 워커의 evidence UPDATE가 이 값을 조건으로 건다.
     timestamp = _now()
     cur = con.execute(
         "UPDATE jobs SET state = 'running', error = NULL, error_code = NULL, updated_at = ?, "
-        "approval_token = NULL, approval_expires_at = NULL, approval_consumed_at = ? "
+        "approval_token = NULL, approval_expires_at = NULL, approval_consumed_at = ?, "
+        "attempt = COALESCE(attempt, 0) + 1, invalidated_reason = NULL, invalidated_at = NULL "
         "WHERE id = ? AND state = 'pending_approval' AND approval_token IS ? "
         "AND approved_hash = ? "
         "AND COALESCE(request_id, '') = ? AND COALESCE(conversation_id, '') = ? "
@@ -693,30 +746,85 @@ def run(con, job_id, approval_token=None, expected_hash=None):
                 status=409,
                 code='approval_expired',
             )
-        if current_row is not None and action_hash(current_row) != (current_row['approved_hash'] or ''):
+        if current_row is not None and (current_row['approved_hash'] or '') != action_hash(current_row):
             # 읽은 뒤 UPDATE 사이에 내용이 바뀌었다 — 승인 화면이 본 내용으로는 실행하지 않는다.
-            current_hash = action_hash(current_row)
-            _invalidate_approval(con, job_id, current_row)
-            raise JobError(PAYLOAD_CHANGED_ERROR, status=409, code=PAYLOAD_CHANGED_CODE,
-                           extra={'actionHash': current_hash})
+            _payload_changed_response(con, job_id, current_row, action_hash(current_row))
         raise JobError('작업 상태가 그 사이에 바뀌었어요. 다시 조회해 주세요.', status=409)
     con.commit()
     return get(con, job_id)
 
 
+def _invalidate_approval_cas(con, job_id, approved_hash, reason, invalidated_at):
+    """승인을 무효화한다 — CAS(`approved_hash` 조건) + 자기 트랜잭션(v0.4.0).
+
+    반환: (1, None) 무효화를 **커밋했다**. (0, 최신행) 그 사이 승인·상태가 바뀌어 아무것도 바꾸지 않았다.
+    조건에 `state='pending_approval'`과 판정에서 읽은 `approved_hash`를 넣는다 — 다른 요청이 사이에
+    다시 승인했으면(승인 해시가 다르면) 영향 행 0으로 끝나 새 승인을 건드리지 않는다.
+    """
+    if con.in_transaction:
+        con.rollback()   # 판정 트랜잭션을 끝낸다(쓰기 잠금 반환) — 무효화만의 트랜잭션을 연다.
+    _begin_write(con)
+    cur = con.execute(
+        'UPDATE jobs SET approval_token = NULL, approved_at = NULL, approved_hash = NULL, '
+        'approval_expires_at = NULL, approval_consumed_at = NULL, '
+        'invalidated_reason = ?, invalidated_at = ?, updated_at = ? '
+        "WHERE id = ? AND COALESCE(approved_hash, '') = ? AND state = 'pending_approval'",
+        (reason, invalidated_at, invalidated_at, job_id, approved_hash or ''),
+    )
+    if cur.rowcount == 1:
+        con.commit()     # 응답을 만들기 전에 확정 — 뒤에서 무슨 예외가 나도 무효화는 남는다.
+        return 1, None
+    con.rollback()
+    fresh = con.execute('SELECT %s FROM jobs WHERE id = ?' % _COLUMNS, (job_id,)).fetchone()
+    return 0, fresh
+
+
+def _payload_changed_response(con, job_id, row, current_hash):
+    """(i) 승인 뒤 내용 변경 → **무효화를 커밋한 뒤** 409 payload_changed를 낸다(v0.4.0).
+
+    CAS가 0행이면(그 사이 다시 승인·실행됨) 최신 행으로 다시 판정한다. 항상 JobError를 던진다.
+    """
+    for _ in range(3):
+        affected, fresh = _invalidate_approval_cas(
+            con, job_id, row['approved_hash'] or '', PAYLOAD_CHANGED_CODE, _now())
+        if affected:
+            raise JobError(PAYLOAD_CHANGED_ERROR, status=409, code=PAYLOAD_CHANGED_CODE,
+                           extra={'actionHash': current_hash})
+        if fresh is None:
+            raise JobError('그 작업을 찾지 못했어요: %s' % job_id, status=404)
+        if fresh['state'] != 'pending_approval':
+            # 그 사이 누군가 실행을 열었다(내 토큰이 아니어도) — 실행은 하나만 연다.
+            raise JobError('이미 %s 상태라 실행할 수 없어요.' % fresh['state'], status=409)
+        fresh_current = action_hash(fresh)
+        fresh_approved = fresh['approved_hash'] or ''
+        if not fresh_approved or not hmac.compare_digest(fresh_approved, fresh_current):
+            # 여전히 승인 내용 ≠ 현재 내용 — 최신 값으로 다시 CAS한다.
+            row, current_hash = fresh, fresh_current
+            continue
+        # 그 사이 (바뀐 내용으로) 새 승인이 만들어졌다 — 내 토큰은 그 승인이 아니다.
+        raise JobError(ACTION_MISMATCH_ERROR, status=409, code=ACTION_MISMATCH_CODE,
+                       extra={'actionHash': fresh_current})
+    raise JobError(PAYLOAD_CHANGED_ERROR, status=409, code=PAYLOAD_CHANGED_CODE,
+                   extra={'actionHash': current_hash})
+
+
 def _invalidate_approval(con, job_id, row):
-    """승인 뒤 내용이 바뀐 작업의 승인을 버린다(v0.3.0 (i)).
+    """(옛 이름 — v0.4.0에서 `_invalidate_approval_cas`로 교체) 승인을 버린다.
 
     지우는 것: 승인 토큰·승인자(approved_at)·approved_hash·승인 만료 시각·approval_consumed_at.
     남기는 것: state(`pending_approval`)와 작업 내용 — 화면은 새 해시로 **다시 승인**하면 된다.
     """
-    con.execute(
-        'UPDATE jobs SET approval_token = NULL, approved_at = NULL, approved_hash = NULL, '
-        'approval_expires_at = NULL, approval_consumed_at = NULL, updated_at = ? '
-        'WHERE id = ? AND approval_token IS ?',
-        (_now(), job_id, row['approval_token']),
-    )
-    con.commit()
+    affected, _fresh = _invalidate_approval_cas(
+        con, job_id, row['approved_hash'] or '', PAYLOAD_CHANGED_CODE, _now())
+    return affected
+
+
+def sweep_evidence(con, days=None, now=None):
+    """보존 기간(기본 30일)이 지난 종료 작업의 evidence를 NULL로 지운다(v0.4.0).
+
+    구현은 evidence 모듈 한 곳에 있다(키드 HMAC 정책과 같은 곳 — docs/DECISIONS.md 19).
+    """
+    return evidence_store.sweep_evidence(con, days=days, now=now)
 
 
 def _clear_expired_approval(con, job_id, row):
@@ -790,18 +898,22 @@ def count_orphan_running(con):
 
 
 def sweep_orphan_running(con):
-    """승인 없이 running이 된 행을 failed로 정리한다(v0.3.0). 워커가 집기 전에 부른다.
+    """승인 없이 running이 된 행을 failed로 정리한다(v0.3.0, v0.4.0에서 구제 조건 한정).
 
-    먼저 옛 행을 구제한다: state='running'이고 approved_at이 있는데 approval_consumed_at이 없으면
+    먼저 옛 행을 구제한다: `state='running'`이고 approved_at이 있는데 approval_consumed_at이 없으면
     (기능 도입 전에 승인을 거쳐 running이 된 행) approved_at으로 채운다 — 승인이 실제로 있었다는
-    증거가 있으므로 비정상으로 몰지 않는다.
+    증거가 있으므로 비정상으로 몰지 않는다. 단 **구제는 `attempt = 0`인 행으로 한정한다**(v0.4.0):
+    v0.4.0의 `/run`은 running으로 올리면서 attempt를 1 이상으로 올리고 approval_consumed_at도 같이
+    쓰므로, attempt > 0인데 consumed가 NULL이면 진짜 비정상이다. 구제로 덮으면 그 비정상을
+    "승인 있었다"로 바꿔 버린다.
     그 뒤 남은 `running AND approval_consumed_at IS NULL`(승인 기록 자체가 없는 행)만 failed로 내린다.
     모델은 부르지 않는다. 반환: failed로 정리한 건수.
     """
     now = _now()
     con.execute(
         "UPDATE jobs SET approval_consumed_at = COALESCE(approved_at, updated_at, ?), updated_at = ? "
-        "WHERE state = 'running' AND approval_consumed_at IS NULL AND approved_at IS NOT NULL",
+        "WHERE state = 'running' AND approval_consumed_at IS NULL AND approved_at IS NOT NULL "
+        "AND COALESCE(attempt, 0) = 0",
         (now, now),
     )
     cur = con.execute(

@@ -16,7 +16,10 @@
 9. **문서: run~execute 사이 payload 불변을 코드가 보장한다는 근거(닷 요청)** — `/run` 마지막 UPDATE의 WHERE(`approved_hash = ? AND request_id/conversation_id/title/payload 동일 AND approval_expires_at > ?`)와 rowcount 0 처리, 그리고 그 뒤 워커가 읽는 시점의 남은 창(claim 자체는 payload를 다시 대조하지 않는다 — running에 있다는 것이 승인된 그 내용이라는 전제)을 `docs/ARCHITECTURE.md`에 적는다. 필요하면 claim SQL에도 payload 해시 조건을 넣는 후속을 검토.
 10. **`/v1`의 외부 provider 거절 코드 통일 여부** — v0.3.0에서 닷 회신으로 **통일하지 않는 것으로 확정**(아래 완료 참고). `/api/chat` 400 `external_not_allowed`, `/v1`·`providers.choose()` 403 유지.
 11. **대화방 소유권의 한계 명문화** — 지금 소유권은 단일 토큰 기준이라 "토큰이 바뀐 요청·다른 기기"만 막는다. 다중 사용자(사람별 계정·토큰 회전·초대 공유 방)는 범위 밖으로 남겼고, 필요해지면 `conversations.owner` 위에 사용자 테이블·권한을 얹어야 한다(docs/API.md §7에 범위 밖으로 적음).
-12. **타임아웃 후 남은 호출 추적** — 타임아웃으로 응답 대기를 포기한 호출은 데몬 스레드에서 계속될 수 있고, 그 뒤에 시작하는 호출과 겹칠 수 있다(동시 상한 1은 "시작"만 직렬화한다). 지금은 `evidence.timedOutAt`으로 사실만 남긴다. 실제 중단(요청 취소·keepalive)은 미착수 1과 같이 본다.
+12. **타임아웃 후 남은 호출 추적** — v0.4.0에서 부분 완료(아래 완료 참고): 슬롯을 실제 스레드 종료까지 유지, `callsInFlight`·`slotsHeld`·`jobsWaitingSlot` 노출, 늦은 결과는 evidence에만(`lateResultAt`·`lateResponseHmac`), 회차(`attempt`)로 귀속. 실제 중단(요청 취소·keepalive)은 미착수 1과 같이 본다.
+13. **스트리밍 응답의 전체 시간 상한** — `urlopen(timeout=)`은 소켓 작업 하나의 타임아웃이다. 서버가 바이트를 계속 흘리면(`keepalive`·긴 생성) 호출 스레드는 소켓 타임아웃 안에서도 오래 살 수 있다. "마지막 바이트 이후 N초"식 전체 상한과 청크 단위 취소 확인을 넣는다(미착수 1·2와 한 묶음).
+14. **승인 상태 재조정(reconcile) 클라이언트 규칙** — 무효화 409는 best-effort다(DECISIONS 20). 앱이 시작·재접속 때 `GET /api/jobs`로 `invalidatedReason`·`approvalToken` 부재를 확인해 승인 화면을 다시 그리는 규칙이 필요하다(닷 담당 범위).
+15. **HMAC 키 회전 절차 문서·도구** — 지금은 `HARU_HMAC_VERSION`을 올려 "회전 뒤 과거 증거는 검증 불가"로 둔다. 회전 전후 evidence를 비교해야 할 필요가 생기면 이중 기록(구·신 키) 기간을 두는 방식을 검토한다(지금은 하지 않기로 — DECISIONS 19).
 
 ## 사용자 맥/폰 필요 (코드 쪽 준비만)
 
@@ -26,6 +29,13 @@
 
 ## 닷에게 넘길 것
 
+- **v0.4.0 계약**:
+  ①무효화 409는 응답보다 먼저 커밋된다. 그래서 그 409를 받지 못했을 수 있고, 나중에 같은 토큰으로 `/run`하면 **409 `approval_invalidated`**(+`reason`·`invalidatedAt`)가 온다 — "미승인"과 구분해 보여 주고 다시 승인받는다. `GET /api/jobs/{id}`의 `invalidatedReason`·`invalidatedAt`으로도 확인 가능.
+  ②작업 객체에 `attempt`(실행 회차)·`sideEffectUnknown`(bool)이 추가됐다. `sideEffectUnknown: true`(provider_timeout)면 "외부 효과가 이미 일어났을 수 있다"를 강하게 안내하고 원터치 재실행을 두지 않는다.
+  ③`failed` 코드 `slot_timeout`(모델 미호출 — 앞선 호출이 안 끝나 시작 못 함). 새 requestId로 새 작업만.
+  ④로컬 모델 3xx는 `502 code=local_endpoint_redirected`(프록시·리다이렉트 차단). 앱은 "로컬 모델 주소를 확인하라"로 보여 준다.
+  ⑤`/api/health`의 `worker.callsInFlight`·`slotsHeld`·`jobsWaitingSlot`로 "타임아웃으로 실패했지만 호출은 진행 중"을 관측할 수 있다(개발·진단 화면에만).
+  ⑥evidence는 키드 HMAC(`promptHmac`·`responseHmac`·`hmacVersion`, 30일 보존) — API에 나오지 않는다는 점은 그대로다.
 - **v0.3.0 계약(PR #8 검토 반영)**:
   ①`/run`의 409가 둘로 갈렸다 — `action_mismatch`(앱이 낡은 해시, **토큰 살아 있음**, 응답의 `actionHash`로 화면 갱신 후 같은 토큰으로 재실행) vs `payload_changed`(**승인 뒤 서버 내용이 바뀜 — 승인 무효**, 다시 읽고 **사용자에게 다시 승인**받아야 한다). 앱은 두 코드를 다르게 보여 줘야 한다.
   ②대화방: 같은 id로 다른 소유자가 오면 400 `conversation_owner_mismatch`. 헤더 없이 온 요청은 `x_haru.conversationSource="server_new"`(구 `generated`) + `contextContinued=false` — "이어졌다"로 표시하지 말 것.
@@ -40,6 +50,16 @@
 - `/v1`을 직접 부르는 화면이 생기면 응답 헤더 `X-Haru-Conversation`(또는 본문 `conversationId`)을 다음 요청 헤더에 넣어야 같은 방이 유지된다(v0.1.9).
 
 ## 완료
+
+- **v0.4.0 대화방 소유권 등록 경쟁·토큰 교체** — 완료(커밋 feat). `claim_conversation`이 `INSERT … ON CONFLICT(id) DO NOTHING`으로 방을 먼저 만들고(동시 첫 요청에서 한 쪽만 `new`), 진 쪽은 400 `conversation_owner_mismatch`. 토큰 교체는 `HARU_TOKEN_PREVIOUS`로 기동하면 `migrate_conversation_owners`가 옛 소유자를 새 토큰 값으로 옮긴다(멱등). 검사 8종(smoke 32).
+- **v0.4.0 옛 행 구제 조건 한정** — 완료(커밋 feat). `sweep_orphan_running`의 `approved_at → approval_consumed_at` 구제는 `attempt = 0`인 행만. `attempt > 0` + consumed NULL은 failed(`orphan_running_no_approval`). 검사 2종(smoke 29).
+- **v0.4.0 무효화 커밋 회귀 테스트** — 닷 지적(무효화가 예외로 롤백)은 실제 코드가 이미 `commit()`을 부르고 있어 새 구현 없이, 409 뒤 **새 DB 연결**에서 토큰·approved_hash·만료 NULL과 invalidated_reason이 보이는지로 고정했다(`test_payload_changed_invalidation_survives_new_connection`, smoke 28).
+
+- **v0.4.0 승인 무효화의 커밋 분리·CAS·사유** — 완료(커밋 feat). 무효화는 판정 트랜잭션을 끝낸 뒤 자기 트랜잭션에서 `UPDATE`+`COMMIT`을 먼저 하고 그 뒤 409 `payload_changed`를 만든다(응답 직렬화가 실패해도 무효화 유지 — 검사로 고정). CAS(`COALESCE(approved_hash,'')=? AND state='pending_approval'`)로 새 승인을 건드리지 않고, 0행이면 최신 행으로 재판정. `invalidated_reason`·`invalidated_at` 기록, 토큰 없는 `/run`은 409 `approval_invalidated`(+`reason`), 작업 객체에 `invalidatedReason`·`invalidatedAt`. 정상 경로는 `BEGIN IMMEDIATE` 한 트랜잭션 유지(SQL 추적으로 고정). 검사 17종(smoke 28).
+- **v0.4.0 슬롯을 실제 호출 종료까지 유지 + 교착 방지** — 완료(커밋 feat). 슬롯 반납은 호출 스레드의 finally. 대기 상한 `HARU_SLOT_WAIT`(기본 300초) 초과 → `failed` + `slot_timeout`(모델 미호출). health에 `callsInFlight`·`slotsHeld`·`jobsWaitingSlot`·`slotWait`, 타임아웃 로그에 진행 중 호출 수. provider 호출에는 항상 유한한 소켓 타임아웃(`HARU_PROVIDER_TIMEOUT`). 검사 13종(smoke 29).
+- **v0.4.0 늦은 결과 귀속(attempt)** — 완료(커밋 feat). `jobs.attempt`(+1 on run), 모든 evidence UPDATE에 `WHERE id=? AND attempt=?`, 불일치면 드롭+로그. 늦은 결과는 `lateResultAt`·`lateResponseChars`·`lateResponseHmac`만(`lateResponseSha256` 대신 HMAC — DECISIONS 22). `sideEffectUnknown` 표시. 검사 9종(smoke 29).
+- **v0.4.0 로컬 호출 프록시·리다이렉트 차단** — 완료(커밋 feat). 로컬(ollama·연구) 호출은 `ProxyHandler({})`(환경 프록시 무시) + 리다이렉트 핸들러 비활성 opener. 3xx는 `code=local_endpoint_redirected`로 실패. loopback 판정 유지. 검사 8종(smoke 30).
+- **v0.4.0 evidence 키드 HMAC·보존 정리** — 완료(커밋 feat). `HARU_HMAC_KEY`/`server/data/.hmac-key`(0600, 32바이트 생성), `hmacVersion` 기록, `promptHmac`·`responseHmac`으로 교체(sha256 필드 제거), `sweep_evidence`가 30일 지난 종료 작업의 evidence만 NULL로(기동 시 실행). 검사 13종(smoke 31).
 
 - **v0.3.0 승인 해시 3자 판정** — 완료(커밋 feat). (i) `payload_changed`(승인 무효화) / (ii) `action_mismatch`(토큰 보존 + 현재 actionHash 반환) / (iii) 실행. 읽기·판정·UPDATE는 `BEGIN IMMEDIATE` 한 트랜잭션(다른 연결 쓰기 잠금 검사 포함). 검사 15종(smoke 23).
 - **v0.3.0 대화방 소유권** — 완료(커밋 feat). `conversations.owner` + 같은 id 다른 소유자 400 `conversation_owner_mismatch`(이력 조회 포함), 옛 방은 첫 접근에 채움, 헤더 없음은 `conversationSource=server_new`·`contextContinued=false`. 단일 사용자 토큰만 지원한다는 점을 docs/API.md에 명시. 검사 8종(smoke 24).

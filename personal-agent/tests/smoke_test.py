@@ -37,11 +37,15 @@ CLOSED_RESEARCH = 'http://127.0.0.1:59998'
 os.environ['OLLAMA_HOST'] = CLOSED_OLLAMA
 os.environ['HARU_RESEARCH_URL'] = CLOSED_RESEARCH
 for key in ('GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'HARU_TOKEN',
-            'HARU_ORIGINS', 'HARU_ALLOW_EXTERNAL', 'HARU_ENABLE_RESEARCH'):
+            'HARU_ORIGINS', 'HARU_ALLOW_EXTERNAL', 'HARU_ENABLE_RESEARCH',
+            'HARU_HMAC_KEY', 'HARU_HMAC_VERSION', 'HARU_PROVIDER_TIMEOUT', 'HARU_SLOT_WAIT'):
     os.environ.pop(key, None)
+# evidence HMAC 키는 테스트용 임시 파일을 쓴다(제품 키 파일 server/data/.hmac-key를 건드리지 않는다).
+os.environ['HARU_HMAC_KEY_PATH'] = str(Path(TMP) / '.hmac-key')
 
 import app  # noqa: E402
 import context  # noqa: E402
+import evidence as evidence_store  # noqa: E402
 import memory  # noqa: E402
 import providers  # noqa: E402
 import worker  # noqa: E402
@@ -2409,11 +2413,11 @@ def main():
             real_finish = worker._finish
             stuck_finish_calls = []
 
-            def flaky_finish(job_id, result=None, error=None, code=None, **extra):
+            def flaky_finish(job_id, attempt=None, result=None, error=None, code=None, **extra):
                 if job_id == stuck_id:
                     stuck_finish_calls.append(1)
                     raise RuntimeError('취소 정리 중 예외(테스트)')
-                return real_finish(job_id, result=result, error=error, code=code, **extra)
+                return real_finish(job_id, attempt, result=result, error=error, code=code, **extra)
 
             def after_ok_chat(built, provider='', model='', **_kw):
                 return ok_reply('다음 작업 결과')
@@ -2612,7 +2616,8 @@ def main():
             with app.connect() as con:
                 return con.execute(
                     'SELECT state, approval_token, approval_expires_at, approved_at, approved_hash, '
-                    'approval_consumed_at, error_code, result, evidence '
+                    'approval_consumed_at, attempt, invalidated_reason, invalidated_at, error_code, '
+                    'result, evidence '
                     'FROM jobs WHERE id = ?', (jid,)).fetchone()
 
         def v2_row(jid):
@@ -2780,8 +2785,8 @@ def main():
 
         print('21) 실행 증거(evidence) — 원문 미보관·API 비노출(v0.2.0)')
         EVIDENCE_KEYS = {'callId', 'status', 'provider', 'model', 'startedAt', 'returnedAt',
-                         'cancelledAt', 'requestChars', 'responseChars', 'responseSha256',
-                         'promptSha256'}
+                         'cancelledAt', 'requestChars', 'responseChars', 'responseHmac',
+                         'promptHmac', 'hmacVersion'}
 
         def evidence_of(jid):
             raw = v2_raw(jid)
@@ -2821,15 +2826,16 @@ def main():
               isinstance(ev_meta, dict) and ev_meta.get('status') == 'cancelled'
               and bool(ev_meta.get('returnedAt')) and bool(ev_meta.get('cancelledAt')),
               str(ev_meta)[:240])
-        check('(3-b) responseSha256 == 실제 응답의 sha256',
+        check('(3-b) responseHmac == 실제 응답의 키드 HMAC(v0.4.0)',
               isinstance(ev_meta, dict)
-              and ev_meta.get('responseSha256') == hashlib.sha256(discard_reply.encode('utf-8')).hexdigest(),
-              str((ev_meta or {}).get('responseSha256')))
+              and ev_meta.get('responseHmac') == evidence_store.hmac_hex(discard_reply),
+              str((ev_meta or {}).get('responseHmac')))
         check('(3-b) responseChars == 실제 응답 길이',
               isinstance(ev_meta, dict) and ev_meta.get('responseChars') == len(discard_reply),
               str((ev_meta or {}).get('responseChars')))
-        check('(3-b) promptSha256은 64자 hex, requestChars > 0',
-              isinstance(ev_meta, dict) and re.fullmatch(r'[0-9a-f]{64}', ev_meta.get('promptSha256') or '')
+        check('(3-b) promptHmac은 64자 hex이고 responseHmac과 다르다, requestChars > 0',
+              isinstance(ev_meta, dict) and re.fullmatch(r'[0-9a-f]{64}', ev_meta.get('promptHmac') or '')
+              and ev_meta.get('promptHmac') != ev_meta.get('responseHmac')
               and isinstance(ev_meta.get('requestChars'), int) and ev_meta['requestChars'] > 0,
               str(ev_meta)[:240])
         call_id_ok = False
@@ -2858,9 +2864,9 @@ def main():
         check('(3-d) 정상 완료에도 evidence가 남고 status=returned',
               isinstance(done_meta, dict) and done_meta.get('status') == 'returned'
               and bool(done_meta.get('returnedAt')), str(done_meta)[:240])
-        check('(3-d) 정상 완료 evidence의 responseSha256·길이 일치',
+        check('(3-d) 정상 완료 evidence의 responseHmac·길이 일치',
               isinstance(done_meta, dict)
-              and done_meta.get('responseSha256') == hashlib.sha256(done_reply.encode('utf-8')).hexdigest()
+              and done_meta.get('responseHmac') == evidence_store.hmac_hex(done_reply)
               and done_meta.get('responseChars') == len(done_reply), str(done_meta)[:240])
         check('(3-d) 정상 완료 evidence에도 원문 없음',
               done_reply not in (done_text or ''), str(done_text)[:200])
@@ -2874,9 +2880,9 @@ def main():
         status, _, body = request(v2_base, '/api/jobs?limit=50')
         listing_v2 = json.loads(body).get('jobs') or []
         dumped = json.dumps(listing_v2, ensure_ascii=False)
-        check('(3-c) 목록 응답에도 evidence·응답 해시 없음',
-              bool(listing_v2) and 'evidence' not in dumped and 'responseSha256' not in dumped
-              and 'promptSha256' not in dumped, dumped[:200])
+        check('(3-c) 목록 응답에도 evidence·HMAC 없음',
+              bool(listing_v2) and 'evidence' not in dumped and 'responseHmac' not in dumped
+              and 'promptHmac' not in dumped, dumped[:200])
         probe_job = v2_job('ev-probe', '증거 비노출 승인')
         status, _, body = v2_approve(probe_job)
         check('(3-c) 승인 응답에도 evidence 없음',
@@ -2894,9 +2900,9 @@ def main():
         check('(3) 타임아웃은 status=started·returnedAt null로 남음(응답 없음)',
               slow_row['state'] == 'failed' and isinstance(slow_meta, dict)
               and slow_meta.get('status') == 'started' and slow_meta.get('returnedAt') is None
-              and slow_meta.get('responseSha256') is None, str(slow_meta)[:240])
-        check('(3) 타임아웃 evidence에도 프롬프트 해시는 남음',
-              isinstance(slow_meta, dict) and bool(slow_meta.get('promptSha256')), str(slow_meta)[:160])
+              and slow_meta.get('responseHmac') is None, str(slow_meta)[:240])
+        check('(3) 타임아웃 evidence에도 프롬프트 HMAC은 남음',
+              isinstance(slow_meta, dict) and bool(slow_meta.get('promptHmac')), str(slow_meta)[:160])
 
         # evidence 컬럼이 없던 예전 DB — migrate가 붙이고 기존 행은 NULL로 읽힌다.
         legacy_ev = Path(TMP) / 'legacy-evidence.db'
@@ -3076,9 +3082,12 @@ def main():
               and raw_i['approved_hash'] is None and raw_i['approval_expires_at'] is None
               and raw_i['state'] == 'pending_approval', str(dict(raw_i))[:240])
         status, _, body = v2_run(i_job['id'], i_token, expected=i_job.get('actionHash'))
-        check('(i) 뒤 원래 토큰으로는 실행되지 않는다(토큰이 지워져 409 미승인)',
-              status == 409 and '승인되지 않은' in ((json.loads(body).get('error')) or ''),
-              '%s %s' % (status, body.decode('utf-8', 'replace')[:160]))
+        i_stale = json.loads(body)
+        check('(i) 뒤 원래 토큰으로는 실행되지 않는다(토큰이 지워져 409 approval_invalidated)',
+              status == 409 and i_stale.get('code') == 'approval_invalidated'
+              and i_stale.get('reason') == 'payload_changed'
+              and '무효' in (i_stale.get('error') or ''),
+              '%s %s' % (status, body.decode('utf-8', 'replace')[:200]))
         status, _, body = request(v2_base, '/api/jobs/%s' % i_job['id'])
         i_now = json.loads(body).get('job') or {}
         status, _, body = request(v2_base, '/api/jobs/%s/approve' % i_job['id'], 'POST',
@@ -3255,7 +3264,7 @@ def main():
         check('타임아웃 evidence: status=started 유지 · timedOutAt 기록 · 응답 없음',
               isinstance(slow_meta, dict) and slow_meta.get('status') == 'started'
               and bool(slow_meta.get('timedOutAt')) and slow_meta.get('returnedAt') is None
-              and slow_meta.get('responseSha256') is None, str(slow_meta)[:240])
+              and slow_meta.get('responseHmac') is None, str(slow_meta)[:240])
         status, _, body = request(v2_base, '/api/jobs', 'POST',
                                   {'requestId': 'to-slow', 'message': '느린 모델'})
         retry_err = json.loads(body)
@@ -3465,6 +3474,713 @@ def main():
         with app.connect() as con:
             check('정리 뒤 비정상 카운트는 다시 0', app.jobs.count_orphan_running(con) == 0,
                   str(app.jobs.count_orphan_running(con)))
+
+        # ---------------------------------------------------------------- v0.4.0
+        # 세 AI(제미나이·딥시크·그록) 검토 공통 지적 + 버디 판정:
+        # ①무효화 커밋 분리(응답 실패에도 유지) ②슬롯을 실제 스레드 종료까지 유지 + 교착 방지
+        # ③프록시·리다이렉트 차단 ④키드 HMAC. 회신 추가: attempt·무효화 사유·CAS·sideEffectUnknown.
+        print('28) 승인 무효화의 커밋 경계·CAS·사유(v0.4.0)')
+
+        def change_payload(jid, text):
+            with app.connect() as con:
+                con.execute('UPDATE jobs SET payload = ? WHERE id = ?',
+                            (json.dumps({'message': text}, ensure_ascii=False), jid))
+                con.commit()
+
+        # ① 응답 직렬화를 강제로 실패시켜도 무효화(토큰 NULL)는 DB에 남아야 한다.
+        serial_job = v2_job('inv-serial', '무효화 뒤 응답 실패')
+        serial_token = v3_approve_and_token(serial_job)
+        change_payload(serial_job['id'], '조용히 바뀐 내용')
+        real_json = app.Handler._json
+        fired = []
+
+        def exploding_json(self, status, payload, headers=None):
+            if isinstance(payload, dict) and payload.get('code') == 'payload_changed' and not fired:
+                fired.append(1)
+                raise RuntimeError('응답 직렬화 실패(테스트)')
+            return real_json(self, status, payload, headers)
+
+        serial_log = io.StringIO()
+        old_stderr = sys.stderr
+        app.Handler._json = exploding_json
+        sys.stderr = serial_log
+        client_error = None
+        try:
+            v2_run(serial_job['id'], serial_token, expected=serial_job.get('actionHash'))
+        except Exception as err:   # noqa: BLE001 — 응답을 못 받아 연결이 끊긴다
+            client_error = err
+        finally:
+            app.Handler._json = real_json
+            sys.stderr = old_stderr
+        check('① 응답 직렬화 실패로 클라이언트는 409를 받지 못했다(테스트 조건)',
+              fired == [1] and client_error is not None, '%s %s' % (fired, client_error))
+        raw_serial = v2_raw(serial_job['id'])
+        check('① 그래도 승인 토큰·승인자는 NULL로 커밋되어 있다(무효화 롤백 없음)',
+              raw_serial['approval_token'] is None and raw_serial['approved_at'] is None
+              and raw_serial['approved_hash'] is None and raw_serial['state'] == 'pending_approval',
+              str(dict(raw_serial))[:240])
+        check('① 무효화 사유·시각이 남는다(invalidated_reason=payload_changed)',
+              raw_serial['invalidated_reason'] == 'payload_changed'
+              and bool(raw_serial['invalidated_at']), str(dict(raw_serial))[:240])
+
+        # ①-2 `test_payload_changed_invalidation_survives_new_connection`
+        # 409 응답을 정상적으로 만든 뒤, **요청과 다른 새 DB 연결**에서 무효화가 그대로 보여야 한다
+        # (응답을 만들면서 열린 `with connect()`가 롤백해도 무효화가 살아 있음을 본다).
+        survive_job = v2_job('inv-survive', '무효화 생존 확인')
+        survive_token = v3_approve_and_token(survive_job)
+        change_payload(survive_job['id'], '생존 확인용 변경')
+        status, _, body = v2_run(survive_job['id'], survive_token, expected=survive_job.get('actionHash'))
+        check('①-2 409 payload_changed를 받았다',
+              status == 409 and (json.loads(body).get('code')) == 'payload_changed', str(status))
+        fresh_con = app.connect()
+        try:
+            fresh_row = fresh_con.execute(
+                'SELECT state, approval_token, approved_hash, approval_expires_at, approved_at, '
+                'invalidated_reason, invalidated_at FROM jobs WHERE id = ?', (survive_job['id'],)).fetchone()
+        finally:
+            fresh_con.close()
+        check('test_payload_changed_invalidation_survives_new_connection — 새 연결에서 토큰·approved_hash·만료 NULL·사유 유지',
+              fresh_row['approval_token'] is None and fresh_row['approved_hash'] is None
+              and fresh_row['approval_expires_at'] is None and fresh_row['approved_at'] is None
+              and fresh_row['state'] == 'pending_approval'
+              and fresh_row['invalidated_reason'] == 'payload_changed'
+              and bool(fresh_row['invalidated_at']), str(dict(fresh_row))[:260])
+
+        # ② 무효화 뒤 같은 토큰 /run → 409. 왜 무효인지 code·reason으로 알려 준다.
+        status, _, body = v2_run(serial_job['id'], serial_token, expected=serial_job.get('actionHash'))
+        stale = json.loads(body)
+        check('② 무효화 뒤 같은 토큰 → 409 approval_invalidated(extra.reason=payload_changed)',
+              status == 409 and stale.get('code') == 'approval_invalidated'
+              and stale.get('reason') == 'payload_changed',
+              '%s %s' % (status, str(stale)[:240]))
+        check('② 그 문구가 무효 사유·재승인·자동 재실행 없음을 말한다',
+              '무효' in (stale.get('error') or '') and '새로 승인' in (stale.get('error') or '')
+              and '자동으로 다시 실행하지 않았습니다' in (stale.get('error') or ''),
+              str(stale.get('error'))[:240])
+
+        # ③ 다시 승인하면 실행된다(무효화는 새 state가 아니라 재승인 가능한 상태다).
+        status, _, body = request(v2_base, '/api/jobs/%s' % serial_job['id'])
+        serial_now = json.loads(body).get('job') or {}
+        check('③ 조회로 무효 사유를 볼 수 있다(invalidatedReason·invalidatedAt)',
+              serial_now.get('invalidatedReason') == 'payload_changed'
+              and bool(serial_now.get('invalidatedAt')), str(serial_now)[:240])
+        status, _, body = request(v2_base, '/api/jobs/%s/approve' % serial_job['id'], 'POST',
+                                  {'expectedActionHash': serial_now.get('actionHash')})
+        serial_token2 = (json.loads(body) or {}).get('approvalToken') or ''
+        serial_after_approve = v2_raw(serial_job['id'])
+        check('③ 새 승인이 무효 사유를 지운다(invalidated_reason NULL)',
+              serial_after_approve['invalidated_reason'] is None
+              and serial_after_approve['invalidated_at'] is None, str(dict(serial_after_approve))[:200])
+        status, _, body = v2_run(serial_job['id'], serial_token2, expected=serial_now.get('actionHash'))
+        check('③ 재승인 뒤 실행은 200 running',
+              status == 200 and (json.loads(body).get('job') or {}).get('state') == 'running', str(status))
+        v3_drain()
+
+        # ④ 정상 경로는 여전히 **한 트랜잭션** — SQL 추적으로 고정한다.
+        trace_job = v2_job('inv-trace', '정상 경로 단일 트랜잭션')
+        trace_token = v3_approve_and_token(trace_job)
+        statements = []
+        with app.connect() as con:
+            con.set_trace_callback(statements.append)
+            try:
+                app.jobs.run(con, trace_job['id'], trace_token, expected_hash=trace_job.get('actionHash'))
+            finally:
+                con.set_trace_callback(None)
+        upper = [s.strip().upper() for s in statements]
+        begin_at = [i for i, s in enumerate(upper) if s.startswith('BEGIN')]
+        commit_at = [i for i, s in enumerate(upper) if s == 'COMMIT']
+        running_at = [i for i, s in enumerate(upper) if 'UPDATE JOBS SET STATE' in s and 'RUNNING' in s]
+        check('④ 정상 경로: BEGIN IMMEDIATE 하나 안에서 판정·승인 소비·state 전이가 끝난다',
+              len(begin_at) == 1 and bool(running_at) and bool(commit_at)
+              and begin_at[0] < running_at[0] < commit_at[-1]
+              and not [i for i in commit_at if i < running_at[0]], str(upper[:8]))
+        check('④ 실행 회차(attempt)가 1로 올라간다', v2_raw(trace_job['id'])['attempt'] == 1,
+              str(v2_raw(trace_job['id'])['attempt']))
+        v3_drain()
+
+        # ④-2 무효화 경로는 자기 트랜잭션에서 **커밋한 뒤** 409를 만든다(추적 순서로 고정).
+        trace2 = v2_job('inv-trace2', '무효화 경로 트랜잭션')
+        trace2_token = v3_approve_and_token(trace2)
+        change_payload(trace2['id'], '무효화 추적용 변경')
+        statements2 = []
+        trace2_error = None
+        with app.connect() as con:
+            con.set_trace_callback(statements2.append)
+            try:
+                app.jobs.run(con, trace2['id'], trace2_token, expected_hash=trace2.get('actionHash'))
+            except app.jobs.JobError as err:
+                trace2_error = err
+            finally:
+                con.set_trace_callback(None)
+        upper2 = [s.strip().upper() for s in statements2]
+        invalidate_at = [i for i, s in enumerate(upper2)
+                         if 'UPDATE JOBS SET APPROVAL_TOKEN' in s and 'INVALIDATED_REASON' in s]
+        commit2 = [i for i, s in enumerate(upper2) if s == 'COMMIT']
+        begin2 = [i for i, s in enumerate(upper2) if s.startswith('BEGIN')]
+        check('④-2 무효화 UPDATE는 별도 트랜잭션(BEGIN 2개·ROLLBACK 뒤)에서 커밋된다',
+              len(begin2) >= 2 and 'ROLLBACK' in upper2 and bool(invalidate_at)
+              and begin2[-1] < invalidate_at[0], str(upper2)[:400])
+        check('④-2 무효화 커밋이 409보다 먼저다(커밋 뒤 예외)',
+              trace2_error is not None and trace2_error.code == 'payload_changed'
+              and bool([i for i in commit2 if i > invalidate_at[0]]), str(upper2)[:400])
+        check('④-2 무효화 경로는 state 전이(UPDATE … RUNNING)를 하지 않는다',
+              not [s for s in upper2 if 'UPDATE JOBS SET STATE' in s], str(upper2)[:400])
+
+        # ④-3 무효화는 CAS다 — 판정 때 읽은 approved_hash가 아니면 손대지 않는다.
+        cas_job = v2_job('inv-cas', '무효화 CAS')
+        cas_token = v3_approve_and_token(cas_job)
+        change_payload(cas_job['id'], 'CAS 확인용 변경')
+        with app.connect() as con:
+            affected, fresh = app.jobs._invalidate_approval_cas(
+                con, cas_job['id'], 'f' * 64, 'payload_changed', app.jobs.now_iso())
+        check('④-3 approved_hash가 다르면 CAS는 0행(다른 승인을 건드리지 않는다)',
+              affected == 0 and fresh is not None
+              and v2_raw(cas_job['id'])['approval_token'] == cas_token,
+              '%s %s' % (affected, str(dict(v2_raw(cas_job['id'])))[:200]))
+        status, _, body = v2_run(cas_job['id'], cas_token, expected=cas_job.get('actionHash'))
+        check('④-3 그대로 실행하면 CAS 경로로 무효화되고 payload_changed',
+              status == 409 and (json.loads(body).get('code')) == 'payload_changed', str(status))
+
+        print('29) 타임아웃에도 슬롯 유지·늦은 결과·슬롯 교착 방지(v0.4.0)')
+
+        def drain_running(limit=15):
+            for _ in range(limit):
+                if worker.Worker(timeout=5, chat=v3_reply('정리 응답')).run_once() is None:
+                    break
+
+        deadline = time.time() + 5
+        while time.time() < deadline and worker.call_stats()['slotsHeld']:
+            time.sleep(0.02)
+        drain_running()
+
+        slot_a = v2_job('slot-a', '슬롯 유지 A')
+        slot_a_token = v3_approve_and_token(slot_a)
+        v2_run(slot_a['id'], slot_a_token)
+        a_call_end = {'at': None}
+        late_reply = '늦게 도착한 A 응답'
+
+        def slot_slow_chat(built, provider='', model='', **_kw):
+            try:
+                time.sleep(0.8)
+                return {'reply': late_reply, 'provider': 'ollama', 'model': 'qwen2.5:7b-instruct',
+                        'usage': {}}
+            finally:
+                a_call_end['at'] = time.time()
+
+        started = time.time()
+        worker.Worker(timeout=0.2, chat=slot_slow_chat).run_once()
+        took = time.time() - started
+        row_a = v2_row(slot_a['id'])
+        check('① 타임아웃은 제때 실패 처리(0.6초 안에 포기)', took < 0.6, '%.2fs' % took)
+        check('① state=failed · provider_timeout · result NULL',
+              row_a['state'] == 'failed' and row_a.get('errorCode') == 'provider_timeout'
+              and row_a['result'] is None, str(row_a)[:200])
+        stats = worker.call_stats()
+        check('① 타임아웃 뒤에도 실제 호출은 진행 중(callsInFlight=1·slotsHeld=1)',
+              stats['callsInFlight'] == 1 and stats['slotsHeld'] == 1, str(stats))
+        health_worker = (json.loads(request(v2_base, '/api/health')[2]).get('worker') or {})
+        check('① health가 callsInFlight·slotsHeld·jobsWaitingSlot을 노출',
+              health_worker.get('callsInFlight') == 1 and health_worker.get('slotsHeld') == 1
+              and 'jobsWaitingSlot' in health_worker, str(health_worker)[:240])
+        check('① provider_timeout 문구 유지(중단 보장 없음·자동 재실행 없음)',
+              '응답 대기가 끝났을 뿐 모델 호출이 실제로 중단됐다고 보장할 수 없습니다' in (row_a.get('error') or '')
+              and '자동 재실행하지 않았습니다' in (row_a.get('error') or ''), str(row_a.get('error'))[:240])
+
+        # 두 번째 작업은 슬롯이 빌 때까지 기다린다 — 실제 호출 위로 올라가지 않는다.
+        slot_b = v2_job('slot-b', '슬롯 유지 B')
+        slot_b_token = v3_approve_and_token(slot_b)
+        v2_run(slot_b['id'], slot_b_token)
+        b_state = {'started_at': None, 'results': []}
+
+        def slot_b_chat(built, provider='', model='', **_kw):
+            b_state['started_at'] = time.time()
+            return {'reply': 'B 응답', 'provider': 'ollama', 'model': 'qwen2.5:7b-instruct', 'usage': {}}
+
+        b_runner = threading.Thread(
+            target=lambda: b_state['results'].append(
+                worker.process(slot_b['id'], chat=slot_b_chat, timeout=5)), daemon=True)
+        b_runner.start()
+        waiting_seen = False
+        deadline = time.time() + 1.5
+        while time.time() < deadline:
+            if worker.call_stats()['jobsWaitingSlot'] >= 1:
+                waiting_seen = True
+                break
+            time.sleep(0.01)
+        check('① 두 번째 작업은 슬롯을 기다린다(jobsWaitingSlot≥1, 모델 미호출)',
+              waiting_seen and b_state['started_at'] is None, str(worker.call_stats()))
+        b_runner.join(10)
+        check('② 실제 스레드가 끝나면 슬롯이 반납되어 두 번째 호출이 실행된다',
+              bool(b_state['results']) and b_state['started_at'] is not None
+              and a_call_end['at'] is not None and b_state['started_at'] >= a_call_end['at'],
+              '%s %s' % (b_state['started_at'], a_call_end['at']))
+        check('② 두 번째 작업은 정상 완료(done)', v2_row(slot_b['id'])['state'] == 'done',
+              v2_row(slot_b['id'])['state'])
+
+        # ③ 늦은 결과는 evidence에만 — result에는 절대 들어가지 않는다.
+        late_meta = None
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            late_meta, _late_text = evidence_of(slot_a['id'])
+            if isinstance(late_meta, dict) and late_meta.get('lateResultAt'):
+                break
+            time.sleep(0.02)
+        check('③ 늦은 결과가 evidence에만 남는다(lateResultAt·lateResponseChars·lateResponseHmac)',
+              isinstance(late_meta, dict) and bool(late_meta.get('lateResultAt'))
+              and late_meta.get('lateResponseChars') == len(late_reply)
+              and late_meta.get('lateResponseHmac') == evidence_store.hmac_hex(late_reply),
+              str(late_meta)[:300])
+        check('③ 늦은 결과는 result에 들어가지 않는다(result NULL)',
+              v2_row(slot_a['id'])['result'] is None, str(v2_row(slot_a['id'])['result']))
+        check('③ 늦은 결과에도 원문은 없다', late_reply not in (_late_text or ''), str(_late_text)[:200])
+        check('② 모든 호출이 끝나면 callsInFlight·slotsHeld·jobsWaitingSlot은 0',
+              worker.call_stats()['callsInFlight'] == 0 and worker.call_stats()['slotsHeld'] == 0
+              and worker.call_stats()['jobsWaitingSlot'] == 0, str(worker.call_stats()))
+        check('⑤ 타임아웃 작업은 sideEffectUnknown=true(외부 부작용이 있었을 수 있다)',
+              row_a.get('sideEffectUnknown') is True, str(row_a.get('sideEffectUnknown')))
+        check('⑤ 정상 완료 작업은 sideEffectUnknown=false',
+              v2_row(slot_b['id']).get('sideEffectUnknown') is False,
+              str(v2_row(slot_b['id']).get('sideEffectUnknown')))
+
+        # ②-2 슬롯 대기에도 상한 — 넘기면 모델을 부르지 않고 failed + slot_timeout.
+        check('슬롯 대기 상한 기본값은 300초', worker.slot_wait() == worker.DEFAULT_SLOT_WAIT,
+              str(worker.slot_wait()))
+        os.environ['HARU_SLOT_WAIT'] = '0.2'
+        slot_c = v2_job('slot-c', '슬롯 대기 상한')
+        slot_c_token = v3_approve_and_token(slot_c)
+        v2_run(slot_c['id'], slot_c_token)
+        c_calls = []
+
+        def slot_c_chat(built, provider='', model='', **_kw):
+            c_calls.append(1)
+            return {'reply': '부르면 안 되는 응답', 'provider': 'ollama', 'model': 'fake', 'usage': {}}
+
+        held = worker.acquire_slot()
+        try:
+            worker.process(slot_c['id'], chat=slot_c_chat, timeout=5)
+        finally:
+            worker.release_slot()
+            os.environ.pop('HARU_SLOT_WAIT', None)
+        row_c = v2_row(slot_c['id'])
+        check('② 슬롯 대기 상한을 넘기면 failed + code=slot_timeout',
+              held is True and row_c['state'] == 'failed' and row_c.get('errorCode') == 'slot_timeout',
+              str(row_c)[:240])
+        check('② 그 작업은 모델을 부르지 않았다(호출 0회)', c_calls == [], str(c_calls))
+        check('② 슬롯을 못 잡은 작업은 "호출이 시작됐다"는 증거도 남기지 않는다',
+              v2_raw(slot_c['id'])['evidence'] is None, str(v2_raw(slot_c['id'])['evidence'])[:160])
+        check('② slot_timeout 문구가 상한·미호출·자동 재실행 없음을 말한다',
+              '동시 호출 상한' in (row_c.get('error') or '') and '모델을 호출하지 않았습니다' in (row_c.get('error') or '')
+              and '자동 재실행하지 않았' in (row_c.get('error') or ''), str(row_c.get('error'))[:240])
+
+        # ③-2 회차(attempt) 가드 — 늦게 살아난 1회차가 2회차 행의 증거를 덮어쓰지 않는다.
+        att_job = v2_job('attempt-guard', '회차 가드')
+        att_token = v3_approve_and_token(att_job)
+        v2_run(att_job['id'], att_token)
+        check('③-2 첫 실행의 회차는 1', v2_raw(att_job['id'])['attempt'] == 1,
+              str(v2_raw(att_job['id'])['attempt']))
+        v3_drain()
+        # 재승인 사이클을 흉내낸다(실행이 끝난 작업을 다시 승인 가능 상태로 되돌린다).
+        with app.connect() as con:
+            con.execute(
+                "UPDATE jobs SET state = 'pending_approval', approval_token = NULL, approved_at = NULL, "
+                "approved_hash = NULL, approval_expires_at = NULL, approval_consumed_at = NULL, "
+                "started_at = NULL, result = NULL, finished_at = NULL WHERE id = ?", (att_job['id'],))
+            con.commit()
+        status, _, body = request(v2_base, '/api/jobs/%s' % att_job['id'])
+        att_now = json.loads(body).get('job') or {}
+        status, _, body = request(v2_base, '/api/jobs/%s/approve' % att_job['id'], 'POST',
+                                  {'expectedActionHash': att_now.get('actionHash')})
+        att_token2 = (json.loads(body) or {}).get('approvalToken') or ''
+        status, _, body = v2_run(att_job['id'], att_token2, expected=att_now.get('actionHash'))
+        check('③-2 재승인 실행은 회차를 2로 올린다', status == 200 and v2_raw(att_job['id'])['attempt'] == 2,
+              '%s %s' % (status, v2_raw(att_job['id'])['attempt']))
+        evidence_before = v2_raw(att_job['id'])['evidence']
+        stale_result = worker._patch_evidence(att_job['id'], {'lateResultAt': '가짜 시각'}, attempt=1)
+        check('③-2 회차가 다른 늦은 결과는 버린다(stale·증거 불변)',
+              stale_result == 'stale' and v2_raw(att_job['id'])['evidence'] == evidence_before,
+              '%s %s' % (stale_result, str(v2_raw(att_job['id'])['evidence'])[:120]))
+        same_round = worker._patch_evidence(att_job['id'], {'lateResultAt': '이번 회차'}, attempt=2)
+        check('③-2 같은 회차면 기록된다', same_round == 'ok'
+              and '이번 회차' in (v2_raw(att_job['id'])['evidence'] or ''), str(same_round))
+        v3_drain()
+
+        # ③-3 실제 경합: 1회차가 타임아웃으로 failed된 뒤 재승인되어 2회차 running이 되고,
+        # 1회차 스레드가 늦게 깨어나도 2회차 행의 증거를 덮어쓰지 않아야 한다.
+        race_a = v2_job('attempt-race', '회차 경합')
+        race_a_token = v3_approve_and_token(race_a)
+        v2_run(race_a['id'], race_a_token)
+        worker.Worker(timeout=0.2, chat=lambda built, provider='', model='', **_kw: (
+            time.sleep(1.0), {'reply': '1회차 늦은 응답', 'provider': 'ollama', 'model': 'fake'})[1]).run_once()
+        with app.connect() as con:
+            con.execute(
+                "UPDATE jobs SET state = 'pending_approval', approval_token = NULL, approved_at = NULL, "
+                "approved_hash = NULL, approval_expires_at = NULL, approval_consumed_at = NULL, "
+                "started_at = NULL, result = NULL, finished_at = NULL, evidence = NULL WHERE id = ?",
+                (race_a['id'],))
+            con.commit()
+        status, _, body = request(v2_base, '/api/jobs/%s' % race_a['id'])
+        race_now = json.loads(body).get('job') or {}
+        status, _, body = request(v2_base, '/api/jobs/%s/approve' % race_a['id'], 'POST',
+                                  {'expectedActionHash': race_now.get('actionHash')})
+        race_token2 = (json.loads(body) or {}).get('approvalToken') or ''
+        status, _, body = v2_run(race_a['id'], race_token2, expected=race_now.get('actionHash'))
+        v2_run_ok = (status == 200 and v2_raw(race_a['id'])['attempt'] == 2)
+        worker._patch_evidence(race_a['id'], {'marker': 'round2'}, attempt=2)
+        drop_log = io.StringIO()
+        old_stderr = sys.stderr
+        sys.stderr = drop_log
+        try:
+            deadline = time.time() + 5
+            while time.time() < deadline:
+                stats = worker.call_stats()
+                if stats['callsInFlight'] == 0 and stats['slotsHeld'] == 0:
+                    break
+                time.sleep(0.02)
+            time.sleep(0.2)   # 늦은 결과 기록 시도(드롭)까지
+        finally:
+            sys.stderr = old_stderr
+        race_meta, _race_text = evidence_of(race_a['id'])
+        check('③-3 타임아웃→재승인(2회차) 뒤 1회차 늦은 결과가 2회차 증거를 덮어쓰지 않는다',
+              v2_run_ok and isinstance(race_meta, dict) and race_meta.get('marker') == 'round2'
+              and race_meta.get('lateResultAt') is None, '%s %s' % (v2_run_ok, str(race_meta)[:240]))
+        check('③-3 회차가 다른 늦은 결과는 버리고 로그만 남긴다',
+              '버렸습니다' in drop_log.getvalue(), drop_log.getvalue()[-200:])
+        v3_drain()
+
+        # ⑦ 옛 행 구제는 attempt=0에만 — attempt>0 + approval_consumed_at NULL은 진짜 비정상이다.
+        rescue_stamp = '2026-12-05T09:30:00.000+00:00'
+        with app.connect() as con:
+            con.execute(
+                'INSERT INTO jobs (request_id, title, state, payload, approved_at, approval_consumed_at, '
+                "attempt, created_at, updated_at) VALUES ('rescue-legacy', '옛 행 구제', 'running', '{}', ?, NULL, 0, ?, ?)",
+                (rescue_stamp, rescue_stamp, rescue_stamp))
+            rescue_id = con.execute("SELECT id FROM jobs WHERE request_id = 'rescue-legacy'").fetchone()['id']
+            con.execute(
+                'INSERT INTO jobs (request_id, title, state, payload, approved_at, approval_consumed_at, '
+                "attempt, created_at, updated_at) VALUES ('orphan-attempt', '회차 비정상', 'running', '{}', ?, NULL, 1, ?, ?)",
+                (rescue_stamp, rescue_stamp, rescue_stamp))
+            bad_round_id = con.execute("SELECT id FROM jobs WHERE request_id = 'orphan-attempt'").fetchone()['id']
+            con.commit()
+        with app.connect() as con:
+            rescued = app.jobs.sweep_orphan_running(con)
+            legacy_row = con.execute(
+                'SELECT state, approval_consumed_at FROM jobs WHERE id = ?', (rescue_id,)).fetchone()
+            bad_round_row = con.execute(
+                'SELECT state, error_code, approval_consumed_at FROM jobs WHERE id = ?', (bad_round_id,)).fetchone()
+        check('⑦ (a) attempt=0 + approved_at 있는 running은 구제되어 running 유지(consumed_at 채움)',
+              rescued == 1 and legacy_row['state'] == 'running'
+              and legacy_row['approval_consumed_at'] == rescue_stamp, str(dict(legacy_row))[:200])
+        check('⑦ (b) attempt=1 + consumed NULL은 구제하지 않고 failed(orphan_running_no_approval)',
+              bad_round_row['state'] == 'failed'
+              and bad_round_row['error_code'] == 'orphan_running_no_approval'
+              and bad_round_row['approval_consumed_at'] is None, str(dict(bad_round_row))[:200])
+        with app.connect() as con:
+            con.execute("DELETE FROM jobs WHERE request_id IN ('rescue-legacy', 'orphan-attempt')")
+            con.commit()
+
+        print('30) 로컬 호출 프록시·리다이렉트 차단(v0.4.0)')
+
+        class FakeLocal:
+            """정해진 상태코드로 답하는 가짜 로컬 서버 — 받은 요청 경로를 기록한다."""
+
+            def __init__(self, status=200, location=''):
+                outer = self
+                self.status = status
+                self.location = location
+                self.received = []
+
+                class Handler(BaseHTTPRequestHandler):
+                    protocol_version = 'HTTP/1.1'
+
+                    def log_message(self, *args):
+                        return
+
+                    def _send(self, code, payload):
+                        data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+                        self.send_response(code)
+                        if outer.location:
+                            self.send_header('location', outer.location)
+                        self.send_header('content-type', 'application/json')
+                        self.send_header('content-length', str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+
+                    def do_GET(self):
+                        outer.received.append(self.path)
+                        self._send(outer.status, {'models': []})
+
+                    def do_POST(self):
+                        length = int(self.headers.get('content-length') or 0)
+                        self.rfile.read(length)
+                        outer.received.append(self.path)
+                        self._send(outer.status, {'message': {'content': '프록시/가짜 응답'}})
+
+                self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+                self.base = 'http://127.0.0.1:%d' % self.server.server_address[1]
+                self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+            def start(self):
+                self.thread.start()
+
+            def stop(self):
+                self.server.shutdown()
+                self.server.server_close()
+
+        built_probe = {'system': 'system', 'messages': [{'role': 'user', 'content': '프록시 확인'}]}
+
+        # ① 3xx는 오류 — 리다이렉트를 따라 밖으로 나가지 않는다.
+        redirect = FakeLocal(status=302, location='http://192.0.2.10/elsewhere')
+        redirect.start()
+        os.environ['OLLAMA_HOST'] = redirect.base
+        try:
+            redirect_error = None
+            try:
+                providers.chat(built_probe, provider='ollama')
+            except providers.ProviderError as err:
+                redirect_error = err
+            check('① 로컬 3xx → 오류 code=local_endpoint_redirected',
+                  redirect_error is not None and getattr(redirect_error, 'code', None) == 'local_endpoint_redirected',
+                  str(redirect_error))
+            check('① 리다이렉트를 따라가지 않는다(요청은 가짜 서버 1회뿐)',
+                  len(redirect.received) == 1, str(redirect.received))
+            status, _, body = request(v2_base, '/api/chat', 'POST', {'message': '리다이렉트', 'provider': 'ollama'})
+            check('① /api/chat도 502 + local_endpoint_redirected로 끝난다',
+                  status == 502 and (json.loads(body).get('code')) == 'local_endpoint_redirected',
+                  '%s %s' % (status, body.decode('utf-8', 'replace')[:200]))
+        finally:
+            os.environ['OLLAMA_HOST'] = CLOSED_OLLAMA
+            redirect.stop()
+
+        # ② 환경 프록시가 설정돼 있어도 직접 연결한다.
+        proxy = FakeLocal(status=200)
+        proxy.start()
+        direct = FakeOllama()
+        direct.start()
+        os.environ['http_proxy'] = proxy.base
+        os.environ['https_proxy'] = proxy.base
+        os.environ['HTTP_PROXY'] = proxy.base
+        os.environ['HTTPS_PROXY'] = proxy.base
+        os.environ['OLLAMA_HOST'] = direct.base
+        try:
+            direct_reply = providers.chat(built_probe, provider='ollama')
+            check('② 프록시 환경변수가 있어도 프록시로 가지 않는다(가짜 프록시 요청 0)',
+                  proxy.received == [], str(proxy.received))
+            check('② 직접 연결로 응답을 받는다',
+                  direct_reply.get('reply') == '로컬 응답입니다.', str(direct_reply)[:200])
+        finally:
+            for name in ('http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY'):
+                os.environ.pop(name, None)
+            os.environ['OLLAMA_HOST'] = CLOSED_OLLAMA
+            direct.stop()
+            proxy.stop()
+
+        # ③ loopback 판정은 기존 그대로 + 소켓 타임아웃은 항상 유한값.
+        check('③ loopback 판정은 그대로(127.0.0.1·::1 통과, 원격 거절)',
+              providers.local_endpoint_allowed('http://127.0.0.1:11434')
+              and providers.local_endpoint_allowed('http://[::1]:11434')
+              and not providers.local_endpoint_allowed('http://10.255.0.5:11434'),
+              str(providers.local_endpoint_settings()))
+        check('③ 모델 호출 소켓 타임아웃은 유한한 기본값(60초)을 갖는다',
+              providers._socket_timeout() == providers.DEFAULT_HTTP_TIMEOUT,
+              str(providers._socket_timeout()))
+        os.environ['HARU_PROVIDER_TIMEOUT'] = '5'
+        try:
+            check('③ HARU_PROVIDER_TIMEOUT으로 타임아웃을 덮는다', providers._socket_timeout() == 5.0,
+                  str(providers._socket_timeout()))
+        finally:
+            os.environ.pop('HARU_PROVIDER_TIMEOUT', None)
+
+        print('31) evidence 키드 HMAC·키 파일·보존 정리(v0.4.0)')
+        hmac_key_path = Path(os.environ['HARU_HMAC_KEY_PATH'])
+        os.environ.pop('HARU_HMAC_KEY', None)
+        os.environ.pop('HARU_HMAC_VERSION', None)
+        try:
+            hmac_key_path.unlink()
+        except FileNotFoundError:
+            pass
+        kept_path_env = os.environ.pop('HARU_HMAC_KEY_PATH')
+        try:
+            default_key_path = evidence_store.key_path()
+        finally:
+            os.environ['HARU_HMAC_KEY_PATH'] = kept_path_env
+        check('키 파일 기본 경로는 server/data/.hmac-key(DB·저장소 커밋 밖)',
+              str(default_key_path).replace('\\', '/').endswith('server/data/.hmac-key'),
+              str(default_key_path))
+        key_bytes = evidence_store.get_key()
+        key_mode = hmac_key_path.stat().st_mode & 0o777
+        check('① 키 파일을 새로 만들면 권한 0600·32바이트',
+              hmac_key_path.exists() and key_mode == 0o600 and len(key_bytes) == 32,
+              '%o %d' % (key_mode, len(key_bytes)))
+        check('② 같은 입력은 같은 HMAC(결정적)',
+              evidence_store.hmac_hex('같은 문장') == evidence_store.hmac_hex('같은 문장'))
+        file_value = evidence_store.hmac_hex('같은 문장')
+        check('② HMAC은 64자 hex', bool(re.fullmatch(r'[0-9a-f]{64}', file_value)), file_value)
+        os.environ['HARU_HMAC_KEY'] = 'A' * 32
+        value_a = evidence_store.hmac_hex('같은 문장')
+        os.environ['HARU_HMAC_KEY'] = 'B' * 32
+        value_b = evidence_store.hmac_hex('같은 문장')
+        os.environ.pop('HARU_HMAC_KEY', None)
+        check('③ 키가 다르면 값이 다르다(파일 키·A·B 셋 다 다름)',
+              len({file_value, value_a, value_b}) == 3, '%s %s %s' % (file_value[:8], value_a[:8], value_b[:8]))
+        hmac_key_path.chmod(0o644)
+        evidence_store.get_key()
+        check('① 이미 있는 키 파일의 권한이 넓으면 0600으로 좁힌다',
+              (hmac_key_path.stat().st_mode & 0o777) == 0o600,
+              oct(hmac_key_path.stat().st_mode & 0o777))
+        check('④ evidence에 hmacVersion이 기록된다',
+              isinstance(done_meta, dict) and done_meta.get('hmacVersion') == evidence_store.hmac_version(),
+              str((done_meta or {}).get('hmacVersion')))
+        check('⑤ 이전 sha256 필드는 사라지고 HMAC 필드만 있다',
+              isinstance(done_meta, dict) and 'promptHmac' in done_meta and 'responseHmac' in done_meta
+              and 'promptSha256' not in done_meta and 'responseSha256' not in done_meta,
+              str(sorted(done_meta))[:240] if isinstance(done_meta, dict) else str(done_meta)[:120])
+        check('⑤ evidence에 응답 원문이 없다', done_reply not in (done_text or ''), str(done_text)[:200])
+        os.environ['HARU_HMAC_VERSION'] = 'v2'
+        try:
+            ver_job = v2_job('hmac-v2', 'hmacVersion v2')
+            ver_token = v3_approve_and_token(ver_job)
+            v2_run(ver_job['id'], ver_token)
+            drain_running()
+            ver_meta, _ver_text = evidence_of(ver_job['id'])
+        finally:
+            os.environ.pop('HARU_HMAC_VERSION', None)
+        check('④ 키 세대(HARU_HMAC_VERSION)를 올리면 새 evidence에 그 값이 남는다',
+              isinstance(ver_meta, dict) and ver_meta.get('hmacVersion') == 'v2', str(ver_meta)[:200])
+
+        # ⑥ 보존 정리 — 30일 지난 종료 작업의 evidence만 NULL로.
+        old_ts = '2026-01-01T00:00:00.000+00:00'
+        recent_ts = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
+        with app.connect() as con:
+            con.execute(
+                'INSERT INTO jobs (request_id, title, state, payload, evidence, finished_at, created_at, updated_at) '
+                "VALUES ('ev-sweep-old', '오래된 증거', 'done', '{}', ?, ?, ?, ?)",
+                (json.dumps({'callId': 'old'}), old_ts, old_ts, old_ts))
+            old_evidence_id = con.execute(
+                "SELECT id FROM jobs WHERE request_id = 'ev-sweep-old'").fetchone()['id']
+            con.execute(
+                'INSERT INTO jobs (request_id, title, state, payload, evidence, finished_at, created_at, updated_at) '
+                "VALUES ('ev-sweep-recent', '최근 증거', 'done', '{}', ?, ?, ?, ?)",
+                (json.dumps({'callId': 'recent'}), recent_ts, recent_ts, recent_ts))
+            recent_evidence_id = con.execute(
+                "SELECT id FROM jobs WHERE request_id = 'ev-sweep-recent'").fetchone()['id']
+            con.execute(
+                'INSERT INTO jobs (request_id, title, state, payload, evidence, created_at, updated_at) '
+                "VALUES ('ev-sweep-running', '실행 중 증거', 'running', '{}', ?, ?, ?)",
+                (json.dumps({'callId': 'running'}), old_ts, old_ts))
+            running_evidence_id = con.execute(
+                "SELECT id FROM jobs WHERE request_id = 'ev-sweep-running'").fetchone()['id']
+            con.commit()
+            swept = app.jobs.sweep_evidence(con)
+            old_left = con.execute('SELECT evidence, state, result, error FROM jobs WHERE id = ?',
+                                   (old_evidence_id,)).fetchone()
+            recent_left = con.execute('SELECT evidence FROM jobs WHERE id = ?',
+                                      (recent_evidence_id,)).fetchone()
+            running_left = con.execute('SELECT evidence FROM jobs WHERE id = ?',
+                                       (running_evidence_id,)).fetchone()
+        check('⑥ 30일 지난 evidence만 지운다(최근 것은 남는다)',
+              swept >= 1 and old_left['evidence'] is None and recent_left['evidence'] is not None,
+              '%s %s %s' % (swept, old_left['evidence'], recent_left['evidence']))
+        check('⑥ 실행 중(running) 행의 evidence는 건드리지 않는다',
+              running_left['evidence'] is not None, str(running_left['evidence']))
+        check('⑥ 지워도 state·result·error는 그대로다',
+              old_left['state'] == 'done' and old_left['result'] is None and old_left['error'] is None,
+              str(dict(old_left))[:200])
+        # 정리한 테스트 행은 남기지 않는다(다음 실행에 영향 없게).
+        with app.connect() as con:
+            con.execute("DELETE FROM jobs WHERE request_id IN ('ev-sweep-old', 'ev-sweep-recent', 'ev-sweep-running')")
+            con.commit()
+
+        print('32) 대화방 소유권 등록 경쟁·토큰 교체(v0.4.0)')
+        # (a) 같은 새 방 id로 두 소유자가 **동시에** 첫 요청 — 한 명만 방을 만들고 진 쪽은 400.
+        #     (조회 후 생성 사이 창이 있으면 진 쪽 메시지가 이긴 쪽 방에 섮는다 — v0.4.0에서 INSERT로 닫음)
+        race_room = 'conv_owner_race_v040'
+        race_barrier = threading.Barrier(2)
+        race_claims = []
+        race_lock = threading.Lock()
+
+        def claim_as(race_owner):
+            try:
+                with app.connect() as con:
+                    race_barrier.wait(5)
+                    _owner, claim_status = app.claim_conversation(con, race_room, owner=race_owner)
+                    con.commit()
+                with race_lock:
+                    race_claims.append((race_owner, claim_status))
+            except app.ConversationOwnerError:
+                with race_lock:
+                    race_claims.append((race_owner, 'owner_mismatch'))
+
+        claimers = [threading.Thread(target=claim_as, args=(name,)) for name in ('owner-A', 'owner-B')]
+        for thread_ in claimers:
+            thread_.start()
+        for thread_ in claimers:
+            thread_.join(10)
+        outcomes = sorted(item[1] for item in race_claims)
+        check('(a) 동시 첫 요청: 한 쪽만 new, 다른 쪽은 owner_mismatch(400)',
+              outcomes == ['new', 'owner_mismatch'], str(race_claims))
+        race_winner = [item[0] for item in race_claims if item[1] == 'new'][0]
+        race_loser = [item[0] for item in race_claims if item[1] != 'new'][0]
+        with app.connect() as con:
+            race_owner_row = con.execute('SELECT owner FROM conversations WHERE id = ?', (race_room,)).fetchone()
+            race_msgs = con.execute(
+                'SELECT COUNT(*) FROM messages WHERE conversation_id = ?', (race_room,)).fetchone()[0]
+        check('(a) 방 소유자는 이긴 쪽 하나이고, 진 쪽 메시지는 섞이지 않았다',
+              race_owner_row['owner'] == race_winner and race_msgs == 0,
+              '%s %s' % (race_owner_row['owner'], race_msgs))
+        race_loser_error = None
+        try:
+            with app.connect() as con:
+                app.claim_conversation(con, race_room, owner=race_loser)
+        except app.ConversationOwnerError as err:
+            race_loser_error = err
+        check('(a) 진 쪽은 이후에도 그 방을 이어받을 수 없다(400)', race_loser_error is not None,
+              str(race_loser_error))
+        with app.connect() as con:
+            _o, same_status = app.claim_conversation(con, race_room, owner=race_winner)
+            con.commit()
+        check('(a) 이긴 쪽은 같은 방을 이어간다(same)', same_status == 'same', str(same_status))
+
+        # (b) 토큰 교체: 옛 토큰 소유자의 방을 HARU_TOKEN_PREVIOUS로 이어받는다.
+        auth_before_rotate = app.auth_token
+        app.auth_token = lambda: 'token-OLD'
+        try:
+            old_owner_value = app.conversation_owner()
+            with app.connect() as con:
+                app.claim_conversation(con, 'conv_token_rotate', owner=old_owner_value)
+                con.commit()
+            app.auth_token = lambda: 'token-NEW'
+            new_owner_value = app.conversation_owner()
+            locked = None
+            before_owner = None
+            after_owner = None
+            unlocked = None
+            moved = moved_again = None
+            with app.connect() as con:
+                locked = app.conversation_owner_matches(con, 'conv_token_rotate')
+                before_owner = con.execute(
+                    'SELECT owner FROM conversations WHERE id = ?', ('conv_token_rotate',)).fetchone()['owner']
+                os.environ['HARU_TOKEN_PREVIOUS'] = 'token-OLD'
+                try:
+                    moved = app.migrate_conversation_owners(con)
+                    moved_again = app.migrate_conversation_owners(con)
+                    after_owner = con.execute(
+                        'SELECT owner FROM conversations WHERE id = ?', ('conv_token_rotate',)).fetchone()['owner']
+                    unlocked = app.conversation_owner_matches(con, 'conv_token_rotate')
+                finally:
+                    os.environ.pop('HARU_TOKEN_PREVIOUS', None)
+            check('(b) 토큰을 바꾸면 그 전 방은 잠긴다(남의 방 취급)',
+                  locked is False and before_owner == old_owner_value,
+                  '%s %s' % (locked, before_owner))
+            check('(b) HARU_TOKEN_PREVIOUS로 기동하면 옛 소유자가 새 토큰 소유자로 옮겨진다',
+                  moved == 1 and after_owner == new_owner_value and unlocked is True,
+                  '%s %s %s' % (moved, after_owner, unlocked))
+            check('(b) 두 번 돌려도 0건(멱등)', moved_again == 0, str(moved_again))
+            status, _, body = request(v2_base, '/api/conversations/conv_token_rotate/messages',
+                                      headers={'X-Haru-Token': 'token-NEW'})
+            check('(b) 토큰 교체 뒤에도 HTTP로 그 방 이력을 읽을 수 있다(200)',
+                  status == 200, '%s %s' % (status, body.decode('utf-8', 'replace')[:160]))
+        finally:
+            app.auth_token = auth_before_rotate
 
     finally:
         v2_server.shutdown()

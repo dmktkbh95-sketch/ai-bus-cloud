@@ -16,6 +16,12 @@
   HARU_ALLOW_EXTERNAL이 꺼져 있어도 OLLAMA_HOST·HARU_RESEARCH_URL을 원격 URL로 바꾸면 대화가
   밖으로 나가므로, 설정값을 쓰는 시점에 검사하고 아니면 400 `local_endpoint_not_loopback`으로 거절한다.
   loopback: 127.0.0.1 · ::1 · localhost. 허용 목록: HARU_LOCAL_ENDPOINTS(쉼표 구분 호스트).
+- loopback 검사만으로는 부족하다(v0.4.0): HTTP는 리다이렉트(3xx)와 프록시로도 밖으로 나간다.
+  ①로컬(ollama·연구 서버) 호출은 **환경 프록시를 무시**한다(빈 프록시 맵의 ProxyHandler = NO_PROXY 강제와
+  같은 효과 — 환경변수 http_proxy가 있어도 직접 연결한다) ②**리다이렉트를 따라가지 않는다**
+  (HTTPRedirectHandler 비활성). 3xx는 오류로 끝나고 `code=local_endpoint_redirected`다.
+  ③모든 모델 호출에는 유한한 소켓 타임아웃이 걸린다(`HARU_PROVIDER_TIMEOUT`으로 덮을 수 있다) —
+  응답 없는 hang으로 호출 스레드가 영원히 남아 동시 호출 슬롯을 잡고 있지 않게(worker v0.4.0).
 - 이 파일은 context를 조립하지 않는다. context.py가 만든 {'system','messages','memories'}를
   받아 제공자별 요청 본문으로 옮기기만 한다(제공자마다 프롬프트가 달라지지 않게).
 """
@@ -168,6 +174,95 @@ def local_endpoint_ok():
     return local_endpoint_report()['localEndpointOk']
 
 
+# ---- 로컬 호출의 탈출구 봉인(v0.4.0) ------------------------------------------
+# loopback 검사만으로는 부족하다. urllib은 ①환경 프록시(http_proxy 등)를 읽어 그 프록시로 요청을
+# 보낼 수 있고 ②3xx를 만나면 Location으로 **따라간다**. 둘 다 "이 컴퓨터 안"이라는 전제를 깨므로
+# 로컬 호출만은 프록시 맵을 비우고(환경변수 무시) 리다이렉트를 금지한 opener를 쓴다.
+LOCAL_REDIRECT_CODE = 'local_endpoint_redirected'
+LOCAL_REDIRECT_MESSAGE = (
+    '로컬 모델 주소가 다른 곳으로 리다이렉트(3xx)를 보내 요청을 중단했어요: %s. '
+    '로컬 모델은 이 컴퓨터에서 직접 답해야 하며, 리다이렉트를 따라 밖으로 나가는 요청은 보내지 않습니다.'
+)
+
+# 모델 호출 소켓 타임아웃(초) — 응답 없는 hang이 호출 스레드를 영원히 남기지 않게 항상 유한한 값을 건다.
+DEFAULT_HTTP_TIMEOUT = 60.0
+MIN_HTTP_TIMEOUT = 1.0
+MAX_HTTP_TIMEOUT = 600.0
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """리다이렉트를 따라가지 않는다 — 3xx는 HTTPError로 올라와 오류가 된다."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def local_opener():
+    """로컬 호출 전용 opener — 프록시 없음(환경변수 무시) + 리다이렉트 금지.
+
+    `ProxyHandler({})`는 매핑이 비어 있어 환경변수(http_proxy·https_proxy)를 읽지 않는다
+    (NO_PROXY=*를 강제한 것과 같은 효과 — 프록시가 하나도 등록되지 않는다).
+    """
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _NoRedirect(),
+    )
+
+
+def _socket_timeout(default=DEFAULT_HTTP_TIMEOUT):
+    """호출 소켓 타임아웃. HARU_PROVIDER_TIMEOUT이 있으면 그 값(1~600초)으로 덮는다."""
+    raw = (os.environ.get('HARU_PROVIDER_TIMEOUT') or '').strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    if value != value or value <= 0:
+        return default
+    return max(MIN_HTTP_TIMEOUT, min(value, MAX_HTTP_TIMEOUT))
+
+
+def _open(req, timeout, local=False):
+    """urlopen 대신 — 로컬 주소면 프록시·리다이렉트를 막은 opener로 연다."""
+    if local:
+        return local_opener().open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _http_error(err, local=False):
+    """HTTPError → ProviderError. 로컬 주소의 3xx는 추종 대신 오류(코드)로 끝낸다."""
+    detail = ''
+    try:
+        detail = err.read().decode('utf-8', 'replace')[:300]
+    except Exception:
+        detail = ''
+    if 300 <= err.code < 400:
+        location = ''
+        try:
+            if err.headers is not None:
+                location = (err.headers.get('Location') or '').strip()[:200]
+        except Exception:
+            location = ''
+        if local:
+            error = ProviderError(LOCAL_REDIRECT_MESSAGE % (location or ('HTTP %s' % err.code)),
+                                  status=502, code=LOCAL_REDIRECT_CODE)
+        else:
+            error = ProviderError('제공자가 리다이렉트(%s)로 응답했어요: %s'
+                                  % (err.code, location or '-'), status=502)
+        error.provider_status = err.code
+        error.detail = detail
+        return error
+    if err.code in (401, 403):
+        return ProviderError('제공자 인증에 실패했어요. 키를 확인해 주세요.', status=502)
+    if err.code == 429:
+        return ProviderError('무료 한도에 걸렸어요. 잠시 뒤 다시 시도해 주세요.', status=429)
+    error = ProviderError('제공자 오류 %s %s' % (err.code, detail), status=502)
+    error.provider_status = err.code
+    error.detail = detail
+    return error
+
+
 def external_allowed():
     """외부 AI API를 써도 되는지. 명시적으로 켜지 않으면 꺼진 상태다.
 
@@ -230,9 +325,10 @@ def ollama_model(requested=''):
 
 
 def _get_json(url, timeout=1.5):
+    """짧은 상태 확인용 GET — health가 오래 붙잡히지 않도록 타임아웃을 늘리지 않는다(HARU_PROVIDER_TIMEOUT 미적용)."""
     req = urllib.request.Request(url, method='GET')
     req.add_header('accept', 'application/json')
-    with urllib.request.urlopen(req, timeout=timeout) as res:
+    with _open(req, timeout, local=local_endpoint_allowed(url)) as res:
         return json.loads(res.read().decode('utf-8', 'replace'))
 
 
@@ -423,11 +519,12 @@ def build_payload(provider, model, context):
 
 # ---------------------------------------------------------------- 호출
 
-def _open_stream(url, payload, headers, timeout=180):
+def _open_stream(url, payload, headers, timeout=180, local=False):
     """POST로 열고 응답 스트림을 돌려준다(줄 단위로 읽는다). 연결 실패는 ProviderError.
 
     스트리밍 호출은 첫 next()에서 이 함수가 열리므로, 연결·인증·모델 없음 같은 오류는
     아직 응답 헤더를 보내기 전에 ProviderError로 올라온다(/v1 핸들러가 HTTP 상태로 돌려준다).
+    local=True면 프록시·리다이렉트를 막은 opener로 연다(v0.4.0).
     """
     data = json.dumps(payload).encode('utf-8')
     req = urllib.request.Request(url, data=data, method='POST')
@@ -436,28 +533,16 @@ def _open_stream(url, payload, headers, timeout=180):
     for key, value in (headers or {}).items():
         req.add_header(key, value)
     try:
-        return urllib.request.urlopen(req, timeout=timeout)
+        return _open(req, _socket_timeout(timeout), local=local)
     except urllib.error.HTTPError as err:
-        detail = ''
-        try:
-            detail = err.read().decode('utf-8', 'replace')[:300]
-        except Exception:
-            detail = ''
-        if err.code in (401, 403):
-            raise ProviderError('제공자 인증에 실패했어요. 키를 확인해 주세요.', status=502)
-        if err.code == 429:
-            raise ProviderError('무료 한도에 걸렸어요. 잠시 뒤 다시 시도해 주세요.', status=429)
-        error = ProviderError('제공자 오류 %s %s' % (err.code, detail), status=502)
-        error.provider_status = err.code
-        error.detail = detail
-        raise error
+        raise _http_error(err, local=local)
     except urllib.error.URLError as err:
         raise ProviderError('제공자에 연결하지 못했어요: %s' % err.reason, status=502)
     except TimeoutError:
         raise ProviderError('제공자 응답이 너무 늦어요.', status=504)
 
 
-def _post_json(url, payload, headers, timeout=45):
+def _post_json(url, payload, headers, timeout=45, local=False):
     data = json.dumps(payload).encode('utf-8')
     req = urllib.request.Request(url, data=data, method='POST')
     req.add_header('content-type', 'application/json')
@@ -465,23 +550,10 @@ def _post_json(url, payload, headers, timeout=45):
         req.add_header(key, value)
 
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as res:
+        with _open(req, _socket_timeout(timeout), local=local) as res:
             body = res.read().decode('utf-8', 'replace')
     except urllib.error.HTTPError as err:
-        detail = ''
-        try:
-            detail = err.read().decode('utf-8', 'replace')[:300]
-        except Exception:
-            detail = ''
-        if err.code in (401, 403):
-            raise ProviderError('제공자 인증에 실패했어요. 키를 확인해 주세요.', status=502)
-        if err.code == 429:
-            raise ProviderError('무료 한도에 걸렸어요. 잠시 뒤 다시 시도해 주세요.', status=429)
-        error = ProviderError('제공자 오류 %s %s' % (err.code, detail), status=502)
-        # 호출한 쪽이 원인을 그대로 전달할 수 있게 상태코드·본문을 붙여 둔다.
-        error.provider_status = err.code
-        error.detail = detail
-        raise error
+        raise _http_error(err, local=local)
     except urllib.error.URLError as err:
         raise ProviderError('제공자에 연결하지 못했어요: %s' % err.reason, status=502)
     except TimeoutError:
@@ -555,7 +627,7 @@ def _openai_compatible(provider, model, payload, base_url, extra_headers=None):
 
 def _ollama(model, payload):
     try:
-        data = _post_json(ollama_host() + '/api/chat', payload, {}, timeout=180)
+        data = _post_json(ollama_host() + '/api/chat', payload, {}, timeout=180, local=True)
     except ProviderError as err:
         message = str(err)
         if '연결하지 못했어요' in message:
@@ -605,7 +677,7 @@ def _research(model, payload):
     """연구용 로컬 모델 호출. 실패해도 다른 제공자로 폴백하지 않는다."""
     url = research_url() + '/v1/chat/completions'
     try:
-        data = _post_json(url, payload, {}, timeout=30)
+        data = _post_json(url, payload, {}, timeout=30, local=True)
     except ProviderError as err:
         provider_status = getattr(err, 'provider_status', None)
         if provider_status == 400:
@@ -651,7 +723,7 @@ def stream_chat(context, provider='', model=''):
         payload = dict(payload)
         payload['stream'] = True
         try:
-            res = _open_stream(ollama_host() + '/api/chat', payload, {})
+            res = _open_stream(ollama_host() + '/api/chat', payload, {}, local=True)
         except ProviderError as err:
             message = str(err)
             if '연결하지 못했어요' in message:
