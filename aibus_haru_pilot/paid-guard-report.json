@@ -1,0 +1,6 @@
+{
+  "id": "HARU-READ-DEMO-001",
+  "status": "blocked",
+  "reason": "paid_requires_canonical_ledger_and_verified_provider_billing",
+  "externalPaidCalls": 0
+}
