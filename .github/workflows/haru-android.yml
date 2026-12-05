@@ -5,6 +5,10 @@ name: Android APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [personal-agent-v1]
+    paths:
+      - '.github/workflows/haru-android.yml'
 
 permissions:
   contents: read
@@ -27,6 +31,18 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: 검증 Python 설치
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: 오프라인 계약 테스트
+        run: |
+          python3 tests/smoke_test.py
+          python3 tests/verify_frontend.py
+          python3 tests/run_client_contract.py
+          node tests/approval_contract.mjs
 
       - name: JDK 17 설치
         uses: actions/setup-java@v4
