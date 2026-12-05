@@ -36,6 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlparse
 
+import action_preview
 import context
 import jobs
 import memory
@@ -705,6 +706,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
+            with connect() as con:
+                action_audit = action_preview.preview_model_reply(result['reply'], message, con)
             save_exchange(conversation_id, message, result['reply'], result['provider'],
                           result['model'], built['persona']['id'])
             save_memories(memory.normalize_many(payload.get('memory')))
@@ -713,7 +716,7 @@ class Handler(BaseHTTPRequestHandler):
             self._db_error(err, '대화 저장')
             return
 
-        self._json(200, {
+        response = {
             'ok': True,
             'conversationId': conversation_id,
             'conversationIdGenerated': id_generated,
@@ -723,7 +726,10 @@ class Handler(BaseHTTPRequestHandler):
             'usage': result.get('usage'),
             'memoryUsed': len(built['memories']),
             'persona': built['persona'],
-        })
+        }
+        if action_audit is not None:
+            response['actionPreview'] = action_audit
+        self._json(200, response)
 
 
 # ---------------------------------------------------------------- main
@@ -786,3 +792,4 @@ def main(argv):
 
 if __name__ == '__main__':
     raise SystemExit(main(sys.argv[1:]))
+
