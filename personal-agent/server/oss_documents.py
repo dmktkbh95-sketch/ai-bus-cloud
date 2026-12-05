@@ -73,8 +73,9 @@ def extract_bytes(ext, data):
             cells = 0
             for s in w.worksheets:
                 add(s.title)
-                for row in s.iter_rows(max_row=min(s.max_row or 10000,10000),
-                                       max_col=min(s.max_column or 256,256),values_only=True):
+                if s.max_row is None or s.max_column is None or s.max_row>10000 or s.max_column>256:
+                    raise ValueError("sheet_dimensions_unsupported")
+                for row in s.iter_rows(values_only=True):
                     cells += len(row)
                     if cells > 100000:
                         raise ValueError("cell_limit")
