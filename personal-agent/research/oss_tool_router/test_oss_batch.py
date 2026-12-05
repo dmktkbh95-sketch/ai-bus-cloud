@@ -11,7 +11,7 @@ class BatchContract(unittest.TestCase):
         rows = coverage()
         self.assertEqual(len(rows), 100)
         self.assertEqual(sum(x["local_service_adapter"] for x in rows), 6)
-        self.assertEqual(len(FIXTURES), 41)
+        self.assertEqual(len(FIXTURES), 55)
         self.assertTrue(set(FIXTURES) <= {x["name"] for x in catalog()})
         self.assertTrue(all(x["verification"] == "not_run" and
                             not x["production_enabled"] for x in rows))
