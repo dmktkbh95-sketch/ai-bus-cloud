@@ -17,11 +17,47 @@
   GET  /api/memories            POST /api/memories        DELETE /api/memories/{id}
   POST /api/chat                (응답에 항상 conversationId)
   GET  /api/conversations/{id}/messages
-  GET  /api/jobs                POST /api/jobs            GET /api/jobs/{id}
-  POST /api/jobs/{id}/state
+  GET  /api/jobs                POST /api/jobs           GET /api/jobs/{id}
+  POST /api/jobs/{id}/approve   ({"expectedActionHash": "..."} 필요 → approvalToken 1회 발급, 만료는 기본 30분)
+  POST /api/jobs/{id}/run       ({"approvalToken": "..."} 필요, pending_approval → running; 3자 해시 판정 —
+                                 승인 뒤 서버 내용이 바뀌면 409 payload_changed(승인 무효),
+                                 앱 해시만 낡았으면 409 action_mismatch(토큰 보존, 현재 actionHash 반환),
+                                 셋이 같으면 실행. 만료·내용 변경은 409)
+  POST /api/jobs/{id}/state     (pending_approval → running 은 막힘: 실행은 /run 으로만)
+  POST /api/jobs/{id}/cancel    (사용자 취소 — 실행 전: pending_approval → failed + 토큰 소거,
+                                 실행 중: cancel_requested_at만 기록하고 state=running 유지, 응답 200 접수)
   단수 /api/memory 는 예전 클라이언트용 하위호환 별칭이다.
+
+승인 만료·재시작 복구(server/jobs.py)
+  approve()는 approval_expires_at(HARU_APPROVAL_TTL_SEC, 기본 1800초)을 남기고, 만료 뒤 /run은 409로 거부하며
+  토큰·만료 시각을 지운다(state는 pending_approval 그대로 — 새 state를 만들지 않는다).
+  만료 검사는 fail-closed다 — 만료 시각이 NULL·빈 값·손상이면 "유효함을 증명할 수 없다"로 보고 실행하지 않는다.
+  (running 행의 안전망은 다르다: /run이 만료 시각을 지우므로 NULL은 정상이고, 값이 있을 때만 판정한다.)
+  기동 시 migrate()가 recover_orphans()를 한 번 돌려, 처리 시작된 채 남은 running 작업을 failed로 내린다
+  (자동 재실행 없음). started_at IS NULL인 running은 워커가 이어 집는다.
+
+OpenAI 호환(docs/OPEN-WEBUI.md, docs/API.md §7) — Open WebUI 같은 화면이 붙는 입구
+  GET  /v1/models               → {"object":"list","data":[{"id":"haru", ...}]}
+  POST /v1/chat/completions     → OpenAI 형식(비스트림 JSON / stream=true면 SSE)
+  인증은 /api와 같은 규칙(X-Haru-Token 또는 Bearer)이고, 오류는 OpenAI 모양({"error":{...}})이다.
+  대화방: X-Haru-Conversation 헤더 → 클라이언트 대화 헤더(X-OpenWebUI-Chat-Id) → 서버가 새 id 발급(source=server_new).
+  첫 user 발화 해시로 방을 만들지 않는다(같은 첫 발화로 시작한 두 대화가 섞이던 원인).
+  정해진 id는 응답 헤더 X-Haru-Conversation과 본문 conversationId로 돌려준다. 이력은 우리 DB에서 다시 조립한다.
+  방 id는 소유자(인증 주체)와 묶는다 — 다른 소유자가 같은 id로 오면 400 conversation_owner_mismatch(v0.3.0).
+  이 서버는 단일 사용자 토큰 하나만 지원하고, 다중 사용자·세션별 분리는 범위 밖이다(docs/API.md §7).
+  이 경로도 job을 만들거나 실행하지 않는다(모델 출력은 대화로만 남는다).
+
+실행 게이트: 모델 출력은 /api/chat 응답까지만이고 job 을 만들거나 실행하지 않는다.
+실행은 사용자가 앱에서 approve → run 순서로 연다.
+
+워커(worker.py): HARU_WORKER=1일 때 서버 안에서 한 스레드가 돈다. /run으로 running이 된
+작업 중 아직 집히지 않은 것(started_at IS NULL) 1건을 원자적으로 집어 모델을 부르고,
+결과를 jobs.result에 남긴다(state=done, finished_at). 실패는 state=failed + error.
+타임아웃은 응답 대기만 끝낸 것이라 중단으로 적지 않는다(status=started + timedOutAt, code=provider_timeout).
+pending_approval은 집지 않는다 — 집으면 모델이 만든 작업이 승인 없이 실행되어 게이트가 무너진다.
 """
 
+import hashlib
 import hmac
 import json
 import mimetypes
@@ -36,21 +72,37 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlparse
 
-import action_preview
 import context
 import jobs
 import memory
 import providers
+import worker
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT.parent / 'app'
 SCHEMA_PATH = ROOT / 'schema.sql'
 DB_PATH = Path(os.environ.get('HARU_DB', str(ROOT / 'data' / 'app.db'))).resolve()
 
-VERSION = '0.1.1'
+VERSION = '0.3.0'
 MAX_BODY = 1_000_000
 MAX_MESSAGE = 4000
 MAX_CONVERSATION_ID = 64
+CONVERSATION_ID_OK = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
+# /v1 대화방 계약 헤더. 클라이언트는 응답으로 받은 값을 다음 요청에 그대로 넣어 같은 방을 이어간다.
+V1_CONVERSATION_HEADER = 'X-Haru-Conversation'
+# OpenAI 호환 클라이언트가 '지금 이 대화'를 알려 주는 헤더(우리 계약 밖, 있으면 쓴다).
+# Open WebUI: backend/open_webui/routers/openai.py 의 get_headers_and_cookies()가
+#   `if ENABLE_FORWARD_USER_INFO_HEADERS and user: ... if metadata and metadata.get('chat_id'):
+#      headers['X-OpenWebUI-Chat-Id'] = metadata.get('chat_id')`
+# 로 **설정을 켰을 때만** 보낸다(대화마다 다른 UUID). 기본값이면 오지 않으므로,
+# Open WebUI에 붙일 때는 ENABLE_FORWARD_USER_INFO_HEADERS=true를 켜는 것이 좋다(문서 §7).
+# 근거: open-webui 저장소 openai.py(a7271532) 141~142행, 실제 수신 헤더 예 — GitHub 토론 #23384.
+V1_CLIENT_CHAT_HEADERS = ('X-OpenWebUI-Chat-Id',)
+
+# OpenAI 호환(/v1) — Open WebUI가 화면으로 붙는 입구. 모델 id는 하나("haru")만 내보낸다.
+V1_MODEL_ID = 'haru'
+V1_CHAT_PATH = '/v1/chat/completions'
+SERVER_STARTED = int(time.time())   # /v1/models 의 created(프로세스 시작 시각, 고정)
 
 # 토큰 없이 열어도 되는 바인딩(이 컴퓨터 안에서만).
 LOOPBACK_HOSTS = {'127.0.0.1', 'localhost', '::1'}
@@ -58,16 +110,70 @@ LOOPBACK_HOSTS = {'127.0.0.1', 'localhost', '::1'}
 DEFAULT_ORIGINS = ('capacitor://localhost', 'http://localhost')
 
 MEMORY_ID_PATH = re.compile(r'^/api/memories/(\d+)$')
+PERSONA_PATH = '/api/persona'
+
+DEFAULT_PERSONA_BODY = (
+    '이름은 하루. 사용자 곁에 있는 개인 비서다. '
+    '일이 주된 것이고, 시키지 않아도 챙길 일을 먼저 찾아 제안한다. '
+    '말은 예의 바르되 살아 있게, 짧게. 모르는 것은 모른다고 말하고 추측을 사실처럼 말하지 않는다.'
+)
 JOB_ID_PATH = re.compile(r'^/api/jobs/(\d+)$')
 JOB_STATE_PATH = re.compile(r'^/api/jobs/(\d+)/state$')
+JOB_APPROVE_PATH = re.compile(r'^/api/jobs/(\d+)/approve$')
+JOB_RUN_PATH = re.compile(r'^/api/jobs/(\d+)/run$')
+JOB_CANCEL_PATH = re.compile(r'^/api/jobs/(\d+)/cancel$')
 CONVERSATION_MESSAGES_PATH = re.compile(r'^/api/conversations/([^/]+)/messages$')
 
 # 예전 DB에 없을 수 있는 컬럼 — 시작할 때 안전하게 붙인다.
 MIGRATION_COLUMNS = {
-    'conversations': {'persona_id': "TEXT NOT NULL DEFAULT 'default'"},
+    # owner: 대화방을 소유자(인증 주체)와 묶는다(v0.3.0). 없던 방은 비어 있고, 첫 접근 때 채운다.
+    'conversations': {'persona_id': "TEXT NOT NULL DEFAULT 'default'", 'owner': 'TEXT'},
     'memories': {'source': "TEXT NOT NULL DEFAULT 'user'", 'consent': 'INTEGER NOT NULL DEFAULT 1'},
-    'jobs': {'request_id': 'TEXT', 'conversation_id': 'TEXT', 'error': 'TEXT'},
+    'jobs': {'request_id': 'TEXT', 'conversation_id': 'TEXT', 'error': 'TEXT',
+             # 승인 게이트: 토큰은 승인 시 발급, approved_at은 승인 시각(실행 가능 표시),
+             # approved_hash는 승인 화면이 본 actionHash(실행 직전에 현재 해시와 다시 대조).
+             'approval_token': 'TEXT', 'approved_at': 'TEXT', 'approved_hash': 'TEXT',
+             # 승인 유효 시각(UTC ISO). NULL이면 만료 없음(이 컬럼이 없던 예전 승인 — 하위 호환).
+             'approval_expires_at': 'TEXT',
+             # 승인을 실제로 소비해 실행을 열었다는 시각(v0.3.0). running인데 NULL이면 비정상 행.
+             'approval_consumed_at': 'TEXT',
+             # 워커: result=응답 본문, started_at=처리 시작(클레임 표시), finished_at=끝난 시각.
+             'result': 'TEXT', 'started_at': 'TEXT', 'finished_at': 'TEXT',
+             # 실행 중 취소(A-11): 취소 요청 시각. running이면 워커가 집어 failed로 정리한다.
+             'cancel_requested_at': 'TEXT',
+             # 실행 증거(A-11): 모델 호출의 최소 메타데이터 JSON(원문 없음). 내부 관측용 — API로 내보내지 않는다.
+             'evidence': 'TEXT',
+             # 실패 사유의 기계용 이름(recovery_unknown_result·approval_expired·cancelled 등).
+             'error_code': 'TEXT'},
 }
+
+# 예전 jobs 테이블(state DEFAULT 'queued' · CHECK에 queued)을 새 계약으로 옮길 때 쓰는 임시 테이블.
+# SQLite는 CHECK 제약을 ALTER로 바꿀 수 없어 테이블을 새로 만들어 복사한다.
+JOBS_REBUILD_SQL = """
+CREATE TABLE jobs_migrating (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  request_id       TEXT,
+  conversation_id  TEXT,
+  title            TEXT NOT NULL,
+  state            TEXT NOT NULL DEFAULT 'pending_approval'
+                   CHECK (state IN ('pending_approval', 'running', 'done', 'failed')),
+  payload          TEXT NOT NULL DEFAULT '{}',
+  error            TEXT,
+  error_code       TEXT,
+  approval_token   TEXT,
+  approved_at      TEXT,
+  approved_hash    TEXT,
+  approval_expires_at TEXT,
+  approval_consumed_at TEXT,
+  result           TEXT,
+  started_at       TEXT,
+  finished_at      TEXT,
+  cancel_requested_at TEXT,
+  evidence         TEXT,
+  created_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
+)
+"""
 
 
 # ---------------------------------------------------------------- 설정
@@ -170,15 +276,51 @@ def migrate(con):
         for name, ddl in columns.items():
             if name not in existing:
                 con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (table, name, ddl))
+    # 상태 이름 개명(queued → pending_approval): 예전 CHECK 제약은 ALTER로 못 바꾼다.
+    # 테이블을 새로 만들어 행을 옮기고(queued → pending_approval), 이름을 바꾼다. 새 스키마면 그대로 둔다.
+    row = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone()
+    if row is not None and 'pending_approval' not in (row['sql'] or ''):
+        con.execute('DROP TABLE IF EXISTS jobs_migrating')
+        con.execute(JOBS_REBUILD_SQL)
+        con.execute(
+            'INSERT INTO jobs_migrating (id, request_id, conversation_id, title, state, payload, error, error_code, '
+            'approval_token, approved_at, approved_hash, approval_expires_at, approval_consumed_at, result, started_at, finished_at, cancel_requested_at, evidence, created_at, updated_at) '
+            'SELECT id, request_id, conversation_id, title, '
+            "CASE WHEN state = 'queued' THEN 'pending_approval' ELSE state END, "
+            "COALESCE(payload, '{}'), error, error_code, approval_token, approved_at, approved_hash, approval_expires_at, "
+            'approval_consumed_at, result, '
+            'started_at, finished_at, cancel_requested_at, evidence, COALESCE(created_at, datetime(\'now\')), '
+            "COALESCE(updated_at, datetime('now')) FROM jobs"
+        )
+        con.execute('DROP TABLE jobs')
+        con.execute('ALTER TABLE jobs_migrating RENAME TO jobs')
+    # 이미 새 이름인 DB에 남은 표기가 있으면 함께 맞춘다(여러 번 실행해도 안전).
+    con.execute("UPDATE jobs SET state = 'pending_approval' WHERE state = 'queued'")
     # requestId 멱등: 같은 request_id는 한 행만.
     con.execute(
         'CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_request ON jobs (request_id) '
         'WHERE request_id IS NOT NULL'
     )
+    con.execute('CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs (state, id DESC)')
+    body_cols = {row['name'] for row in con.execute('PRAGMA table_info(persona)')}
+    if 'body' not in body_cols:
+        con.execute("ALTER TABLE persona ADD COLUMN body TEXT NOT NULL DEFAULT ''")
     con.execute(
-        "INSERT INTO persona (id, version, policy) VALUES ('default', 1, '{}') "
-        "ON CONFLICT(id) DO NOTHING"
+        "INSERT INTO persona (id, version, policy, body) VALUES ('default', 1, '{}', ?) "
+        "ON CONFLICT(id) DO NOTHING",
+        (DEFAULT_PERSONA_BODY,),
     )
+    # 재시작 복구: 결과를 알 수 없는 running(처리 시작됨) 작업을 failed로 내린다(자동 재실행 없음).
+    # started_at IS NULL인 running(승인만 되고 워커가 아직 안 집은 것)은 그대로 둔다 — 워커가 이어 집는다.
+    orphans = jobs.recover_orphans(con)
+    sys.stderr.write('[jobs] 재시작 복구: 실행 중이던 작업 %d건을 failed로 정리했습니다(자동 재실행 안 함).\n'
+                     % orphans)
+    # 승인 없이 running이 된 비정상 행은 기동 때 지우지 않고 워커가 집기 전에 정리한다
+    # (jobs.sweep_orphan_running — 옛 행 구제 후 정리). 기동 시에는 개수만 알 수 있게 남긴다.
+    stray = jobs.count_orphan_running(con)
+    if stray:
+        sys.stderr.write('[jobs] 승인 기록(approval_consumed_at)이 없는 running %d건 — 워커가 집을 때 정리합니다(%s).\n'
+                         % (stray, jobs.ORPHAN_RUNNING_CODE))
 
 
 def init_db():
@@ -190,14 +332,16 @@ def init_db():
     return DB_PATH
 
 
-def save_exchange(conversation_id, user_text, reply, provider, model, persona_id='default'):
+def save_exchange(conversation_id, user_text, reply, provider, model, persona_id='default', owner=None):
     now = datetime.now(timezone.utc).isoformat(timespec='seconds')
     title = user_text.strip().replace('\n', ' ')[:40] or '새 대화'
     with connect() as con:
         con.execute(
-            'INSERT INTO conversations (id, persona_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?) '
-            'ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at',
-            (conversation_id, persona_id, title, now, now),
+            'INSERT INTO conversations (id, persona_id, title, owner, created_at, updated_at) '
+            'VALUES (?, ?, ?, ?, ?, ?) '
+            'ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, '
+            'owner = COALESCE(conversations.owner, excluded.owner)',
+            (conversation_id, persona_id, title, owner, now, now),
         )
         con.execute(
             'INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, ?, ?, ?)',
@@ -253,8 +397,186 @@ def db_summary():
         messages = con.execute('SELECT COUNT(*) FROM messages').fetchone()[0]
         memories = con.execute('SELECT COUNT(*) FROM memories').fetchone()[0]
         jobs_count = con.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
+        # 승인을 소비하지 않은 채 running으로 남은 행(v0.3.0 진단). 정상 0이어야 한다.
+        orphan_running = jobs.count_orphan_running(con)
     return {'ok': True, 'messages': messages, 'memories': memories,
-            'jobs': jobs_count, 'path': str(DB_PATH)}
+            'jobs': jobs_count, 'orphanRunning': orphan_running, 'path': str(DB_PATH)}
+
+
+# ---------------------------------------------------------------- OpenAI 호환(/v1) 도우미
+
+def v1_text(content):
+    """OpenAI content(str 또는 [{'type':'text','text':'...'}])에서 글자만 꺼낸다.
+
+    이미지·파일 파트는 버린다(이 서버는 글자만 다룬다 — 넣을 곳이 없다).
+    """
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and isinstance(item.get('text'), str):
+                parts.append(item['text'])
+        return '\n'.join(parts)
+    return ''
+
+
+class V1ConversationIdError(ValueError):
+    """X-Haru-Conversation 헤더가 우리 형식이 아님 — /v1은 400으로 돌려준다."""
+
+
+def new_conversation_id():
+    """서버가 발급하는 새 대화방 id. 첫 발화·user 같은 요청 내용에서 유도하지 않는다(추측 불가)."""
+    return 'conv_' + uuid.uuid4().hex[:16]
+
+
+# ---------------------------------------------------------------- 대화방 소유권(v0.3.0)
+
+class ConversationOwnerError(ValueError):
+    """대화방 id가 다른 소유자의 것이다 — API는 400 `conversation_owner_mismatch`로 돌려준다."""
+
+
+# 토큰이 없을 때의 소유자 값. 토큰을 처음 켜면 이 방들은 첫 인증 주체에게 귀속된다(대화가 끊기지 않게).
+LOCAL_OWNER = 'local'
+
+
+def conversation_owner():
+    """지금 요청의 인증 주체(대화방 소유자) 식별자.
+
+    이 서버는 **단일 사용자 토큰 하나**만 지원한다(HARU_TOKEN). 다중 사용자·세션별 분리는 범위 밖이다.
+    소유자 값은 그 토큰의 sha256 앞 16자(`token_...`)이고, 토큰이 없으면 `local`이다.
+    토큰 원문은 DB에 저장하지 않는다.
+    """
+    token = auth_token()
+    if not token:
+        return LOCAL_OWNER
+    return 'token_' + hashlib.sha256(token.encode('utf-8')).hexdigest()[:16]
+
+
+def claim_conversation(con, conversation_id, owner=None):
+    """대화방 id를 소유자와 묶는다. 반환: (owner, status: 'new'|'same'|'adopted').
+
+    왜 필요한가: `X-OpenWebUI-Chat-Id` 같은 **클라이언트가 보낸 임의 값**을 그대로 방 id로 쓰면,
+    남의 방 id를 아는 사람이 그 이력을 이어받을 수 있다. 해법은 방 id를 소유자(인증 주체)와
+    묶어 두고, 같은 id로 다른 소유자가 오면 **방을 넘겨주지 않는 것**이다(400).
+
+    - 행이 없으면 이 소유자의 새 방이다('new'). 행 생성은 save_exchange가 한다.
+    - 소유자 기록이 비어 있는 옛 방(이 기능 전에 만들어진 행, owner NULL)이나 토큰 없이 쓰던 시절의 방
+      (owner 'local')은 이 소유자로 채우고 이력을 그대로 쓴다('adopted'). 토큰을 처음 켰을 때 기존 대화가
+      "남의 방"이 되어 막히면 안 되기 때문이다(인증 없이 쓰던 방은 인증이 생긴 뒤 첫 주인에게 귀속된다).
+    - 그 밖에 다른 소유자의 방이면 ConversationOwnerError — 이력도 모델 문맥도 넘기지 않는다.
+    """
+    owner = owner or conversation_owner()
+    row = con.execute('SELECT id, owner FROM conversations WHERE id = ?', (conversation_id,)).fetchone()
+    if row is None:
+        return owner, 'new'
+    stored = (row['owner'] or '').strip()
+    if stored in ('', LOCAL_OWNER):
+        con.execute(
+            "UPDATE conversations SET owner = ? WHERE id = ? AND COALESCE(owner, '') IN ('', ?)",
+            (owner, conversation_id, LOCAL_OWNER),
+        )
+        return owner, 'adopted'
+    if stored != owner:
+        raise ConversationOwnerError(
+            '이 대화방 id는 다른 사용자의 것입니다: %s. 헤더를 지우거나 새 대화방으로 시작해 주세요.'
+            % conversation_id)
+    return owner, 'same'
+
+
+def conversation_owner_matches(con, conversation_id, owner=None):
+    """읽기 경로용 — 다른 소유자의 방이면 False(소유자 기록이 없거나 'local'인 였 방은 통과)."""
+    owner = owner or conversation_owner()
+    row = con.execute('SELECT owner FROM conversations WHERE id = ?', (conversation_id,)).fetchone()
+    if row is None:
+        return True
+    stored = (row['owner'] or '').strip()
+    return stored in ('', LOCAL_OWNER) or stored == owner
+
+
+def v1_conversation_id(header_value=None, client_chat_id=None):
+    """OpenAI 호환 요청을 어느 대화방에 쓸지 정한다. 반환: (conversation_id, source).
+
+    우선순위
+      ① X-Haru-Conversation 헤더 — 우리 계약이다. 형식이 `^[A-Za-z0-9_-]{1,64}$`가 아니면
+         V1ConversationIdError(400). (헤더가 아예 없으면 None — 형식 위반이 아니다.)
+      ② OpenAI 호환 클라이언트가 보내는 대화 식별 헤더(X-OpenWebUI-Chat-Id) — 우리 형식이면 그대로,
+         아니면 sha256으로 `conv_<16hex>`로 정규화한다(같은 값이면 같은 방, 다른 값이면 다른 방).
+      ③ 둘 다 없으면 **서버가 새 방 id를 발급**한다(source='server_new'). 응답 헤더·본문으로 돌려주고,
+         클라이언트가 그 값을 다음 요청 헤더에 넣어야 같은 방이 이어진다.
+
+    첫 user 발화 해시 기반 시드는 쓰지 않는다 — 첫 발화가 같은 두 대화("안녕")가 한 방을
+    공유해 이력이 섞이던 원인이다. `user` 필드도 방 id를 정하지 않는다(사람 식별자라 모든 대화가 붙는다).
+    """
+    if header_value is not None:
+        value = header_value.strip()
+        if not CONVERSATION_ID_OK.fullmatch(value):
+            raise V1ConversationIdError(
+                'X-Haru-Conversation 헤더가 올바르지 않아요. 영문·숫자·밑줄·하이픈 1~64자여야 해요: %r'
+                % (value[:80],))
+        return value, 'header'
+    client_chat_id = (client_chat_id or '').strip()
+    if client_chat_id:
+        if CONVERSATION_ID_OK.fullmatch(client_chat_id):
+            return client_chat_id, 'client'
+        # 클라이언트 값을 해시로 정규화 — 경로 문자·긴 값이 방 id가 되지 않게 하되 대화 연속성은 지킨다.
+        return 'conv_' + hashlib.sha256(client_chat_id.encode('utf-8')).hexdigest()[:16], 'client'
+    return new_conversation_id(), 'server_new'
+
+
+def v1_conversation_has_messages(con, conversation_id):
+    row = con.execute(
+        'SELECT 1 FROM messages WHERE conversation_id = ? LIMIT 1', (conversation_id,)
+    ).fetchone()
+    return row is not None
+
+
+def resolve_v1_model(requested):
+    """요청의 model 문자열 → (provider, model).
+
+    - 'haru'(기본)는 서버 기본 제공자(HARU_PROVIDER, 없으면 auto=로컬 우선).
+    - 제공자 이름(ollama/gemini/...)은 그 제공자로. 쓸 수 없으면 choose()가 정책 오류(403/503)를 낸다.
+    - 올라와 있는 로컬 모델 이름이면 그 모델로.
+    - 그 밖에는 404(모델 없음). **다른 제공자로 자동 폴백하지 않는다.**
+    """
+    name = (requested or V1_MODEL_ID).strip()
+    if name in ('', V1_MODEL_ID, 'auto'):
+        return env_text('HARU_PROVIDER'), ''
+    if name in providers.PROVIDER_ORDER:
+        return name, ''
+    if name in (providers.ollama_status().get('models') or []):
+        return 'ollama', name
+    raise providers.ProviderError(
+        '이 서버가 모르는 모델이에요: %s (받을 수 있는 모델은 GET /v1/models)' % name,
+        status=404,
+    )
+
+
+def v1_usage(usage):
+    """제공자 usage({'input','output'}) → OpenAI usage 모양. 모르는 값은 null로 둔다."""
+    usage = usage if isinstance(usage, dict) else {}
+    prompt = usage.get('input')
+    completion = usage.get('output')
+    prompt = int(prompt) if isinstance(prompt, int) else None
+    completion = int(completion) if isinstance(completion, int) else None
+    total = prompt + completion if prompt is not None and completion is not None else None
+    return {'prompt_tokens': prompt, 'completion_tokens': completion, 'total_tokens': total}
+
+
+def v1_error_code(status):
+    return {
+        400: 'invalid_request',
+        401: 'invalid_api_key',
+        403: 'policy_blocked',
+        404: 'model_not_found',
+        413: 'request_too_large',
+        429: 'rate_limit_exceeded',
+        502: 'upstream_error',
+        503: 'model_unavailable',
+        504: 'upstream_timeout',
+    }.get(status)
 
 
 # ---------------------------------------------------------------- static
@@ -312,7 +634,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Vary', 'Origin')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
         self.send_header('Access-Control-Allow-Headers',
-                         'authorization, content-type, accept, x-haru-token')
+                         'authorization, content-type, accept, x-haru-token, x-haru-conversation')
+        # 브라우저 클라이언트가 응답 헤더의 대화방 id를 읽을 수 있게 노출한다(CORS 기본은 단순 헤더만 보인다).
+        self.send_header('Access-Control-Expose-Headers', 'X-Haru-Conversation')
         self.send_header('Access-Control-Max-Age', '600')
 
     def _json(self, status, payload, headers=None):
@@ -328,24 +652,43 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
         self._log(status, len(body))
 
-    def _error(self, status, message, headers=None):
-        self._json(status, {'error': message}, headers)
+    def _error(self, status, message, headers=None, code=None, extra=None):
+        payload = {'error': message}
+        if code:
+            payload['code'] = code
+        if extra:
+            payload.update(extra)
+        self._json(status, payload, headers)
+
+    def _v1_error(self, status, message, type_=None, code=None, param=None, headers=None):
+        """/v1 오류는 OpenAI 모양({"error": {"message", "type", "param", "code"}})로 낸다."""
+        if type_ is None:
+            type_ = 'server_error' if status >= 500 else 'invalid_request_error'
+        self._json(status, {'error': {'message': message, 'type': type_,
+                                      'param': param, 'code': code or v1_error_code(status)}}, headers)
+
+    def _sse(self, payload):
+        """SSE 한 프레임. 클라이언트가 끊으면 OSError로 올라온다(호출자가 조용히 끝낸다)."""
+        frame = 'data: ' + json.dumps(payload, ensure_ascii=False) + '\n\n'
+        self.wfile.write(frame.encode('utf-8'))
+        self.wfile.flush()
 
     def _db_error(self, err, action):
         # DB 오류는 숨은 200이 아니라 5xx로 알린다.
         sys.stderr.write('DB 오류(%s): %s\n' % (action, err))
         self._error(500, '%s 중 DB 오류가 났어요.' % action)
 
-    def _require_auth(self):
-        """토큰이 설정돼 있으면 /api/* 는 토큰이 맞아야 한다."""
+    def _require_auth(self, style='api'):
+        """토큰이 설정돼 있으면 /api/* · /v1/* 는 토큰이 맞아야 한다."""
         if token_matches(self.headers):
             return True
-        self._error(
-            401,
-            '인증이 필요해요. 서버에 설정된 토큰을 X-Haru-Token 헤더(또는 '
-            'Authorization: Bearer <토큰>)로 보내 주세요.',
-            {'WWW-Authenticate': 'Bearer realm="haru"'},
-        )
+        message = ('인증이 필요해요. 서버에 설정된 토큰을 X-Haru-Token 헤더(또는 '
+                   'Authorization: Bearer <토큰>)로 보내 주세요.')
+        if style == 'openai':
+            self._v1_error(401, message, type_='authentication_error', code='invalid_api_key',
+                           headers={'WWW-Authenticate': 'Bearer realm="haru"'})
+            return False
+        self._error(401, message, {'WWW-Authenticate': 'Bearer realm="haru"'})
         return False
 
     def _log(self, status, size):
@@ -379,13 +722,24 @@ class Handler(BaseHTTPRequestHandler):
             return None, (400, '요청 형식이 올바르지 않아요.')
         return payload, None
 
+    def _read_optional_json(self, limit=MAX_BODY):
+        """본문이 없으면 ({}, None). 있으면 _read_json과 같은 규칙으로 읽는다."""
+        try:
+            length = int(self.headers.get('content-length') or 0)
+        except ValueError:
+            return None, (400, 'Content-Length가 올바르지 않아요.')
+        if length <= 0:
+            return {}, None
+        return self._read_json(limit)
+
     # -- verbs ---------------------------------------------------
 
     def do_OPTIONS(self):
         self._started = time.time()
         path = urlparse(self.path).path
         origin = (self.headers.get('origin') or '').strip()
-        if path.startswith('/api/') and origin and not origin_allowed(origin, self.headers.get('host') or ''):
+        api_path = path.startswith('/api/') or path.startswith('/v1/')
+        if api_path and origin and not origin_allowed(origin, self.headers.get('host') or ''):
             self._error(403, '허용되지 않은 오리진입니다.')
             return
         self.send_response(204)
@@ -399,11 +753,27 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         path = url.path
 
+        if path == '/v1' or path.startswith('/v1/'):
+            if not self._require_auth('openai'):
+                return
+            path = path.rstrip('/') or '/v1'   # /v1/models/ 같은 끝 슬래시도 같은 경로로 본다
+            if path == '/v1/models':
+                self._handle_v1_models()
+                return
+            if path == '/v1/models/' + V1_MODEL_ID:
+                self._json(200, self._v1_model_object())
+                return
+            self._v1_error(404, '없는 API 경로입니다.', code='not_found')
+            return
+
         if path.startswith('/api/'):
             if not self._require_auth():
                 return
             if path == '/api/health':
                 self._handle_health()
+                return
+            if path == PERSONA_PATH:
+                self._handle_persona_get()
                 return
             if path in ('/api/memories', '/api/memory'):
                 self._handle_memory_list(url)
@@ -437,9 +807,32 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
         self._log(200, len(body))
 
+    def do_PUT(self):
+        self._started = time.time()
+        path = urlparse(self.path).path
+        if not path.startswith('/api/'):
+            self._error(404, '없는 API 경로입니다.')
+            return
+        if not self._require_auth():
+            return
+        if path == PERSONA_PATH:
+            self._handle_persona_put()
+            return
+        self._error(404, '없는 API 경로입니다.')
+
     def do_POST(self):
         self._started = time.time()
         path = urlparse(self.path).path
+
+        if path == '/v1' or path.startswith('/v1/'):
+            if not self._require_auth('openai'):
+                return
+            path = path.rstrip('/') or '/v1'
+            if path == V1_CHAT_PATH:
+                self._handle_v1_chat()
+                return
+            self._v1_error(404, '없는 API 경로입니다.', code='not_found')
+            return
 
         if not path.startswith('/api/'):
             self._error(404, '없는 API 경로입니다.')
@@ -456,6 +849,18 @@ class Handler(BaseHTTPRequestHandler):
         job_state = JOB_STATE_PATH.match(path)
         if job_state:
             self._handle_job_state(int(job_state.group(1)))
+            return
+        job_approve = JOB_APPROVE_PATH.match(path)
+        if job_approve:
+            self._handle_job_approve(int(job_approve.group(1)))
+            return
+        job_run = JOB_RUN_PATH.match(path)
+        if job_run:
+            self._handle_job_run(int(job_run.group(1)))
+            return
+        job_cancel = JOB_CANCEL_PATH.match(path)
+        if job_cancel:
+            self._handle_job_cancel(int(job_cancel.group(1)))
             return
         if path == '/api/chat':
             self._handle_chat()
@@ -478,6 +883,76 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- API -----------------------------------------------------
 
+    def _handle_persona_get(self):
+        try:
+            with connect() as con:
+                row = con.execute(
+                    'SELECT id, version, policy, body, updated_at FROM persona '
+                    'ORDER BY created_at LIMIT 1'
+                ).fetchone()
+        except sqlite3.Error as err:
+            self._db_error(err, '인격 조회')
+            return
+        if row is None:
+            self._json(200, {'ok': True, 'persona': None})
+            return
+        persona = {
+            'id': row['id'],
+            'version': row['version'],
+            'body': row['body'] or '',
+            'updated_at': row['updated_at'],
+        }
+        try:
+            persona['policy'] = json.loads(row['policy'] or '{}')
+        except ValueError:
+            persona['policy'] = {}
+        self._json(200, {'ok': True, 'persona': persona})
+
+    def _handle_persona_put(self):
+        """사용자가 정한 인격을 바꾼다. 버전을 올려 두고, 이전 값은 남기지 않는다(이력은 다음 단계)."""
+        try:
+            length = int(self.headers.get('content-length') or 0)
+        except ValueError:
+            self._error(400, 'Content-Length가 올바르지 않아요.')
+            return
+        if length <= 0:
+            self._error(400, '본문이 비어 있어요.')
+            return
+        try:
+            payload = json.loads(self.rfile.read(length).decode('utf-8'))
+        except (ValueError, UnicodeDecodeError):
+            self._error(400, 'JSON을 해석하지 못했어요.')
+            return
+        if not isinstance(payload, dict):
+            self._error(400, '요청 형식이 올바르지 않아요.')
+            return
+        body = payload.get('body')
+        if not isinstance(body, str) or not body.strip():
+            self._error(400, 'body가 필요해요.')
+            return
+        body = body.strip()[:800]
+        now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+        try:
+            with connect() as con:
+                row = con.execute('SELECT id, version FROM persona ORDER BY created_at LIMIT 1').fetchone()
+                if row is None:
+                    con.execute(
+                        'INSERT INTO persona (id, version, policy, body, created_at, updated_at) '
+                        "VALUES ('default', 1, '{}', ?, ?, ?)",
+                        (body, now, now),
+                    )
+                    version = 1
+                else:
+                    con.execute(
+                        'UPDATE persona SET body = ?, version = version + 1, updated_at = ? WHERE id = ?',
+                        (body, now, row['id']),
+                    )
+                    version = (row['version'] or 1) + 1
+        except sqlite3.Error as err:
+            self._db_error(err, '인격 저장')
+            return
+        self._json(200, {'ok': True, 'persona': {'body': body, 'version': version}})
+
     def _handle_health(self):
         try:
             db = db_summary()
@@ -495,7 +970,11 @@ class Handler(BaseHTTPRequestHandler):
                 'researchEnabled': providers.research_enabled(),
                 'tokenRequired': bool(auth_token()),
                 'origins': configured_origins(),
+                # 로컬 provider 주소가 loopback·허용 목록 안인가(v0.3.0). false면 로컬 모델을 부르지 않는다.
+                'localEndpointOk': providers.local_endpoint_ok(),
+                'localEndpointIssues': providers.local_endpoint_report()['localEndpointIssues'],
             },
+            'worker': worker.status(),
             'db': db,
         })
 
@@ -551,10 +1030,12 @@ class Handler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         state = (query.get('state') or [''])[0].strip() or None
         conversation_id = (query.get('conversationId') or [''])[0].strip() or None
+        raw_limit = (query.get('limit') or [str(jobs.LIST_DEFAULT)])[0]
         try:
-            limit = int((query.get('limit') or [str(jobs.LIST_DEFAULT)])[0])
-        except ValueError:
-            limit = jobs.LIST_DEFAULT
+            limit = int(raw_limit)
+        except (TypeError, ValueError):
+            self._error(400, 'limit은 숫자여야 해요.')
+            return
         try:
             with connect() as con:
                 items = jobs.list_jobs(con, state=state, limit=limit, conversation_id=conversation_id)
@@ -598,7 +1079,7 @@ class Handler(BaseHTTPRequestHandler):
                     message=payload.get('message'),
                 )
         except jobs.JobError as err:
-            self._error(err.status, str(err))
+            self._error(err.status, str(err), code=err.code, extra=err.extra)
             return
         except sqlite3.Error as err:
             self._db_error(err, '작업 생성')
@@ -626,12 +1107,113 @@ class Handler(BaseHTTPRequestHandler):
             with connect() as con:
                 job = jobs.set_state(con, job_id, state.strip(), error=error_text)
         except jobs.JobError as err:
-            self._error(err.status, str(err))
+            self._error(err.status, str(err), code=err.code)
             return
         except sqlite3.Error as err:
             self._db_error(err, '작업 상태 변경')
             return
         self._json(200, {'ok': True, 'job': job})
+
+    def _handle_job_approve(self, job_id):
+        """사용자가 앱에서 실행을 연다. body에 승인 화면이 본 해시를 담아야 한다.
+
+        {"expectedActionHash": "<64-hex>"} — 현재 내용의 해시와 다르면 409(내용이 바뀌었으니 새로 승인).
+        approval_token과 approval_expires_at(기본 30분)을 새로 기록하고 토큰은 응답에 1회만 돌려준다
+        (작업 객체에는 넣지 않는다). 이미 실행 중이거나 끝난 작업(running/done/failed)은 409.
+        같은 순간에 두 번 들어온 승인은 한 번만 기록된다(나머지는 409 approval_race).
+        """
+        arrived = jobs.now_iso()   # 이 요청이 시작된 시각 — 그 뒤에 만들어진 승인은 동시 승인으로 본다
+        payload, problem = self._read_optional_json()
+        if problem:
+            self._error(*problem)
+            return
+        expected = payload.get('expectedActionHash')
+        if expected is not None and not isinstance(expected, str):
+            self._error(400, 'expectedActionHash는 문자열이어야 해요.')
+            return
+        try:
+            with connect() as con:
+                job, token, current = jobs.approve(con, job_id, expected, request_started_at=arrived)
+        except jobs.JobError as err:
+            self._error(err.status, str(err), code=err.code)
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '작업 승인')
+            return
+        self._json(200, {
+            'ok': True,
+            'actionHash': current,
+            'job': job,
+            'approvalToken': token,
+            'approvedAt': job.get('approvedAt'),
+            'approvalExpiresAt': job.get('approvalExpiresAt'),
+            'id': job['id'],
+            'state': job['state'],
+        })
+
+    def _handle_job_run(self, job_id):
+        """승인 토큰이 맞고 승인 뒤 내용이 바뀌지 않았을 때만 pending_approval → running.
+
+        토큰 없음/불일치 403, 미승인·이미 실행·해시 불일치 409.
+        승인 유효 시간이 지났거나 읽을 수 없으면 409 approval_expired — 토큰·만료 시각을 지우고 state는 그대로 둔다.
+        body의 expectedActionHash(앱이 본 해시)가 현재 actionHash와 다르면 409 action_mismatch(토큰 유지),
+        64자 hex가 아니면 400 invalid_action_hash. 보내지 않으면 예전 동작 그대로(서버 approved_hash 대조만).
+        """
+        payload, problem = self._read_optional_json()
+        if problem:
+            self._error(*problem)
+            return
+        token = payload.get('approvalToken')
+        if token is not None and not isinstance(token, str):
+            self._error(400, 'approvalToken은 문자열이어야 해요.')
+            return
+        expected = payload.get('expectedActionHash')
+        try:
+            with connect() as con:
+                job = jobs.run(con, job_id, token, expected_hash=expected)
+        except jobs.JobError as err:
+            self._error(err.status, str(err), code=err.code, extra=err.extra)
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '작업 실행')
+            return
+        self._json(200, {
+            'ok': True,
+            'job': job,
+            'id': job['id'],
+            'state': job['state'],
+            'actionHash': job.get('actionHash'),
+        })
+
+    def _handle_job_cancel(self, job_id):
+        """사용자가 작업을 취소한다(A-10 실행 전 · A-11 실행 중).
+
+        - pending_approval: 즉시 failed. 승인 토큰·만료 시각을 지워 그 뒤 /run을 409로 만든다.
+          모델·제공자를 부르지 않는 순수 DB 전이다.
+        - running: cancel_requested_at만 세팅하고 state는 running 그대로 200으로 **접수**한다.
+          워커가 모델 호출 전이면 호출 없이, 후면 결과를 버리고 failed로 끝낸다(자동 재실행 없음).
+        - done/failed는 409, 없는 작업은 404. 두 경우 모두 응답에 cancelRequestedAt을 싣는다.
+        """
+        payload, problem = self._read_optional_json()
+        if problem:
+            self._error(*problem)
+            return
+        try:
+            with connect() as con:
+                job = jobs.cancel(con, job_id)
+        except jobs.JobError as err:
+            self._error(err.status, str(err), code=err.code)
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '작업 취소')
+            return
+        self._json(200, {
+            'ok': True,
+            'job': job,
+            'id': job['id'],
+            'state': job['state'],
+            'cancelRequestedAt': job.get('cancelRequestedAt'),
+        })
 
     def _handle_conversation_messages(self, conversation_id, url):
         query = parse_qs(url.query)
@@ -640,6 +1222,12 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             limit = 200
         try:
+            with connect() as con:
+                # 소유권(v0.3.0): 남의 방의 이력을 읽어 가지 않는다.
+                if not conversation_owner_matches(con, conversation_id):
+                    self._error(400, '이 대화방 id는 다른 사용자의 것입니다: %s' % conversation_id,
+                                code='conversation_owner_mismatch')
+                    return
             conversation, items = conversation_messages(conversation_id, limit)
         except sqlite3.Error as err:
             self._db_error(err, '대화 조회')
@@ -672,6 +1260,11 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(provider, str) or not isinstance(model, str):
             self._error(400, 'provider/model 형식이 올바르지 않아요.')
             return
+        # 제품 기본값은 local-only다. 외부 API 제공자를 **직접 골랐는데** 플래그가 없으면 400으로 거절한다
+        # (HARU_ALLOW_EXTERNAL은 개발·검수 전용 — docs/DECISIONS.md). auto('')는 로컬만 고르므로 해당 없음.
+        if providers.external_selection_requested(provider) and not providers.external_allowed():
+            self._error(400, providers.EXTERNAL_BLOCKED_MESSAGE, code=providers.EXTERNAL_BLOCKED_CODE)
+            return
 
         # conversationId 계약: 클라이언트가 안 보내면 서버가 만들어서 항상 응답에 돌려준다.
         requested_id = payload.get('conversationId')
@@ -679,11 +1272,22 @@ class Handler(BaseHTTPRequestHandler):
         if id_generated:
             conversation_id = 'conv_' + uuid.uuid4().hex[:16]
         else:
-            conversation_id = requested_id.strip()[:MAX_CONVERSATION_ID]
+            wanted = requested_id.strip()[:MAX_CONVERSATION_ID]
+            # 이상한 문자(공백·경로·제어문자)가 섞인 id는 받지 않고 새로 만든다.
+            conversation_id = wanted if CONVERSATION_ID_OK.match(wanted) else 'conv_' + uuid.uuid4().hex[:16]
 
         # context 조립은 build_context 한 곳에서만: persona + 최근 대화 + 승인된 기억.
+        # 대화방 id는 소유자와 묶는다(v0.3.0) — 남의 방 id를 이어받지 않는다.
+        context_continued = False
+        owner = conversation_owner()
         try:
             with connect() as con:
+                try:
+                    owner, _claim = claim_conversation(con, conversation_id, owner)
+                except ConversationOwnerError as err:
+                    self._error(400, str(err), code='conversation_owner_mismatch')
+                    return
+                context_continued = v1_conversation_has_messages(con, conversation_id)
                 built = context.build_context(
                     con,
                     message,
@@ -698,7 +1302,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             result = providers.chat(built, provider=provider, model=model)
         except providers.ProviderError as err:
-            self._error(err.status, str(err))
+            # err.code가 있으면 기계용 이름도 함께 준다(예: local_endpoint_not_loopback).
+            self._error(err.status, str(err), code=getattr(err, 'code', None))
             return
         except Exception:
             # 예상 못 한 오류는 내용을 그대로 노출하지 않는다(키가 섞일 수 있음).
@@ -706,30 +1311,300 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            with connect() as con:
-                action_audit = action_preview.preview_model_reply(result['reply'], message, con)
             save_exchange(conversation_id, message, result['reply'], result['provider'],
-                          result['model'], built['persona']['id'])
+                          result['model'], built['persona']['id'], owner=owner)
             save_memories(memory.normalize_many(payload.get('memory')))
         except sqlite3.Error as err:
             # 서버 DB가 유일한 원본이므로 저장 실패는 성공으로 넘기지 않는다.
             self._db_error(err, '대화 저장')
             return
 
-        response = {
+        self._json(200, {
             'ok': True,
             'conversationId': conversation_id,
             'conversationIdGenerated': id_generated,
+            # 방 id를 어디서 얻었나: body(클라이언트가 보낸 값) | server_new(서버 발급 = 문맥 없이 시작)
+            'conversationSource': 'server_new' if id_generated else 'body',
+            # 이 방의 이력이 우리 DB에 있었는가 — 새 방('server_new')을 "이어졌다"고 표시하지 않는다.
+            'context_continued': bool(context_continued),
             'reply': result['reply'],
             'provider': result['provider'],
             'model': result['model'],
             'usage': result.get('usage'),
             'memoryUsed': len(built['memories']),
             'persona': built['persona'],
-        }
-        if action_audit is not None:
-            response['actionPreview'] = action_audit
-        self._json(200, response)
+        })
+
+
+    # -- OpenAI 호환(/v1) ------------------------------------------
+
+    def _v1_model_object(self):
+        return {'id': V1_MODEL_ID, 'object': 'model', 'created': SERVER_STARTED, 'owned_by': 'haru'}
+
+    def _handle_v1_models(self):
+        """Open WebUI의 연결 목록에 뜨는 모델은 하나 — 화면에서 무엇을 골라도 같은 하루."""
+        self._json(200, {'object': 'list', 'data': [self._v1_model_object()]})
+
+    def _handle_v1_chat(self):
+        """OpenAI 호환 대화 한 번.
+
+        프롬프트 조립은 context.build_context() 한 곳에서만 한다(인격 + 승인 기억 + 그 방 이력).
+        클라이언트가 보낸 messages 전체를 모델에 밀어넣지 않는다 — 이력은 우리 DB가 기준이고,
+        방이 비어 있는 첫 요청에서만 클라이언트 이력을 1회 시드로 쓴다.
+        모델 출력은 대화로만 남는다. 이 경로는 job을 만들지도, 상태를 바꾸지도 않는다.
+        """
+        payload, problem = self._read_json()
+        if problem:
+            self._v1_error(problem[0], problem[1])
+            return
+
+        raw_messages = payload.get('messages')
+        if not isinstance(raw_messages, list) or not raw_messages:
+            self._v1_error(400, 'messages가 필요해요. [{"role":"user","content":"..."}] 형식으로 보내 주세요.',
+                           param='messages')
+            return
+        turns = []
+        for item in raw_messages:
+            if not isinstance(item, dict):
+                self._v1_error(400, 'messages의 각 항목은 JSON 객체여야 해요.', param='messages')
+                return
+            role = item.get('role')
+            if not isinstance(role, str) or role not in ('user', 'assistant', 'system', 'developer', 'tool'):
+                self._v1_error(400, 'messages[].role은 user·assistant·system 중 하나여야 해요.', param='messages')
+                return
+            text = v1_text(item.get('content')).strip()
+            # system/developer/tool 메시지는 받기만 하고 버린다(인격·기억은 서버가 정한다).
+            if role in ('user', 'assistant') and text:
+                turns.append({'role': role, 'content': text})
+        if not turns or turns[-1]['role'] != 'user':
+            self._v1_error(400, '마지막 메시지가 사용자(user) 발화여야 해요.', param='messages')
+            return
+        message = turns[-1]['content']
+        if len(message) > MAX_MESSAGE:
+            self._v1_error(400, '메시지가 너무 길어요(최대 %d자).' % MAX_MESSAGE, param='messages')
+            return
+
+        stream = payload.get('stream', False)
+        if not isinstance(stream, bool):
+            self._v1_error(400, 'stream은 true 또는 false여야 해요.', param='stream')
+            return
+        if payload.get('n') not in (None, 1):
+            self._v1_error(400, 'n은 1만 지원해요.', param='n')
+            return
+
+        requested_model = payload.get('model', V1_MODEL_ID)
+        if not isinstance(requested_model, str):
+            self._v1_error(400, 'model은 문자열이어야 해요.', param='model')
+            return
+        requested_model = requested_model.strip() or V1_MODEL_ID
+        # user 필드는 받기만 한다. 방 id를 정하지 않는다(사람 식별자라 그 사람의 모든 대화가 한 방에 붙는다).
+        user_value = payload.get('user')
+        if user_value is not None and not isinstance(user_value, str):
+            self._v1_error(400, 'user는 문자열이어야 해요.', param='user')
+            return
+
+        try:
+            conversation_id, conversation_source = v1_conversation_id(
+                self.headers.get(V1_CONVERSATION_HEADER),
+                next((self.headers.get(name) for name in V1_CLIENT_CHAT_HEADERS
+                      if self.headers.get(name)), None),
+            )
+        except V1ConversationIdError as err:
+            self._v1_error(400, str(err), param='X-Haru-Conversation', code='invalid_conversation_id')
+            return
+
+        try:
+            provider_name, model_name = resolve_v1_model(requested_model)
+        except providers.ProviderError as err:
+            self._v1_error(err.status, str(err), code=v1_error_code(err.status))
+            return
+
+        try:
+            with connect() as con:
+                # 대화방 id를 소유자와 묶는다(v0.3.0) — 남의 방 id를 이어받지 않는다.
+                try:
+                    owner, _claim = claim_conversation(con, conversation_id)
+                except ConversationOwnerError as err:
+                    self._v1_error(400, str(err), param='X-Haru-Conversation',
+                                   code='conversation_owner_mismatch')
+                    return
+                db_has = v1_conversation_has_messages(con, conversation_id)
+                if db_has:
+                    seed = None            # 이력은 DB에서 (클라이언트가 보낸 것은 무시)
+                elif len(turns) > 1:
+                    seed = turns[:-1]      # 빈 방의 첫 요청만 1회 시드
+                else:
+                    seed = []
+                built = context.build_context(con, message, conversation_id=conversation_id, history=seed)
+        except sqlite3.Error as err:
+            sys.stderr.write('DB 오류(v1 대화 준비): %s\n' % err)
+            self._v1_error(500, '대화를 준비하다 DB 오류가 났어요.')
+            return
+
+        chat_id = 'chatcmpl-' + uuid.uuid4().hex[:24]
+        if stream:
+            self._v1_reply_stream(built, provider_name, model_name, conversation_id,
+                                  message, chat_id, requested_model, conversation_source,
+                                  owner=owner, context_continued=db_has)
+        else:
+            self._v1_reply_json(built, provider_name, model_name, conversation_id,
+                                message, chat_id, requested_model, conversation_source,
+                                owner=owner, context_continued=db_has)
+
+    def _v1_reply_json(self, built, provider_name, model_name, conversation_id, message,
+                       chat_id, echo_model, conversation_source='', owner=None,
+                       context_continued=False):
+        """비스트림 응답 — OpenAI chat.completion 모양."""
+        try:
+            result = providers.chat(built, provider=provider_name, model=model_name)
+        except providers.ProviderError as err:
+            self._v1_error(err.status, str(err), code=v1_error_code(err.status))
+            return
+        except Exception:
+            self._v1_error(500, '서버 내부 오류가 났어요.')
+            return
+
+        try:
+            save_exchange(conversation_id, message, result['reply'], result['provider'],
+                          result['model'], built['persona']['id'], owner=owner)
+        except sqlite3.Error as err:
+            sys.stderr.write('DB 오류(v1 대화 저장): %s\n' % err)
+            self._v1_error(500, '대화 저장 중 DB 오류가 났어요.')
+            return
+
+        self._json(200, {
+            'id': chat_id,
+            'object': 'chat.completion',
+            'created': int(time.time()),
+            'model': echo_model,
+            # 이 대화의 방 id. 다음 요청에 X-Haru-Conversation 헤더로 되보내면 같은 방이 이어진다.
+            'conversationId': conversation_id,
+            'choices': [{
+                'index': 0,
+                'message': {'role': 'assistant', 'content': result['reply']},
+                'logprobs': None,
+                'finish_reason': 'stop',
+            }],
+            'usage': v1_usage(result.get('usage')),
+            # 화면에는 model='haru'로 보이고, 실제로 부른 두뇌는 여기에 적는다.
+            'x_haru': {
+                'provider': result['provider'],
+                'model': result['model'],
+                'conversationId': conversation_id,
+                # 방 id를 어디서 얻었나: header(우리 계약) | client(클라이언트 대화 헤더) | server_new(서버 발급)
+                'conversationSource': conversation_source,
+                # 이 방의 이력이 우리 DB에 있었는가. server_new는 문맥 없이 시작한 것이므로 false다 —
+                # 문맥 손실을 성공처럼 보이지 않게 응답에 남긴다(v0.3.0).
+                'contextContinued': bool(context_continued),
+                'memoryUsed': len(built['memories']),
+                'persona': built['persona'],
+            },
+        }, headers={V1_CONVERSATION_HEADER: conversation_id})
+
+    def _v1_reply_stream(self, built, provider_name, model_name, conversation_id, message,
+                         chat_id, echo_model, conversation_source='', owner=None,
+                         context_continued=False):
+        """스트리밍 응답 — data: {...} 조각들 → data: [DONE].
+
+        모델 연결은 첫 next()에서 열리므로, 모델이 없거나 정책에 막히면 헤더를 보내기 전에
+        평소 HTTP 오류(503/403…)로 돌려준다. 헤더를 보낸 뒤의 오류는 SSE 안에 싣는다.
+        클라이언트가 끊으면(중지·앱 종료) 조용히 끝낸다. 이력 규칙은 **생성이 끝났는가**로 갈린다:
+        생성 도중(BrokenPipeError 등) 끊긴 턴은 남기지 않고, 마지막 바이트에서 끊겨도
+        이미 완성된 턴은 저장한다(save_turn을 마지막 쓰기보다 앞에 둔다).
+        """
+        created = int(time.time())
+        try:
+            gen = providers.stream_chat(built, provider=provider_name, model=model_name)
+            first = next(gen)
+        except StopIteration:
+            self._v1_error(502, '모델이 빈 응답을 보냈어요.')
+            return
+        except providers.ProviderError as err:
+            self._v1_error(err.status, str(err), code=v1_error_code(err.status))
+            return
+        except Exception:
+            self._v1_error(500, '서버 내부 오류가 났어요.')
+            return
+        info = first[1] if isinstance(first, tuple) and first[0] == 'meta' else {}
+        info = info if isinstance(info, dict) else {}
+
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Connection', 'close')
+        # 방 id는 본문 첫 청크보다 먼저 헤더로 확정해 보낸다(첫 청크를 못 받고 끝나도 알 수 있게).
+        self.send_header(V1_CONVERSATION_HEADER, conversation_id)
+        self._cors()
+        self.end_headers()
+        self.close_connection = True   # 길이를 모르는 응답 — 끝나면 연결을 닫는다
+
+        pieces = []
+        usage = {}
+        finished = False
+        base_chunk = {'id': chat_id, 'object': 'chat.completion.chunk',
+                      'created': created, 'model': echo_model,
+                      # 헤더를 벗겨 버리는 중계 프록시를 위해 모든 청크에도 같은 값을 싣는다.
+                      'conversationId': conversation_id,
+                      # 방을 어떻게 정했는지도 청크에 싣는다(server_new면 문맥 없이 시작한 것).
+                      'conversationSource': conversation_source,
+                      'contextContinued': bool(context_continued)}
+
+        def save_turn():
+            """생성이 끝난 교환만 이력에 남긴다(중간에 끊긴 턴은 남기지 않는다)."""
+            text = ''.join(pieces).strip()
+            if not (finished and text):
+                return
+            try:
+                save_exchange(conversation_id, message, text,
+                              info.get('provider') or provider_name,
+                              info.get('model') or model_name, built['persona']['id'], owner=owner)
+            except sqlite3.Error as err:
+                # 헤더를 이미 보냈으므로 상태코드를 못 바꾼다 — 로그에만 남긴다.
+                sys.stderr.write('DB 오류(v1 스트리밍 대화 저장): %s\n' % err)
+
+        try:
+            self._sse(dict(base_chunk, choices=[{'index': 0,
+                                                 'delta': {'role': 'assistant', 'content': ''},
+                                                 'finish_reason': None}]))
+            try:
+                for kind, data in gen:
+                    if kind == 'delta':
+                        pieces.append(data)
+                        self._sse(dict(base_chunk, choices=[{'index': 0,
+                                                             'delta': {'content': data},
+                                                             'finish_reason': None}]))
+                    elif kind == 'done':
+                        usage = (data or {}).get('usage') or {}
+                        finished = True
+            except OSError:
+                # 클라이언트 끊김은 생성 중에만 여기로 온다 — 모델 오류로 오인해 로그를 남기지 않고
+                # 바깥 핸들러로 넘긴다(이력도 남기지 않는다: 이 턴은 완성되지 않았다).
+                raise
+            except providers.ProviderError as err:
+                sys.stderr.write('v1 스트리밍 오류: %s\n' % err)
+                self._sse({'error': {'message': str(err), 'type': 'server_error',
+                                     'code': v1_error_code(getattr(err, 'status', 502))}})
+            except Exception as err:
+                # 제공자 응답을 읽다 생긴 예상 밖 오류 — 원문·키는 내보내지 않는다.
+                sys.stderr.write('v1 스트리밍 예외: %r\n' % (err,))
+                self._sse({'error': {'message': '모델 응답을 처리하다 오류가 났어요.',
+                                     'type': 'server_error', 'code': 'upstream_error'}})
+            # 생성이 끝났으면 마지막 쓰기보다 먼저 저장한다 — 클라이언트가 마지막 바이트에서
+            # 끊겨도(OSError) 이미 완성된 턴의 이력은 남는다.
+            save_turn()
+            self._sse(dict(base_chunk, choices=[{'index': 0, 'delta': {}, 'finish_reason': 'stop'}],
+                           usage=v1_usage(usage)))
+            self.wfile.write(b'data: [DONE]\n\n')
+            self.wfile.flush()
+            self._log(200, sum(len(p) for p in pieces))
+        except OSError:
+            # 클라이언트가 끊었다 — 조용히 끝낸다(로그에 예외를 남기지 않는다).
+            return
+        finally:
+            try:
+                gen.close()
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------- main
@@ -778,7 +1653,13 @@ def main(argv):
     if providers.research_enabled():
         parts.append('연구용 로컬 모델 켜짐(%s, 직접 선택할 때만)' % providers.research_url())
     print('  model: %s' % (' · '.join(parts) if parts else '없음 (오프라인 데모로만 동작)'))
+    print('  job  : %s'
+          % ('워커 켜짐 (승인·실행된 작업을 %.1fs 간격으로 처리, 타임아웃 %gs)'
+             % (worker.poll_interval(), worker.job_timeout())
+             if worker.enabled() else '워커 꺼짐 (HARU_WORKER=1이면 승인된 작업을 실행합니다)'))
     print('  stop: Ctrl+C')
+
+    worker.maybe_start()
 
     server = ThreadingHTTPServer((host, port), Handler)
     try:
@@ -786,10 +1667,10 @@ def main(argv):
     except KeyboardInterrupt:
         print('\n종료합니다.')
     finally:
+        worker.stop(2.0)
         server.server_close()
     return 0
 
 
 if __name__ == '__main__':
     raise SystemExit(main(sys.argv[1:]))
-

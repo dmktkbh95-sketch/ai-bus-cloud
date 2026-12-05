@@ -7,6 +7,15 @@
 - OpenRouter는 모델 이름이 ':free'로 끝나야만 호출한다.
 - 외부 API는 HARU_ALLOW_EXTERNAL=1이 명시될 때만 쓴다. 기본값(local)은 로컬 모델뿐이다.
   키가 있다는 이유만으로 대화가 외부로 나가지 않게 하는 것이 이 파일의 기본 계약이다.
+- 제품 기본값은 **local-only**다. HARU_ALLOW_EXTERNAL은 개발·검수 전용 스위치이고,
+  ①켜지 않으면 외부 제공자를 직접 골라도 거절(API 경계에서는 400 code=external_not_allowed)
+  ②자동 선택(auto)은 **플래그와 상관없이 항상 로컬**이다(외부로 자동 전환하지 않는다)
+  ③외부 제공자가 실패하면 오류 그대로 끝난다(로컬·다른 제공자로 자동 폴백 없음).
+  근거: docs/DECISIONS.md 2026-12-05(v0.2.0).
+- 로컬 provider 주소는 **이 컴퓨터(loopback)** 또는 명시 허용 목록만 받는다(v0.3.0, 닷 지적).
+  HARU_ALLOW_EXTERNAL이 꺼져 있어도 OLLAMA_HOST·HARU_RESEARCH_URL을 원격 URL로 바꾸면 대화가
+  밖으로 나가므로, 설정값을 쓰는 시점에 검사하고 아니면 400 `local_endpoint_not_loopback`으로 거절한다.
+  loopback: 127.0.0.1 · ::1 · localhost. 허용 목록: HARU_LOCAL_ENDPOINTS(쉼표 구분 호스트).
 - 이 파일은 context를 조립하지 않는다. context.py가 만든 {'system','messages','memories'}를
   받아 제공자별 요청 본문으로 옮기기만 한다(제공자마다 프롬프트가 달라지지 않게).
 """
@@ -14,6 +23,7 @@
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ENV_KEYS = {
@@ -80,17 +90,100 @@ EXTERNAL_BLOCKED_MESSAGE = (
     '외부 AI 호출이 꺼져 있어요. 대화는 이 컴퓨터의 로컬 모델로만 나갑니다. '
     '외부 무료 API를 쓰려면 서버 환경변수에 HARU_ALLOW_EXTERNAL=1을 넣고 다시 시작하세요.'
 )
+# API 경계(app.py /api/chat)가 외부 제공자 직접 선택을 거절할 때 붙이는 기계용 code.
+EXTERNAL_BLOCKED_CODE = 'external_not_allowed'
 
 
 class ProviderError(Exception):
-    def __init__(self, message, status=502):
+    def __init__(self, message, status=502, code=None):
         super().__init__(message)
         self.status = status
+        self.code = code
+
+
+# ---- 로컬 provider 주소 제한(v0.3.0) --------------------------------------
+# loopback이 아닌 로컬 주소는 "외부로 나가는 길"이다. HARU_ALLOW_EXTERNAL과 무관하게 설정 시점에 막는다.
+LOOPBACK_LOCAL_HOSTS = frozenset({'127.0.0.1', '::1', 'localhost'})
+LOCAL_ENDPOINT_CODE = 'local_endpoint_not_loopback'
+LOCAL_ENDPOINT_MESSAGE = (
+    '로컬 모델 주소가 이 컴퓨터(loopback)가 아니어서 사용하지 않았어요: %s. '
+    '로컬 모델은 127.0.0.1 · ::1 · localhost로만 부를 수 있습니다. '
+    '정말 그 주소를 쓰려면 HARU_LOCAL_ENDPOINTS에 호스트를 명시해 주세요.'
+)
+
+
+def configured_local_endpoints():
+    """명시 허용 목록(HARU_LOCAL_ENDPOINTS, 쉼표 구분). 호스트 또는 URL을 받고 호스트만 쓴다."""
+    hosts = set()
+    for item in (os.environ.get('HARU_LOCAL_ENDPOINTS') or '').split(','):
+        text = item.strip().lower().rstrip('/')
+        if not text:
+            continue
+        if '://' in text:
+            text = (urllib.parse.urlsplit(text).hostname or '').lower()
+        if text:
+            hosts.add(text)
+    return hosts
+
+
+def local_endpoint_allowed(url):
+    """이 주소가 이 컴퓨터(loopback) 또는 명시 허용 목록인가."""
+    try:
+        host = (urllib.parse.urlsplit(url or '').hostname or '').strip().lower()
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host in LOOPBACK_LOCAL_HOSTS:
+        return True
+    return host in configured_local_endpoints()
+
+
+def local_endpoint_problem(url):
+    """주소가 로컬로 볼 수 없으면 사람이 읽을 문장, 아니면 None."""
+    if local_endpoint_allowed(url):
+        return None
+    return LOCAL_ENDPOINT_MESSAGE % (url or '(빈 주소)')
+
+
+def local_endpoint_settings():
+    """지금 설정된 로컬 provider 주소(검사 전 원문) — 진단용."""
+    return {
+        'ollama': (os.environ.get('OLLAMA_HOST') or OLLAMA_DEFAULT_HOST).strip().rstrip('/'),
+        'research': (os.environ.get('HARU_RESEARCH_URL') or RESEARCH_DEFAULT_URL).strip().rstrip('/'),
+    }
+
+
+def local_endpoint_report():
+    """health용 — 로컬 주소가 모두 loopback·허용 목록인지, 아니면 무엇이 문제인지."""
+    problems = []
+    for name, url in local_endpoint_settings().items():
+        problem = local_endpoint_problem(url)
+        if problem:
+            problems.append('%s: %s' % (name, problem))
+    return {'localEndpointOk': not problems, 'localEndpointIssues': problems}
+
+
+def local_endpoint_ok():
+    return local_endpoint_report()['localEndpointOk']
 
 
 def external_allowed():
-    """외부 AI API를 써도 되는지. 명시적으로 켜지 않으면 꺼진 상태다."""
+    """외부 AI API를 써도 되는지. 명시적으로 켜지 않으면 꺼진 상태다.
+
+    이 플래그는 **개발·검수 전용**이다(제품 런타임은 local-only). 켜지 않으면 외부 제공자를
+    직접 골라도 거절하고, 자동 선택은 플래그와 상관없이 로컬만 고른다(choose).
+    """
     return (os.environ.get('HARU_ALLOW_EXTERNAL') or '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def external_selection_requested(provider):
+    """요청이 **외부 API 제공자를 직접 골랐는지**(무료 API 목록에 있을 때만 True).
+
+    auto('')·로컬(ollama)·연구용(openai_compatible)은 해당하지 않는다. 유료 제공자(openai 등)도
+    해당하지 않는다 — 그쪽은 호출 경로 자체가 없어 별도 400을 낸다(BLOCKED_PROVIDERS).
+    """
+    return isinstance(provider, str) and provider.strip() in FREE_MODELS
 
 
 def research_enabled():
@@ -99,7 +192,11 @@ def research_enabled():
 
 
 def research_url():
-    return (os.environ.get('HARU_RESEARCH_URL') or RESEARCH_DEFAULT_URL).strip().rstrip('/')
+    url = (os.environ.get('HARU_RESEARCH_URL') or RESEARCH_DEFAULT_URL).strip().rstrip('/')
+    problem = local_endpoint_problem(url)
+    if problem:
+        raise ProviderError(problem, status=400, code=LOCAL_ENDPOINT_CODE)
+    return url
 
 
 def research_model():
@@ -110,7 +207,16 @@ def research_model():
 
 
 def ollama_host():
-    return (os.environ.get('OLLAMA_HOST') or OLLAMA_DEFAULT_HOST).rstrip('/')
+    """로컬 ollama 주소. loopback(또는 명시 허용 목록)이 아니면 400 local_endpoint_not_loopback.
+
+    HARU_ALLOW_EXTERNAL이 꺼져 있어도 OLLAMA_HOST를 원격 URL로 바꾸면 대화가 밖으로 나간다
+    — 설정값을 쓰는 바로 이 지점에서 막는다(v0.3.0).
+    """
+    url = (os.environ.get('OLLAMA_HOST') or OLLAMA_DEFAULT_HOST).strip().rstrip('/')
+    problem = local_endpoint_problem(url)
+    if problem:
+        raise ProviderError(problem, status=400, code=LOCAL_ENDPOINT_CODE)
+    return url
 
 
 def ollama_model(requested=''):
@@ -131,9 +237,17 @@ def _get_json(url, timeout=1.5):
 
 
 def ollama_status():
-    """로컬 데몬이 살아 있는지, 어떤 모델이 받아져 있는지."""
+    """로컬 데몬이 살아 있는지, 어떤 모델이 받아져 있는지.
+
+    주소가 loopback이 아니면(설정 위반) 부르지 않고 unreachable로 본다 — health가 죽지 않게 하고,
+    실제 정책 거절은 이 주소로 요청을 보내는 ollama_host()가 400으로 낸다.
+    """
     try:
-        data = _get_json(ollama_host() + '/api/tags')
+        host = ollama_host()
+    except ProviderError:
+        return {'reachable': False, 'models': []}
+    try:
+        data = _get_json(host + '/api/tags')
     except Exception:
         return {'reachable': False, 'models': []}
     models = []
@@ -166,10 +280,15 @@ def status():
     """health 응답용. 키는 존재 여부만, 로컬은 접속 여부와 모델 목록만."""
     info = {name: bool(key_for(name)) for name in API_PROVIDERS}
     info['ollama'] = ollama_status()
+    try:
+        research_model_name = research_model() if research_enabled() else RESEARCH_DEFAULT_MODEL
+    except ProviderError:
+        research_model_name = RESEARCH_DEFAULT_MODEL
     info[RESEARCH_PROVIDER] = {
         'enabled': research_enabled(),
-        'url': research_url(),
-        'model': research_model() if research_enabled() else RESEARCH_DEFAULT_MODEL,
+        # 주소가 허용 범위가 아니면 설정값을 그대로 내보내지 않는다(외부 주소 노출·오해 방지).
+        'url': local_endpoint_settings()['research'] if local_endpoint_ok() else None,
+        'model': research_model_name,
         'autoEligible': False,
     }
     return info
@@ -204,7 +323,9 @@ def _auto_ollama():
 def choose(user_provider='', user_model=''):
     """지정한 제공자가 있으면 그걸, 없으면 로컬만 고른다.
 
-    외부 API는 HARU_ALLOW_EXTERNAL=1이 있을 때만 후보가 된다(자동 선택·직접 지정 모두).
+    외부 API는 HARU_ALLOW_EXTERNAL=1이 있을 때만 **직접 지정**할 수 있다(개발·검수 전용).
+    자동 선택(auto)은 플래그와 상관없이 항상 로컬이다 — 외부로 자동 전환하지 않는다.
+    어느 경로도 실패 시 다른 제공자로 폴백하지 않는다.
     """
     if user_provider == 'ollama':
         return 'ollama', ollama_model(user_model)
@@ -226,22 +347,19 @@ def choose(user_provider='', user_model=''):
             raise ProviderError('%s 키가 서버에 없습니다.' % ENV_KEYS[user_provider], status=503)
         return user_provider, pick_model(user_provider, user_model)
 
+    # auto는 로컬 고정이다. HARU_ALLOW_EXTERNAL이 켜져 있어도 외부로 자동 전환하지 않는다
+    # (모델·요금·데이터가 사용자 의사 없이 바깥으로 나가지 않게). 외부는 직접 지정했을 때만.
     local = _auto_ollama()
     if local:
         return local
-
-    if external_allowed():
-        for name in API_PROVIDERS:
-            if key_for(name):
-                return name, pick_model(name, '')
-        raise ProviderError(
-            '로컬 모델(ollama)도, 외부 API 키도 없어요. ollama를 켜고 모델을 받아 두거나 '
-            '.env.example의 무료 키를 넣어 주세요(ollama pull %s).' % OLLAMA_DEFAULT_MODEL,
-            status=503,
-        )
+    # 로컬 주소 자체가 정책 위반이면 "연결 실패"가 아니라 설정 오류로 알린다(400).
+    problem = local_endpoint_problem((os.environ.get('OLLAMA_HOST') or OLLAMA_DEFAULT_HOST).strip().rstrip('/'))
+    if problem:
+        raise ProviderError(problem, status=400, code=LOCAL_ENDPOINT_CODE)
     raise ProviderError(
         '로컬 모델(ollama)에 연결하지 못했어요. ollama가 켜져 있는지 확인해 주세요: %s\n'
-        '(외부 무료 API를 함께 쓰려면 HARU_ALLOW_EXTERNAL=1)' % ollama_host(),
+        '(자동 선택은 로컬만 씁니다. 외부 무료 API는 설정에서 그 제공자를 직접 고를 때만 씁니다 — '
+        '개발·검수용 HARU_ALLOW_EXTERNAL=1 필요)' % ollama_host(),
         status=503,
     )
 
@@ -304,6 +422,40 @@ def build_payload(provider, model, context):
 
 
 # ---------------------------------------------------------------- 호출
+
+def _open_stream(url, payload, headers, timeout=180):
+    """POST로 열고 응답 스트림을 돌려준다(줄 단위로 읽는다). 연결 실패는 ProviderError.
+
+    스트리밍 호출은 첫 next()에서 이 함수가 열리므로, 연결·인증·모델 없음 같은 오류는
+    아직 응답 헤더를 보내기 전에 ProviderError로 올라온다(/v1 핸들러가 HTTP 상태로 돌려준다).
+    """
+    data = json.dumps(payload).encode('utf-8')
+    req = urllib.request.Request(url, data=data, method='POST')
+    req.add_header('content-type', 'application/json')
+    req.add_header('accept', 'text/event-stream, application/x-ndjson, application/json')
+    for key, value in (headers or {}).items():
+        req.add_header(key, value)
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as err:
+        detail = ''
+        try:
+            detail = err.read().decode('utf-8', 'replace')[:300]
+        except Exception:
+            detail = ''
+        if err.code in (401, 403):
+            raise ProviderError('제공자 인증에 실패했어요. 키를 확인해 주세요.', status=502)
+        if err.code == 429:
+            raise ProviderError('무료 한도에 걸렸어요. 잠시 뒤 다시 시도해 주세요.', status=429)
+        error = ProviderError('제공자 오류 %s %s' % (err.code, detail), status=502)
+        error.provider_status = err.code
+        error.detail = detail
+        raise error
+    except urllib.error.URLError as err:
+        raise ProviderError('제공자에 연결하지 못했어요: %s' % err.reason, status=502)
+    except TimeoutError:
+        raise ProviderError('제공자 응답이 너무 늦어요.', status=504)
+
 
 def _post_json(url, payload, headers, timeout=45):
     data = json.dumps(payload).encode('utf-8')
@@ -477,6 +629,119 @@ def _research(model, payload):
         'reply': text,
         'usage': {'input': usage.get('prompt_tokens'), 'output': usage.get('completion_tokens')},
     }
+
+
+def stream_chat(context, provider='', model=''):
+    """대화 1회를 스트리밍으로. context는 context.build_context 결과.
+
+    제너레이터가 차례로 내보내는 것:
+      ('meta', {'provider','model','external'})  — 첫 next()에서 연결을 열고, 성공하면 한 번
+      ('delta', '글자 조각')                      — 여러 번
+      ('done', {'usage': {'input','output'} or {}}) — 마지막
+
+    연결·정책·모델 오류는 첫 next()에서 ProviderError로 올라온다(응답 헤더를 보내기 전).
+    ollama(NDJSON)와 groq/openrouter(OpenAI SSE)는 실제 생성 조각을 그대로 흘리고,
+    gemini·연구 모델은 형식이 달라 한 번에 받아 한 덩어리로 흘린다(계약은 같다).
+    실패해도 다른 제공자로 폴백하지 않는다.
+    """
+    provider, model = choose(provider, model)
+    payload = build_payload(provider, model, context)
+
+    if provider == 'ollama':
+        payload = dict(payload)
+        payload['stream'] = True
+        try:
+            res = _open_stream(ollama_host() + '/api/chat', payload, {})
+        except ProviderError as err:
+            message = str(err)
+            if '연결하지 못했어요' in message:
+                raise ProviderError(
+                    '로컬 모델(ollama)에 연결하지 못했어요. ollama가 켜져 있는지 확인해 주세요: %s'
+                    % ollama_host(),
+                    status=503,
+                )
+            if '404' in message:
+                raise ProviderError(
+                    "로컬에 '%s' 모델이 없어요. ollama pull %s 로 받아 주세요." % (model, model),
+                    status=503,
+                )
+            raise
+        yield ('meta', {'provider': provider, 'model': model, 'external': False})
+        usage = {}
+        try:
+            for raw in res:
+                line = raw.decode('utf-8', 'replace').strip()
+                if not line:
+                    continue
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    continue
+                piece = ((item.get('message') or {}).get('content') or '') if isinstance(item, dict) else ''
+                if piece:
+                    yield ('delta', piece)
+                if isinstance(item, dict) and item.get('done'):
+                    usage = {'input': item.get('prompt_eval_count'), 'output': item.get('eval_count')}
+        finally:
+            try:
+                res.close()
+            except Exception:
+                pass
+        yield ('done', {'usage': usage})
+        return
+
+    if provider in ('groq', 'openrouter'):
+        key = key_for(provider)
+        if not key:
+            raise ProviderError('%s가 없습니다.' % ENV_KEYS[provider], status=503)
+        if provider == 'openrouter' and not model.endswith(':free'):
+            raise ProviderError('OpenRouter는 :free 모델만 호출합니다.', status=400)
+        headers = {'authorization': 'Bearer ' + key}
+        if provider == 'openrouter':
+            headers['x-title'] = 'haru-v0.1'
+            url = 'https://openrouter.ai/api/v1/chat/completions'
+        else:
+            url = 'https://api.groq.com/openai/v1/chat/completions'
+        payload = dict(payload)
+        payload['stream'] = True
+        res = _open_stream(url, payload, headers)
+        yield ('meta', {'provider': provider, 'model': model, 'external': True})
+        usage = {}
+        try:
+            for raw in res:
+                line = raw.decode('utf-8', 'replace').strip()
+                if not line.startswith('data:'):
+                    continue
+                data = line[5:].strip()
+                if data == '[DONE]':
+                    break
+                try:
+                    item = json.loads(data)
+                except ValueError:
+                    continue
+                if not isinstance(item, dict):
+                    continue
+                choices = item.get('choices') or []
+                delta = (choices[0].get('delta') or {}) if choices else {}
+                piece = delta.get('content') if isinstance(delta, dict) else ''
+                if isinstance(piece, str) and piece:
+                    yield ('delta', piece)
+                if isinstance(item.get('usage'), dict):
+                    usage = {'input': item['usage'].get('prompt_tokens'),
+                             'output': item['usage'].get('completion_tokens')}
+        finally:
+            try:
+                res.close()
+            except Exception:
+                pass
+        yield ('done', {'usage': usage})
+        return
+
+    # gemini·연구 모델은 스트리밍 형식이 달라 한 번에 받아 한 덩어리로 내보낸다.
+    result = chat(context, provider=provider, model=model)
+    yield ('meta', {'provider': result['provider'], 'model': result['model'], 'external': result['external']})
+    yield ('delta', result['reply'])
+    yield ('done', {'usage': result.get('usage')})
 
 
 def chat(context, provider='', model=''):

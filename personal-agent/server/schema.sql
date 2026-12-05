@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS persona (
   id          TEXT PRIMARY KEY,
   version     INTEGER NOT NULL DEFAULT 1,
   policy      TEXT NOT NULL DEFAULT '{}',   -- JSON: system_note 등
+  body        TEXT NOT NULL DEFAULT '',     -- 사용자가 정한 인격(이름·성격·판단 원칙)
   created_at  TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -17,6 +18,7 @@ CREATE TABLE IF NOT EXISTS persona (
 CREATE TABLE IF NOT EXISTS conversations (
   id          TEXT PRIMARY KEY,
   persona_id  TEXT NOT NULL DEFAULT 'default',   -- migrate: 예전 DB에 없음
+  owner       TEXT,                              -- migrate: 예전 DB에 없음(대화방을 인증 주체와 묶는다 — 남의 방 id를 이어받지 않게)
   title       TEXT NOT NULL DEFAULT '새 대화',
   created_at  TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
@@ -46,17 +48,34 @@ CREATE TABLE IF NOT EXISTS memories (
   updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
--- 작업 큐: 서버가 재시작돼도 남는다. state는 queued → running → done|failed 순서로만 움직인다.
+-- 작업 큐: 서버가 재시작돼도 남는다. state는 pending_approval → running → done|failed 순서로만 움직인다.
 -- request_id가 같은 요청은 한 번만 실행된다(멱등). 유니크 인덱스는 migrate가 만든다.
+-- 실행 게이트: approval_token은 사용자가 승인(/api/jobs/{id}/approve)할 때 발급되고,
+--   approved_at이 있을 때만 /api/jobs/{id}/run이 pending_approval → running으로 열어 준다.
+--   approved_hash는 승인 화면이 본 actionHash이며, /run이 실행 직전에 현재 해시와 다시 대조한다.
+--   모델 출력은 이 필드들을 바꿀 수 없다.
+-- 예전 DB(state DEFAULT 'queued' · CHECK에 queued)는 migrate()가 테이블을 새로 만들어 옮긴다
+--   (SQLite는 CHECK 제약을 ALTER로 못 바꾼다). 기존 queued 행은 pending_approval로 이전된다.
 CREATE TABLE IF NOT EXISTS jobs (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   request_id       TEXT,
   conversation_id  TEXT,
   title            TEXT NOT NULL,
-  state            TEXT NOT NULL DEFAULT 'queued'
-                   CHECK (state IN ('queued', 'running', 'done', 'failed')),
+  state            TEXT NOT NULL DEFAULT 'pending_approval'
+                   CHECK (state IN ('pending_approval', 'running', 'done', 'failed')),
   payload          TEXT NOT NULL DEFAULT '{}',
   error            TEXT,
+  error_code       TEXT,                         -- migrate: 예전 DB에 없음(기계용 실패 사유 — recovery_unknown_result 등)
+  approval_token   TEXT,                         -- migrate: 예전 DB에 없음(32자 내외 랜덤, 1회용)
+  approved_at      TEXT,                         -- migrate: 예전 DB에 없음(사용자 승인 시각)
+  approved_hash    TEXT,                         -- migrate: 예전 DB에 없음(승인 화면이 본 actionHash)
+  approval_expires_at TEXT,                      -- migrate: 예전 DB에 없음(승인 유효 시각 UTC ISO, NULL=만료 없음)
+  approval_consumed_at TEXT,                     -- migrate: 예전 DB에 없음(승인을 실제로 소비해 running을 연 시각 — running인데 NULL이면 비정상 행)
+  result           TEXT,                         -- migrate: 예전 DB에 없음(워커가 저장한 응답 본문)
+  started_at       TEXT,                         -- migrate: 예전 DB에 없음(워커가 처리를 시작한 시각 = 클레임 표시)
+  finished_at      TEXT,                         -- migrate: 예전 DB에 없음(워커가 done/failed로 끝낸 시각)
+  cancel_requested_at TEXT,                      -- migrate: 예전 DB에 없음(실행 중 취소 요청 시각 — 워커가 집어 failed로 정리)
+  evidence         TEXT,                         -- migrate: 예전 DB에 없음(모델 호출의 최소 메타데이터 JSON — 원문 없음, API 비노출)
   created_at       TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
 );

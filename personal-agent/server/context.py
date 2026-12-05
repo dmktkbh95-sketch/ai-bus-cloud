@@ -21,22 +21,31 @@ def load_persona(con, persona_id=None):
     if con is not None:
         try:
             row = con.execute(
-                'SELECT id, version, policy FROM persona WHERE id = ?',
+                'SELECT id, version, policy, body FROM persona WHERE id = ?',
                 (persona_id or DEFAULT_PERSONA,),
             ).fetchone()
             if row is None:
                 row = con.execute(
-                    'SELECT id, version, policy FROM persona ORDER BY created_at LIMIT 1'
+                    'SELECT id, version, policy, body FROM persona ORDER BY created_at LIMIT 1'
                 ).fetchone()
         except Exception:
             row = None
     if row is None:
-        return {'id': persona_id or DEFAULT_PERSONA, 'version': 1, 'policy': {}}
+        return {'id': persona_id or DEFAULT_PERSONA, 'version': 1, 'policy': {}, 'body': ''}
     try:
         policy = json.loads(row['policy'] or '{}')
     except (TypeError, ValueError):
         policy = {}
-    return {'id': row['id'], 'version': int(row['version']), 'policy': policy if isinstance(policy, dict) else {}}
+    try:
+        body = row['body'] or ''
+    except (KeyError, IndexError):
+        body = ''
+    return {
+        'id': row['id'],
+        'version': int(row['version']),
+        'policy': policy if isinstance(policy, dict) else {},
+        'body': body,
+    }
 
 
 def recent_messages(con, conversation_id, limit=MAX_HISTORY):
@@ -68,8 +77,11 @@ def normalize_history(history, limit=MAX_HISTORY, max_chars=4000):
 
 
 def system_text(persona, memory_bodies):
-    """기본 성격 + persona 정책 한 줄(있으면) + 승인된 기억 블록."""
+    """기본 성격 + 사용자가 정한 인격 + persona 정책 한 줄(있으면) + 승인된 기억 블록."""
     text = providers.SYSTEM_PROMPT
+    body = (persona or {}).get('body') or ''
+    if isinstance(body, str) and body.strip():
+        text += '\n[인격] ' + body.strip()[:800]
     policy = (persona or {}).get('policy') or {}
     note = policy.get('system_note')
     if isinstance(note, str) and note.strip():
@@ -88,7 +100,8 @@ def build_context(con, message, conversation_id='', history=None, request_memori
     persona = load_persona(con, persona_id)
     approved = memory.collect_items(con, request_memories)
 
-    if history:
+    if isinstance(history, list):
+        # 클라이언트가 이력을 직접 보냈다면 그게 그 대화의 이력이다(빈 배열이면 이력 없음).
         past = normalize_history(history)
     else:
         past = recent_messages(con, conversation_id)
