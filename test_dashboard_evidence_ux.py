@@ -60,6 +60,37 @@ assert.deepEqual(evidenceSort(rows,"oldest",x=>x.time,x=>x.title).map(x=>x.title
             script.write_text(text[start:end] + "\n" + fixture)
             subprocess.run(["node", str(script)], check=True, capture_output=True)
 
+    def test_light_catalog_layout_and_chip_interaction(self):
+        text = (DASH / "template.html").read_text()
+        self.assertIn('name="color-scheme" content="light"', text)
+        self.assertIn('grid-template-areas:"header header" "sidebar content"', text)
+        self.assertIn('grid-template-columns:repeat(3,minmax(0,1fr))', text)
+        self.assertIn('catalogStrip(timelineTeam', text)
+        self.assertIn('catalogStrip(workTeam', text)
+        self.assertIn('work-catalog-grid', text)
+        start, end = text.index("function catalogStrip("), text.index("function tickerPanel()")
+        fixture = r"""
+const assert = require("node:assert/strict");
+const discussions={teams:[{id:"UX/UI",name:"UX/UI"},{id:"SYSTEM",name:"시스템"}]};
+function el(tag,text,cls){return {tag,text,cls,dataset:{},children:[],attrs:{},append(x){this.children.push(x)},setAttribute(k,v){this.attrs[k]=v}}}
+function btn(text,fn,cls){const b=el("button",text,cls);b.onclick=fn;return b}
+let selection="UX/UI";
+const strip=catalogStrip(selection,id=>selection=id);
+assert.equal(strip.children.length,3);
+assert.equal(strip.children[1].attrs["aria-pressed"],"true");
+strip.children[2].onclick();
+assert.equal(selection,"SYSTEM");
+assert.equal(strip.children[2].attrs["aria-pressed"],"true");
+assert.equal(strip.children[1].attrs["aria-pressed"],"false");
+strip.children[0].onclick();
+assert.equal(selection,"");
+assert.equal(strip.children[0].attrs["aria-pressed"],"true");
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "catalog.cjs"
+            script.write_text(text[start:end] + "\n" + fixture)
+            subprocess.run(["node", str(script)], check=True, capture_output=True)
+
     def test_existing_live_sanitizer(self):
         subprocess.run(["node", "--test", str(DASH / "api/live.test.cjs")], check=True, capture_output=True)
 
