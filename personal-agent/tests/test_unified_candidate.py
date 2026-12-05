@@ -1,5 +1,7 @@
 """Actual HTTP handler, temporary DB, fake model only. No external writes."""
 import base64, json, os, sys, tempfile, threading, unittest, urllib.request, urllib.error
+import hashlib
+import io
 from pathlib import Path
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
@@ -40,6 +42,68 @@ class Unified(unittest.TestCase):
         built,kw=self.calls[0];self.assertIn('종이 공예 시연',built['messages'][-1]['content']);self.assertNotIn('종이 공예 시연',built['system']);self.assertEqual(kw['provider'],'ollama');self.assertEqual(r['x_haru']['documentEvidence'][0]['id'],aid);self.assertEqual(self.count('jobs'),n)
         with app.connect() as c:
             rows=c.execute("SELECT content FROM messages WHERE conversation_id='doc-room' AND role='user'").fetchall();self.assertEqual(rows[-1][0],'문서를 요약해')
+
+    def stream_document(self, attachment_id, room, records):
+        body = {'model': 'haru', 'stream': True, 'haru_attachments': [attachment_id],
+                'messages': [{'role': 'user', 'content': '문서를 요약해'}]}
+        request = urllib.request.Request(
+            self.base + '/v1/chat/completions', data=json.dumps(body).encode(),
+            headers={'Content-Type': 'application/json', 'X-Haru-Token': 'synthetic-token',
+                     'X-Haru-Conversation': room})
+        ndjson = b''.join(json.dumps(record).encode() + b'\n' for record in records)
+        with patch.object(providers, '_open_stream', return_value=io.BytesIO(ndjson)) as upstream:
+            with urllib.request.urlopen(request, timeout=8) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers.get_content_type(), 'text/event-stream')
+                self.assertEqual(response.headers['X-Haru-Conversation'], room)
+                frames = response.read().decode().strip().split('\n\n')
+        self.assertEqual(frames.pop(), 'data: [DONE]')
+        self.assertTrue(all(frame.startswith('data: ') for frame in frames))
+        upstream.assert_called_once()
+        return [json.loads(frame[6:]) for frame in frames], upstream.call_args.args[1]
+
+    def test_document_stream_completes_with_excerpt_evidence(self):
+        source = '합성 첨부 문장' * 200
+        aid = self.upload(source)
+        room = 'stream-complete'
+        frames, payload = self.stream_document(aid, room, [
+            {'message': {'content': '요약'}, 'done': False},
+            {'message': {'content': ' 완료'}, 'done': True,
+             'prompt_eval_count': 4, 'eval_count': 2},
+        ])
+        excerpt = source[:1200]
+        self.assertIn(excerpt, payload['messages'][-1]['content'])
+        self.assertNotIn(source, payload['messages'][-1]['content'])
+        evidence = frames[0]['x_haru']['documentEvidence']
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]['id'], aid)
+        self.assertTrue(evidence[0]['truncated'])
+        self.assertEqual(evidence[0]['excerptSha256'], hashlib.sha256(excerpt.encode()).hexdigest())
+        self.assertNotIn('excerpt', evidence[0])
+        choices = [frame['choices'][0] for frame in frames]
+        self.assertEqual(''.join(choice['delta'].get('content', '') for choice in choices), '요약 완료')
+        self.assertEqual(choices[-1]['finish_reason'], 'stop')
+        self.assertEqual(frames[-1]['usage']['total_tokens'], 6)
+        with app.connect() as con:
+            rows = con.execute('SELECT role, content FROM messages WHERE conversation_id=? ORDER BY id',
+                               (room,)).fetchall()
+        self.assertEqual([tuple(row) for row in rows],
+                         [('user', '문서를 요약해'), ('assistant', '요약 완료')])
+
+    def test_document_stream_requires_boolean_completion(self):
+        aid = self.upload()
+        for room, marker in [('stream-string', 'false'), ('stream-number', 1)]:
+            with self.subTest(marker=marker):
+                frames, _ = self.stream_document(aid, room, [
+                    {'message': {'content': '부분 응답'}, 'done': marker},
+                ])
+                self.assertEqual(frames[-1].get('error', {}).get('code'), 'stream_ended_before_done')
+                self.assertFalse(any(choice['finish_reason'] == 'stop'
+                                     for frame in frames for choice in frame.get('choices', [])))
+                with app.connect() as con:
+                    count = con.execute('SELECT COUNT(*) FROM messages WHERE conversation_id=?',
+                                        (room,)).fetchone()[0]
+                self.assertEqual(count, 0)
     def test_unreadable(self):
         aid=self.upload('not an image','demo.png');status,r=self.chat([aid]);self.assertEqual(status,422,r);self.assertEqual(r['error']['code'],'attachment_body_unavailable');self.assertFalse(self.calls)
     def test_wrong_owner(self):
