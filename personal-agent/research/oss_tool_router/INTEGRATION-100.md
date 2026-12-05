@@ -77,3 +77,30 @@ prove functionality. Library fixtures may only test types or configuration.
 No fixture result proves production authorization or real model quality.
 All execution remains opt-in by the host, not by the model. No automatic
 installation or live verification occurred in this change.
+
+## Opt-in runtime wiring
+
+Document extraction: `HARU_OSS_DOCUMENTS=1` enables actual pypdf,
+python-docx, openpyxl and python-pptx parsers on the existing attachment
+path. Install reviewed versions in the HARU environment first. The
+attachment ownership rules and context cap remain in place. Prior CI
+run 47572142830 passed the document and unified contracts.
+
+Local model selection: `HARU_REQUIRE_CONFIGURED_MODEL=1` prevents auto
+selection of a different installed Ollama model if OLLAMA_MODEL is absent.
+For a separate already running local server, configure
+HARU_OSS_LOCAL_ENGINE=llama_cpp (or vllm or mlx_lm),
+HARU_OSS_LOCAL_PORT, HARU_OSS_LOCAL_MODEL and
+HARU_OSS_LOCAL_EGRESS_BLOCKED=1 only after independent egress verification.
+Select that exact provider explicitly in the HARU API. No auto fallback.
+The compatible route buffers a completed response; not native streaming.
+The server-side choice is explicit; Android/UI selector not added here.
+No actual weights or real backend were started in this change.
+
+Memory: HARU_OSS_MEMORY_RANK=1 optionally uses RapidFuzz to reorder
+the already selected consent-approved memories, with no added records,
+external transfer or persistence. Without the dependency, order is unchanged.
+
+All flags default off. Runtime CI uses a synthetic loopback server, not
+actual LLM weights. Do not enable on a shared or production host before
+dependency and egress review, CI and a real local model test.
