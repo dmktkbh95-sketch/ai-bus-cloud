@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the single approved HARU pilot every 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=15min
+AccuracySec=45s
+Unit=aibus-haru-pilot.service
+
+[Install]
+WantedBy=timers.target
