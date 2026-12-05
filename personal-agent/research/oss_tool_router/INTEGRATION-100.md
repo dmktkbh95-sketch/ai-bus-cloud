@@ -104,3 +104,33 @@ external transfer or persistence. Without the dependency, order is unchanged.
 All flags default off. Runtime CI uses a synthetic loopback server, not
 actual LLM weights. Do not enable on a shared or production host before
 dependency and egress review, CI and a real local model test.
+
+## Native agent and memory clients
+
+Five services now also have native host-side API routes, independently of the
+generic MCP gateway contracts. OpenClaw and Hermes use /v1/models; OpenHands
+uses its local agent-server OpenAPI schema; Letta lists agent metadata; Mem0
+uses the OSS REST API (not hosted Platform paths) with a fixed synthetic scope.
+
+    python -B oss_unified.py --name "Hermes Agent" --mode native_inspection --port 8642 --confirm-local-egress-blocked
+
+This is an operator-only check, not an automatic agent execution. Use a
+disposable host with network egress independently blocked, no personal data,
+no mounted production files and reviewed versions. Tokens, if needed, are
+read from HARU_OPENCLAW_TOKEN, HARU_HERMES_TOKEN, HARU_OPENHANDS_TOKEN,
+HARU_LETTA_TOKEN or HARU_MEM0_TOKEN (never commit them).
+
+The separate oss_native_agents.py entrypoint can run a fixed synthetic agent
+turn on OpenClaw/Hermes with both --confirm-disposable-isolated-host and
+--allow-synthetic-agent-turn plus --fixture-model. Upstream agent tools must
+already be disabled and model/provider locality established by the operator.
+A flag is not a sandbox. Mem0 synthetic search is also explicit.
+OpenHands execution and Letta message/memory writes are not implemented.
+No actual upstream service or personal host was contacted in this change.
+
+References:
+- https://docs.openclaw.ai/gateway/openai-http-api
+- https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server
+- https://github.com/OpenHands/software-agent-sdk/blob/main/openhands-agent-server/openhands/agent_server/README.md
+- https://docs.letta.com/api/resources/agents
+- https://github.com/mem0ai/mem0/blob/main/docs/open-source/features/rest-api.mdx
