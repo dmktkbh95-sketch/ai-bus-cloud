@@ -17,9 +17,12 @@
 10. **`/v1`의 외부 provider 거절 코드 통일 여부** — v0.3.0에서 닷 회신으로 **통일하지 않는 것으로 확정**(아래 완료 참고). `/api/chat` 400 `external_not_allowed`, `/v1`·`providers.choose()` 403 유지.
 11. **대화방 소유권의 한계 명문화** — 지금 소유권은 단일 토큰 기준이라 "토큰이 바뀐 요청·다른 기기"만 막는다. 다중 사용자(사람별 계정·토큰 회전·초대 공유 방)는 범위 밖으로 남겼고, 필요해지면 `conversations.owner` 위에 사용자 테이블·권한을 얹어야 한다(docs/API.md §7에 범위 밖으로 적음).
 12. **타임아웃 후 남은 호출 추적** — v0.4.0에서 부분 완료(아래 완료 참고): 슬롯을 실제 스레드 종료까지 유지, `callsInFlight`·`slotsHeld`·`jobsWaitingSlot` 노출, 늦은 결과는 evidence에만(`lateResultAt`·`lateResponseHmac`), 회차(`attempt`)로 귀속. 실제 중단(요청 취소·keepalive)은 미착수 1과 같이 본다.
-13. **스트리밍 응답의 전체 시간 상한** — `urlopen(timeout=)`은 소켓 작업 하나의 타임아웃이다. 서버가 바이트를 계속 흘리면(`keepalive`·긴 생성) 호출 스레드는 소켓 타임아웃 안에서도 오래 살 수 있다. "마지막 바이트 이후 N초"식 전체 상한과 청크 단위 취소 확인을 넣는다(미착수 1·2와 한 묶음).
+13. **스트리밍 응답의 전체 시간 상한** — `urlopen(timeout=)`은 소켓 작업 하나의 타임아웃이다. 서버가 바이트를 계속 흘리면(`keepalive`·긴 생성) 호출 스레드는 소켓 타임아웃 안에서도 오래 살 수 있다. "마지막 바이트 이후 N초"식 전체 상한과 청크 단위 취소 확인을 넣는다(미착수 1·2와 한 묶음). 완료 신호 없이 끝난 스트림의 처리(fail-closed)는 v0.4.2에서 했다 — 여기서 남은 것은 **시간 상한**이다.
 14. **승인 상태 재조정(reconcile) 클라이언트 규칙** — 무효화 409는 best-effort다(DECISIONS 20). 앱이 시작·재접속 때 `GET /api/jobs`로 `invalidatedReason`·`approvalToken` 부재를 확인해 승인 화면을 다시 그리는 규칙이 필요하다(닷 담당 범위).
 15. **HMAC 키 회전 절차 문서·도구** — 지금은 `HARU_HMAC_VERSION`을 올려 "회전 뒤 과거 증거는 검증 불가"로 둔다. 회전 전후 evidence를 비교해야 할 필요가 생기면 이중 기록(구·신 키) 기간을 두는 방식을 검토한다(지금은 하지 않기로 — DECISIONS 19).
+16. **토큰 기반 컨텍스트 예산** — 지금 상한은 `MAX_MESSAGE=4000`자·`MAX_HISTORY=20`건이라 토큰 상한이 아니다(DECISIONS 40). 로컬 모델별 컨텍스트 창을 알고 있다면 ①모델별 창 조회(ollama `/api/show`) ②프롬프트 토큰 추정·절단 정책(무엇을 먼저 버릴지)을 정해 구현한다. 절단해서 버린 이력을 사용자에게 보이게 할지도 같이 정한다.
+17. **완료 신호를 보내지 않는 OpenAI 호환 서버 대응** — v0.4.2는 `[DONE]`을 완료의 유일한 증거로 본다. 사내 프록시·중계 서버 중 `[DONE]` 없이 소켓만 닫는 곳이 있으면 그런 서버는 실패한다. 필요해지면 `finish_reason`이 있는 마지막 청크를 대체 완료 신호로 인정하는 옵션(`HARU_STREAM_DONE_FALLBACK` 같은)을 검토한다 — 단, 절단과 구분할 수 있을 때만.
+18. **스트리밍 부분 응답의 증거 기록** — 스트리밍 경로(`/v1`)는 evidence를 남기지 않는다. 끊긴 턴의 조각 수·길이를 남기려면 `/v1` 응답에도 호출 단위 관측(로그·메트릭)을 붙여야 한다. 지금은 오류 문구의 수치가 유일한 흔적이다.
 
 ## 사용자 맥/폰 필요 (코드 쪽 준비만)
 
@@ -28,6 +31,12 @@
 - APK 설치 후 앱 종료 상태에서 큐 보존 확인
 
 ## 닷에게 넘길 것
+
+- **v0.4.2 계약(변경점만)** — 앱이 알아야 하는 것:
+  ①`/v1` 스트림이 **완료 신호 없이 끊기면** 이제 성공이 아니다: 오류 프레임 `code=stream_ended_before_done`이 오고 **`finish_reason: "stop"` 청크가 없다**. 앱은 "stop이 없으면 잘린 응답"으로 보여 주고 이력에 확정하지 않는다([DONE]이 와도 완료가 아니다).
+  ②`failed` 코드 `timed_out_after_cancel` 추가 — 사용자가 취소한 작업인데 마감 직전에 타임아웃이 겹친 경우다. 취소 화면 문구를 쓰고, 타임아웃 사실은 함께 안내한다(`sideEffectUnknown: true` — 재실행 전 결과 확인).
+  ③`/api/chat`의 로컬 모델 오류가 `code`로 구분된다: `local_model_unreachable`(ollama를 켜라) / `model_not_installed`(모델을 받아라). 문구 해석 없이 분기할 수 있다.
+  ④스트리밍 중간 오류 프레임의 `code`가 구체화됐다(`stream_ended_before_done` 등). 기존 `upstream_error`는 예상 밖 예외에만 남는다.
 
 - **v0.4.1 계약(변경점만)**:
   ①`/run`의 409에 `code=approval_race`가 하나 더 생겼다 — 무효화 CAS가 3회 연속 0행(승인·내용이 계속 바뀜)일 때다. 문구 "승인 상태가 계속 바뀌고 있어요. 잠시 뒤 다시 확인해 주세요."이고 **승인은 무효가 아니다(토큰 보존)** — `payload_changed`(재승인 필요)와 구분해 보여 준다.
@@ -57,6 +66,11 @@
 - `/v1`을 직접 부르는 화면이 생기면 응답 헤더 `X-Haru-Conversation`(또는 본문 `conversationId`)을 다음 요청 헤더에 넣어야 같은 방이 유지된다(v0.1.9).
 
 ## 완료
+
+- **v0.4.2 스트리밍 완료 신호 fail-closed** — 완료(커밋 feat). `providers.stream_chat`이 `done: true`/`[DONE]`을 실제로 받았을 때만 `done`을 내고, 없이 끝나면 `ProviderError(502, code=stream_ended_before_done)`(부분 조각 수·길이는 메타로만). 완료 뒤 데이터는 무시. `/v1`은 오류 뒤 `finish_reason=stop` 미전송 + 오류 프레임에 구체 code. 검사 10종(smoke 34) + AT-03·AT-06.
+- **v0.4.2 워커 실패 경로의 취소 우선** — 완료(커밋 feat). `_finish`의 실패 UPDATE에 `cancel_requested_at IS NULL`을 걸고 0행이면 취소 조건으로 재실행 → `cancelled` / `timed_out_after_cancel`(evidence에 `timedOutAt`·`status: cancelled`). 실행 전 취소 문구는 유지(`marking_cancel`), 성공 경로 불변. `sideEffectUnknown`·`request_after_timeout`도 새 코드에 적용. 검사 8종(smoke 34).
+- **v0.4.2 로컬 모델 오류 코드** — 완료(커밋 feat). `/api/chat`에 `local_model_unreachable`·`model_not_installed`(503). 검사 2종(AT-01) + smoke 기존 문구 검사 유지.
+- **v0.4.2 수용 테스트 AT-01~AT-07** — 완료(커밋 test). `tests/acceptance_loopback.py` 신설 — 실제 서버 프로세스 + 루프백 가짜 Ollama(NDJSON·인위적 지연·완료 신호 없는 절단·모델 404·제공자 500·컨텍스트 400). 36개 확인. 스트리밍 시간은 가짜 지연임을 출력에 명시.
 
 - **v0.4.1 클로드 검수 7건** — 완료(커밋 feat). ①`_record_started_evidence`가 **0행이면 False**(모델 미호출, 사유 로그) ②슬롯 획득 직후 취소 재확인 + started UPDATE에 `cancel_requested_at IS NULL`을 같은 문장으로(둘 다) ③`gave_up` 판정과 호출 스레드 종료를 같은 락으로(늦은 결과 유실 없음) ④키 파일을 임시 파일 + `os.link`로 원자 생성(빈 파일 읽기 없음) ⑤보존 정리를 `datetime()` 정규화로(형식 혼재 시 하루 일찍 삭제 없음 — **`finished_at` 있는 행만 보는 대안은 쓰지 않았다**: `finished_at`이 빈 옛 종료 행이 무기한 남아 삭제 정책이 무의미해진다. 정규화 비교가 더 정확하고 대상도 넓다) ⑥CAS 3회 실패는 `payload_changed` 대신 `approval_race`(토큰 보존) ⑦health GET(`_get_json`)은 로컬 주소에만(아니면 요청 없이 `local_endpoint_not_loopback`). 검사 23종(smoke 33), 수정 전 코드에서 각 항목 검사가 실패하는 것도 확인.
 - **v0.4.1 닷 재감사 2건** — 완료(커밋 feat). ①옛 running 행 구제는 **기본 OFF**(`HARU_LEGACY_RESCUE=1`일 때만, 켜도 `attempt=0` 한정) — 기본은 전부 `failed` + `orphan_running_no_approval`(모델 미호출). 기존 검사 (a)는 env를 켠 상태로 유지하고, env 미설정 시 같은 행이 failed가 되는 검사를 추가했다. ②키 파일 권한을 0600으로 좁히지 못하면 경고(기본) / `HARU_HMAC_STRICT=1`이면 `EvidenceKeyError`(fail-closed) / 새로 만드는 키는 항상 fail-closed. 검사 6종(⑦(a0)·env 활성·P1-4b 3종 + 기본값 확인).

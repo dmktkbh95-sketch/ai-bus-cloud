@@ -19,6 +19,8 @@
     후: 결과를 저장하지 않고 failed (CANCEL_AFTER_CALL_ERROR) — 모델 호출 말고는 반영된 것이 없다
   어느 쪽도 자동 재실행하지 않는다. 취소 확인이 DB 오류로 실패하면 그 사실만 로그에 남기고 계속한다
   (확인하지 못한 것을 취소로 단정해 작업을 버리지 않는다 — 실행을 여는 것은 이미 사용자의 승인이다).
+  **실패로 마감하는 경로도 취소를 본다**(v0.4.2): 마지막 취소 확인 뒤·저장 전에 취소가 들어오면, 실패 UPDATE가
+  0행이 되고 취소 조건으로 다시 실행되어 취소 사유로 끝난다(타임아웃이었으면 `timed_out_after_cancel`).
 
 중복 실행 방지(원자적 클레임)
   한 문장의 조건부 UPDATE로만 집는다. 두 스레드·두 프로세스가 동시에 불러도
@@ -552,6 +554,44 @@ def _mark_evidence_incomplete(job_id, attempt):
         _log('작업 %s evidence_incomplete 표시 실패: %s' % (job_id, err))
 
 
+def _cancel_finish_reason(code):
+    """취소가 먼저 접수된 실행을 실패로 마감할 때 쓸 (error_code, 문구).
+
+    타임아웃(provider_timeout)은 취소 사유로 마감하되, "응답 대기가 끝났다"는 사실을 code와
+    evidence.timedOutAt에 남겨 둘 다 사후에 보이게 한다(v0.4.2). 그 밖의 실패는 호출 뒤 취소와 같다.
+    """
+    if code == jobs.PROVIDER_TIMEOUT_CODE:
+        return jobs.TIMEOUT_AFTER_CANCEL_CODE, jobs.TIMEOUT_AFTER_CANCEL_ERROR
+    return jobs.CANCEL_ERROR_CODE, jobs.CANCEL_AFTER_CALL_ERROR
+
+
+def _cancel_evidence_json(con, job_id, guard, guard_args, evidence, now):
+    """취소로 마감할 때 쓸 evidence JSON.
+
+    호출자가 evidence를 들고 있으면 그것을 cancelled로 바꿔 쓰고, 없으면(타임아웃 경로) DB에 이미 있는
+    증거(예: timedOutAt·lateResult*)를 읽어 status만 cancelled로 덮는다 — 타임아웃 시각을 지우지 않는다.
+    """
+    if evidence is not None:
+        return _evidence_json(_cancelled_evidence(evidence, now))
+    try:
+        row = con.execute('SELECT evidence FROM jobs WHERE id = ?' + guard,
+                          [job_id] + list(guard_args)).fetchone()
+    except sqlite3.Error as err:
+        _log('작업 %s 취소 증거를 읽지 못했습니다: %s' % (job_id, err))
+        return None
+    current = {}
+    if row is not None and row['evidence']:
+        try:
+            current = json.loads(row['evidence'])
+        except (TypeError, ValueError):
+            current = {}
+    if not isinstance(current, dict):
+        current = {}
+    current['status'] = 'cancelled'
+    current['cancelledAt'] = now
+    return _evidence_json(current)
+
+
 def _finish(job_id, attempt=None, result=None, error=None, code=None, evidence=None):
     """클레임한 작업을 done 또는 failed로 끝낸다(running일 때만). `code`는 실패 사유의 기계용 이름.
 
@@ -559,20 +599,41 @@ def _finish(job_id, attempt=None, result=None, error=None, code=None, evidence=N
     모델을 부르지 않은 종료(만료·취소·DB 오류)가 남아 있는 증거를 지우지 않게.
     `attempt`(회차)도 조건에 건다(v0.4.0) — 재승인으로 회차가 바뀐 뒤에 늦게 도착한 종료가
     다음 회차의 running 행을 failed로 내리지 않게.
+
+    **실패 경로도 취소를 본다**(v0.4.2). 실패로 마감하기 직전에 취소가 접수됐으면, 사용자가 먼저 취소한
+    작업을 "시간 초과"·"제공자 오류"로 마감해 취소가 묻히지 않게 취소 사유로 마감한다
+    (타임아웃이었으면 code=timed_out_after_cancel로 둘 다 보이게). 성공 경로의 조건은 그대로다.
     """
     now = _now()
     guard, guard_args = '', []
     if attempt is not None:
         guard = ' AND COALESCE(attempt, 0) = ?'
         guard_args = [int(attempt)]
+    # 호출자가 이미 취소 사유로 마감하는 중이면 그 문구를 그대로 쓴다(취소 전·후를 구분해서).
+    marking_cancel = (code == jobs.CANCEL_ERROR_CODE)
     try:
         with _connect() as con:
             if error is not None:
                 cur = con.execute(
                     "UPDATE jobs SET state = 'failed', error = ?, error_code = ?, result = NULL, finished_at = ?, "
-                    "updated_at = ?, evidence = COALESCE(?, evidence) WHERE id = ? AND state = 'running'" + guard,
+                    "updated_at = ?, evidence = COALESCE(?, evidence) WHERE id = ? AND state = 'running'"
+                    + ('' if marking_cancel else ' AND cancel_requested_at IS NULL') + guard,
                     (str(error).strip()[:ERROR_MAX], code, now, now, _evidence_json(evidence), job_id) + tuple(guard_args),
                 )
+                if cur.rowcount != 1 and not marking_cancel:
+                    # 그 사이 취소가 접수됐다 — 실패 사유가 취소를 덮지 않게 취소 사유로 마감한다.
+                    cancel_code, cancel_error = _cancel_finish_reason(code)
+                    cur = con.execute(
+                        "UPDATE jobs SET state = 'failed', error = ?, error_code = ?, result = NULL, finished_at = ?, "
+                        "updated_at = ?, evidence = COALESCE(?, evidence) WHERE id = ? AND state = 'running' "
+                        "AND cancel_requested_at IS NOT NULL" + guard,
+                        (cancel_error, cancel_code, now, now,
+                         _cancel_evidence_json(con, job_id, guard, guard_args, evidence, now), job_id)
+                        + tuple(guard_args),
+                    )
+                    if cur.rowcount == 1:
+                        _log('작업 %s: 취소가 먼저 접수되어 취소로 마감합니다(원래 사유 %s → %s).'
+                             % (job_id, code or '-', cancel_code))
             else:
                 text = result if isinstance(result, str) else ''
                 cur = con.execute(

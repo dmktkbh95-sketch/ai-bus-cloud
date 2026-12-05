@@ -1,6 +1,6 @@
 # 하루(HARU) 로컬 API — 계약 문서
 
-- 기준: 2026-12-05, 서버 `server/app.py` (**v0.2.0** — ①승인 만료 검사를 fail-closed로(NULL·손상 = 만료) ②`/run`의 `expectedActionHash` 명시 대조 ③A-11 증거는 원문 없이 최소 메타데이터만(`evidence`, API 비노출) ④제품 기본값 local-only: 외부 provider 직접 선택은 400 `external_not_allowed`, `auto`는 항상 로컬, 폴백 없음. v0.1.9의 `/v1` 대화방 id 계약·실패 `errorCode`는 그대로)
+- 기준: 2026-12-05, 서버 `server/app.py` (**v0.4.2** — ①스트리밍은 완료 신호(`done: true`·`[DONE]`)를 실제로 받았을 때만 완료, 없이 끝나면 `502 code=stream_ended_before_done`이고 부분 응답을 저장하지 않는다 ②워커의 실패 경로도 취소를 본다 — 취소가 먼저 접수됐으면 `cancelled`/`timed_out_after_cancel`로 마감 ③로컬 모델 오류에 `local_model_unreachable`·`model_not_installed` 코드. v0.2.0의 승인 만료 fail-closed·`expectedActionHash`·증거 메타·local-only 정책은 그대로)
 - 전송: JSON(UTF-8). 모든 응답은 `Cache-Control: no-store`.
 - 서버 DB가 유일한 원본이고, 클라이언트(localStorage)는 캐시다.
 - 이 문서에 없는 경로는 404 `{"error": "없는 API 경로입니다."}`.
@@ -43,7 +43,7 @@ X-Haru-Token: <token>
 
 ```json
 {
-  "ok": true, "app": "haru", "version": "0.4.0",
+  "ok": true, "app": "haru", "version": "0.4.2",
   "time": "2026-12-05T08:02:35+00:00",
   "providers": {
     "gemini": false, "groq": false, "openrouter": false,
@@ -103,6 +103,8 @@ DB를 읽지 못하면 `500` + `{"error": "..."}` (성공으로 넘기지 않는
 - `message` 필수(최대 4000자).
 - `conversationId`를 안 보내면 서버가 `conv_<16hex>`를 만들어 응답에 돌려준다.
 - `history`를 안 보내면 서버가 그 `conversationId`의 최근 메시지 20건을 DB에서 읽어 쓴다.
+  **한계(v0.4.2)**: 4,000자·20건은 글자·개수 상한일 뿐 **토큰 상한이 아니다**. 모델별 컨텍스트 창을
+  계산하지 않으므로 긴 이력은 제공자가 거절할 수 있고, 그 오류는 그대로 전달된다(`502` + 제공자 사유). 근거: docs/DECISIONS.md 40.
 - `memory`는 사용자가 직접 넣은 기억으로 보고 승인된 것으로 취급한다.
 - `provider`: `""`(자동=로컬), `ollama`, `gemini`, `groq`, `openrouter`, `openai_compatible`(연구용).
 
@@ -389,6 +391,7 @@ pending_approval ──▶ running ──▶ done
 | `approval_expired` | 승인 유효 시간이 지나 워커가 집기 전에 실행 자격을 잃음(모델 미호출) | 이 작업은 아니다 | 승인 유효 시간이 지나 실행하지 않았다 · 새로 실행 전에 확인 · 자동 재실행 안 함 |
 | `cancelled` | 사용자가 실행 전에 취소(승인 대기 중 또는 **슬롯을 기다리는 중**, v0.4.1) | 아니다 | 사용자가 실행 전에 취소했어요 / 실행 전에 취소되어 모델을 호출하지 않았어요 |
 | `provider_timeout` | 응답 대기 시간이 끝나 실패로 표시(v0.3.0). daemon 스레드 `join`만 끝난 것 | **알 수 없다** — 모델 호출이 계속됐을 수 있다(작업 객체 `sideEffectUnknown: true`, v0.4.0) | `응답 대기가 끝났을 뿐 모델 호출이 실제로 중단됐다고 보장할 수 없습니다. 자동 재실행하지 않았습니다` |
+| `timed_out_after_cancel` | **취소가 먼저 접수된 뒤** 응답 대기 상한이 지나 마감(v0.4.2). 종료 사유는 취소다(타임아웃 문구가 취소를 덮지 않는다) | 결과는 반영하지 않았다. 단 모델 호출은 계속됐을 수 있다(`sideEffectUnknown: true`, evidence에 `timedOutAt`·`status: cancelled`) | 실행 중 취소가 접수된 뒤 응답 대기 시간이 끝나 마감했다 · 결과는 반영하지 않았다 · 자동 재실행 안 함 |
 | `slot_timeout` | 앞선 모델 호출이 끝나지 않아 동시 호출 슬롯을 기다리다 상한(`HARU_SLOT_WAIT`, 기본 300초)을 넘겼다(v0.4.0) | 아니다(모델 미호출) | 동시 호출 상한이 비지 않아 실행하지 않았다 · 모델 미호출 · 자동 재실행 안 함 |
 | `evidence_write_failed` | 호출 **전** 실행 기록(증거)을 남기지 못해 모델을 부르지 않았다(v0.3.0, fail-closed). v0.4.1부터 **조건부 UPDATE가 0행**(상태·회차 변경)도 같은 코드·미호출 | 아니다(호출 안 함) | 기록 없는 실행은 확인할 수 없어 실행하지 않았다 · DB 상태 확인 뒤 다시 실행 |
 | `evidence_incomplete` | 호출 **뒤** 증거 갱신 실패. `state`는 `done`이고 `result`는 남아 있다(v0.3.0) | 결과는 반영됐다(성공) | 관측 기록만 불완전 — 결과는 그대로 쓴다 |
@@ -423,6 +426,7 @@ pending_approval ──▶ running ──▶ done
   `state=failed`, `errorCode=provider_timeout`, `result=NULL`, `evidence.status=started` + `evidence.timedOutAt`으로 남기고,
   문구에 `응답 대기가 끝났을 뿐 모델 호출이 실제로 중단됐다고 보장할 수 없습니다. 자동 재실행하지 않았습니다`를 넣는다.
   "작업을 중단했다"고 적으면 거짓이다.
+  - **취소가 먼저 접수됐다면 취소 사유로 마감한다**(v0.4.2): 마지막 취소 확인 뒤·저장 전에 취소가 들어온 경우에는 `errorCode=timed_out_after_cancel`(문구는 취소를 말하고 타임아웃 사실을 덧붙인다)로 남기고, evidence에는 `timedOutAt`(대기 포기 시각)과 `status: cancelled`가 함께 남는다 — 취소도 타임아웃도 사후에 보인다. `sideEffectUnknown`은 여전히 `true`다.
 - **동시 호출 상한은 1이고, 슬롯은 실제 호출이 끝날 때까지 잡혀 있다**(v0.4.0): 워커는 한 번에 작업 1건을 처리하고, 모델 호출은 `worker.MAX_CONCURRENT_CALLS = 1` 세마포어로 시작을 직렬화한다. 슬롯은 **실제 호출 스레드가 끝날 때** 반납된다 — 타임아웃으로 응답 대기를 포기한 호출이 계속 도는 중이면 다음 작업은 슬롯이 빌 때까지 기다린다(v0.3.0은 바로 놓아서 실제 호출 위에 다음 호출이 올라갔다).
   - 교착 방지 두 겹: ①모든 provider 호출에는 유한한 소켓 타임아웃이 걸린다(`HARU_PROVIDER_TIMEOUT`으로 덮기 가능, 기본 호출별 30~180초) — 응답 없는 hang이 스레드를 영원히 남기지 않는다 ②슬롯 대기에도 상한(`HARU_SLOT_WAIT`, 기본 300초)을 두고 넘기면 `failed` + `errorCode=slot_timeout`(모델 미호출)으로 끝낸다.
   - 관측: `/api/health`의 `worker.callsInFlight`(진행 중 호출)·`worker.slotsHeld`(잡힌 슬롯)·`worker.jobsWaitingSlot`(기다리는 작업). 로그에도 타임아웃 시 `callsInFlight`/`slotsHeld`를 남긴다.
@@ -460,7 +464,7 @@ pending_approval ──▶ running ──▶ done
 | `status` | `started`(호출 시작, 응답 없음 — 오류·타임아웃·중단) · `returned`(응답 받음) · `cancelled`(응답을 받았지만 결과를 버림) |
 | `provider`·`model` | 실제로 부른 제공자·모델(응답을 받으면 응답의 값, 시작 시점에는 요청 값, `auto`면 `auto`) |
 | `startedAt`·`returnedAt`·`cancelledAt` | 호출 시작·응답 도착·취소 확인 시각(UTC ISO, 없으면 `null`) |
-| `timedOutAt` | 응답 대기를 포기한 시각(v0.3.0). 값이 있으면 `status`는 `started` 그대로다 — **호출이 중단됐다는 뜻이 아니다** |
+| `timedOutAt` | 응답 대기를 포기한 시각(v0.3.0). 값이 있으면 `status`는 `started` 그대로다 — **호출이 중단됐다는 뜻이 아니다**. 취소 뒤 타임아웃(`timed_out_after_cancel`, v0.4.2)이면 `status: cancelled`와 함께 남는다 |
 | `lateResultAt` | 타임아웃으로 포기한 호출이 **나중에** 결과를 낸 시각(v0.4.0). 결과는 `result`에 넣지 않는다 |
 | `lateResponseChars`·`lateResponseHmac` | 늦은 응답의 길이·키드 HMAC(원문 없음) |
 | `requestChars` | 모델에 보낸 프롬프트(system+messages) 글자수 |
@@ -495,8 +499,10 @@ POST /api/jobs/{id}/cancel  (state='running')
 | 클레임 직후·provider 호출 전(context 조립 뒤 다시 확인) | provider를 **호출하지 않음**, `failed` | `실행 전에 취소되어 모델을 호출하지 않았어요.` |
 | **동시 호출 슬롯을 잡은 직후**(v0.4.1 — `HARU_SLOT_WAIT`까지 기다리는 동안 들어온 취소) | provider를 **호출하지 않음**, `failed` | `실행 전에 취소되어 모델을 호출하지 않았어요.` |
 | provider 호출이 끝난 뒤(응답을 받은 뒤) | 응답을 **저장하지 않음**(`result` NULL), `failed` | `실행 중 취소되었어요. 모델 호출은 이미 끝났고, 결과는 반영하지 않았습니다.` |
+| **실패로 마감하기 직전**(v0.4.2 — 마지막 취소 확인 뒤에 취소가 들어온 경우) | 실패 사유 대신 **취소 사유로** `failed`. 타임아웃이었으면 `errorCode=timed_out_after_cancel` + evidence에 `timedOutAt` | `실행 중 취소되었어요. …` 또는 `실행 중 취소가 접수된 뒤에 응답 대기 시간이 끝나 …` |
 
-- 취소로 끝난 작업의 `errorCode`는 `cancelled`다(재시작 복구로 정리된 취소는 `recovery_cancelled`).
+- 취소로 끝난 작업의 `errorCode`는 `cancelled`다(재시작 복구로 정리된 취소는 `recovery_cancelled`, 취소 뒤 타임아웃은 `timed_out_after_cancel`).
+- **실패 경로도 취소를 본다**(v0.4.2): 실패(`failed`)로 쓰는 UPDATE의 WHERE에도 `cancel_requested_at IS NULL`을 걸고, 0행이면 취소가 접수된 것으로 보고 같은 문장을 취소 조건(`cancel_requested_at IS NOT NULL`)으로 다시 실행한다. 사용자가 먼저 취소한 작업이 "시간 초과"·"제공자 오류"로 마감되어 취소가 묻히지 않게 한다. 실행 전 취소 문구(`실행 전에 취소되어 모델을 호출하지 않았어요.`)는 그대로 유지된다.
 
 - 두 경우 모두 `finished_at`을 남기고 `state='failed'`, `result=NULL`이다. **새 state는 만들지 않는다.**
 - 결과 저장도 원자적이다. `done`으로 쓰는 UPDATE의 WHERE에 `cancel_requested_at IS NULL`을 걸어, 확인과 저장 사이의 짧은 틈에 취소가 들어와도 `done`으로 저장되지 않는다(그때는 같은 취소 문구로 `failed`).
@@ -584,6 +590,16 @@ POST /api/jobs/{id}/cancel  (state='running')
 | 상태 | `/api/health`의 `policy.localEndpointOk`(bool)와 `policy.localEndpointIssues`(사람이 읽는 문제 목록) |
 
 - `/api/chat`이 이 거절을 내면 응답 `code`가 `local_endpoint_not_loopback`이다(다른 제공자로 대체하지 않는다).
+
+#### 로컬 모델 오류 코드 (v0.4.2)
+
+| 상황 | 상태 | `code` (응답 본문 또는 오류 프레임) | 문구의 핵심 |
+|---|---|---|---|
+| ollama 데몬이 꺼져 있다(loopback 포트에 연결 실패) | `503` | `local_model_unreachable` | 로컬 모델에 연결하지 못했어요 · ollama가 켜져 있는지 확인 |
+| 데몬은 살아 있지만 그 모델이 없다(`/api/chat` 404) | `503` | `model_not_installed` | 로컬에 '<모델>' 모델이 없어요 · `ollama pull <모델>` |
+
+- 둘 다 **다른 제공자로 대체하지 않는다**(자동 폴백 없음). `/v1`은 OpenAI 오류 모델을 유지하므로 같은 상황에 `503 model_unavailable`을 낸다.
+- 둘을 나누는 이유: 앱이 할 일이 다르다 — 전자는 "ollama를 켜라", 후자는 "모델을 받아라".
 - 허용 목록은 개발·검수에서 다른 기기의 로컬 모델을 부를 때만 쓴다(`HARU_LOCAL_ENDPOINTS=192.168.0.10`). 제품 기본값은 비어 있다(loopback만).
 
 #### 프록시·리다이렉트 차단 (v0.4.0, 세 AI 검토 공통 지적)
@@ -689,7 +705,7 @@ HARU_ENABLE_RESEARCH=1 python3 server/app.py       # 그리고 앱 설정에서 
 - `stream`: `true`면 SSE, `false`/생략이면 JSON 한 번.
 - `user`: 받기만 하고 무시한다. 방 id를 정하지 않는다(사람 식별자라 그 사람의 모든 대화가 한 방에 붙는다 — 아래 "대화방").
 - `temperature`·`max_tokens`·`stream_options` 같은 나머지 필드는 받기만 하고 무시한다(모델 호출 값은 서버가 정한다).
-- 메시지 상한 4,000자.
+- 메시지 상한 4,000자. 이 상한과 이력 20건은 **글자·개수** 상한이고 토큰 상한이 아니다(docs/DECISIONS.md 40) — 컨텍스트를 넘기면 제공자 오류를 그대로 돌려준다.
 
 ### 대화방 — id는 서버가 발급하고, 클라이언트가 되보낸다
 
@@ -788,8 +804,14 @@ data: [DONE]
 
 - ollama는 NDJSON 조각을, groq/openrouter는 OpenAI SSE를 그대로 흘린다(토큰이 생기는 대로).
   gemini·연구용 모델은 형식이 달라 한 번에 받아 한 덩어리로 흘린다(계약은 같다).
-- 모델이 없으면 **헤더를 보내기 전에** 503으로 끝난다. 스트림이 시작된 뒤의 오류는
-  `data: {"error": {...}}` 프레임으로 알리고 `[DONE]`으로 닫는다.
+- **완료는 완료 신호를 받았을 때만**(v0.4.2, fail-closed): ollama는 `"done": true`, groq/openrouter는
+  `data: [DONE]`이 실제로 와야 완료다. 연결이 끊겨 그 신호 없이 스트림이 끝나면 `502 code=stream_ended_before_done`으로
+  실패하고, **그때까지 온 부분 응답을 정상 결과로 저장하지 않는다**(오류 프레임의 조각 수·길이로만 남는다).
+  완료 신호 뒤에 오는 데이터는 무시한다(그 시점에 읽기를 멈춘다).
+- 모델이 없으면 **헤더를 보내기 전에** 503으로 끝난다(`code=model_unavailable`, 미설치 모델이면 `model_not_installed`).
+  스트림이 시작된 뒤의 오류는 `data: {"error": {...}}` 프레임으로 알리고 `[DONE]`으로 닫는다.
+  이때 오류 프레임의 `code`는 서버가 아는 더 구체적인 이름(예: `stream_ended_before_done`)이고,
+  **정상 종료를 뜻하는 `finish_reason: "stop"` 청크는 보내지 않는다** — 잘린 답을 완료처럼 보이게 하지 않는다.
 - 클라이언트가 끊으면 조용히 끝낸다(로그에 예외를 남기지 않는다 — `BrokenPipeError`/`ConnectionResetError`를
   모델 오류로 오인하지 않는다). 이력 저장은 **생성이 끝났는가**로 갈린다:
   생성 도중에 끊긴 턴은 이력에 남기지 않고, 마지막 `[DONE]`을 쓰다 끊겨도 이미 생성이 끝난 턴은 저장한다(저장을 마지막 쓰기보다 먼저 한다).
@@ -811,7 +833,8 @@ data: [DONE]
 | `X-Haru-Conversation` 헤더가 `^[A-Za-z0-9_-]{1,64}$`가 아님 | 400 | `invalid_conversation_id` (`param: X-Haru-Conversation`) |
 | 모르는 model | 404 | `model_not_found` |
 | 외부 제공자를 직접 골랐는데 `HARU_ALLOW_EXTERNAL`이 꺼짐 | 403 | `policy_blocked` |
-| 모델이 없음(ollama 꺼짐·모델 미설치) | 503 | `model_unavailable` |
+| 모델이 없음(ollama 꺼짐·모델 미설치) | 503 | `model_unavailable` (`/api/chat`은 `local_model_unreachable`·`model_not_installed`로 더 구체적으로, v0.4.2) |
+| 스트림이 완료 신호 없이 끝남 | 200(SSE) + `{"error": {...}}` 프레임 | `stream_ended_before_done` — `finish_reason=stop` 없음, 이력 미저장 |
 | `/v1/*`에 없는 경로 | 404 | `not_found` |
 
 ## 8. 클라이언트(닷)에게 필요한 변경

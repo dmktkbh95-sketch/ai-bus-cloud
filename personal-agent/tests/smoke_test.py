@@ -9,6 +9,7 @@
 
 import json
 import hashlib
+import http.client
 import io
 import os
 import re
@@ -4612,6 +4613,301 @@ def main():
         check('P2-7 loopback 주소는 프록시를 무시하는 로컬 opener로만 읽는다(urlopen 미사용)',
               isinstance(p27_tags, dict) and p27_local_calls == ['opener'],
               '%s %s' % (str(p27_tags)[:80], p27_local_calls))
+
+        # ----------------------------------------------------------------
+        print('34) 스트리밍 완료 신호 fail-closed · 실패 경로의 취소 우선(v0.4.2)')
+
+        def conv_message_count(conv_id):
+            with app.connect() as con:
+                return con.execute('SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ?',
+                                   (conv_id,)).fetchone()['n']
+
+        def v1_stream(text, conv_id=None):
+            headers = {'X-Haru-Conversation': conv_id} if conv_id else None
+            return request_full(v2_base, V1_CHAT, 'POST',
+                                {'model': 'ollama', 'messages': [{'role': 'user', 'content': text}],
+                                 'stream': True}, headers=headers)
+
+        def sse_split(raw):
+            text = raw.decode('utf-8')
+            frames = [line[5:].strip() for line in text.splitlines() if line.startswith('data:')]
+            parsed = []
+            for item in frames:
+                if not item or item == '[DONE]':
+                    continue
+                try:
+                    parsed.append(json.loads(item))
+                except ValueError:
+                    continue
+            return frames, parsed
+
+        class FakeStream:
+            """_open_stream 대체 — 정해진 줄을 내보내고 닫힌다(네트워크 없음).
+
+            fail_after=N이면 N번째 줄을 읽기 전에 IncompleteRead를 올린다 = 중간에 끊긴 연결.
+            """
+
+            def __init__(self, lines, fail_after=None):
+                self.lines = list(lines)
+                self.fail_after = fail_after
+                self.consumed = 0
+                self.closed = False
+
+            def __iter__(self):
+                for index, line in enumerate(self.lines):
+                    if self.fail_after is not None and index >= self.fail_after:
+                        raise http.client.IncompleteRead(b'', None)
+                    self.consumed += 1
+                    yield line
+
+            def close(self):
+                self.closed = True
+
+        def ndjson(frames):
+            return [json.dumps(frame, ensure_ascii=False).encode('utf-8') + b'\n' for frame in frames]
+
+        real_open_stream = providers._open_stream
+        try:
+            # ① 완료 신호(done:true)가 있으면 정상 완료 — stop 1회 + [DONE] + 이력 저장.
+            ok_stream = FakeStream(ndjson([
+                {'message': {'role': 'assistant', 'content': '첫 '}, 'done': False},
+                {'message': {'role': 'assistant', 'content': '조각'}, 'done': False},
+                {'message': {'role': 'assistant', 'content': ''}, 'done': True,
+                 'eval_count': 2, 'prompt_eval_count': 3},
+            ]))
+            providers._open_stream = lambda *a, **k: ok_stream
+            before_ok = app.db_summary()['messages']
+            status, headers_out, raw = v1_stream('v042 완료 신호 확인', 'conv_v042_ok')
+            frames, parsed = sse_split(raw)
+            stops = [c for c in parsed
+                     if (((c.get('choices') or [{}])[0] or {}).get('finish_reason') == 'stop')]
+            joined = ''.join((((c.get('choices') or [{}])[0] or {}).get('delta') or {}).get('content') or ''
+                             for c in parsed)
+            check('P0-1 ① 완료 신호가 있으면 정상 완료(finish_reason=stop 1회 · [DONE])',
+                  status == 200 and len(stops) == 1 and frames and frames[-1] == '[DONE]',
+                  '%s %s %s' % (status, len(stops), frames[-2:]))
+            check('P0-1 ① 정상 스트리밍 턴은 이력에 2건 저장되고 문장이 온전하다',
+                  app.db_summary()['messages'] == before_ok + 2 and joined == '첫 조각',
+                  '%s %s' % (app.db_summary()['messages'] - before_ok, joined))
+
+            # ② 청크 2개 뒤 연결 종료(done 없음) → 실패 + 어시스턴트 완료 메시지 0건.
+            cut_stream = FakeStream(ndjson([
+                {'message': {'role': 'assistant', 'content': '잘린 '}, 'done': False},
+                {'message': {'role': 'assistant', 'content': '답'}, 'done': False},
+            ]))
+            providers._open_stream = lambda *a, **k: cut_stream
+            before_cut = app.db_summary()['messages']
+            status, headers_out, raw = v1_stream('v042 중간 끊김', 'conv_v042_cut')
+            frames, parsed = sse_split(raw)
+            errors = [c.get('error') for c in parsed if isinstance(c.get('error'), dict)]
+            stops_cut = [c for c in parsed
+                         if (((c.get('choices') or [{}])[0] or {}).get('finish_reason') == 'stop')]
+            check('P0-1 ② 완료 신호 없이 끝난 스트림은 실패(오류 프레임 code=stream_ended_before_done)',
+                  status == 200 and len(errors) == 1
+                  and errors[0].get('code') == providers.STREAM_INCOMPLETE_CODE,
+                  '%s %s' % (status, str(errors)[:200]))
+            check('P0-1 ② 그 스트림은 정상 완료(finish_reason=stop)를 보내지 않는다',
+                  stops_cut == [], str(stops_cut)[:160])
+            check('P0-1 ② 끊긴 턴은 이력에 남지 않는다(어시스턴트 완료 메시지 0건)',
+                  app.db_summary()['messages'] == before_cut and conv_message_count('conv_v042_cut') == 0,
+                  '%s %s' % (app.db_summary()['messages'] - before_cut,
+                              conv_message_count('conv_v042_cut')))
+            check('P0-1 ② 오류에는 부분 조각 수·길이만 남는다(부분 원문은 문구에 없다)',
+                  bool(errors) and '잘린' not in (errors[0].get('message') or '')
+                  and '(2조각' in (errors[0].get('message') or ''), str(errors)[:200])
+
+            # ③ 완료 신호 뒤에 더 오는 데이터는 무시한다(그 시점에 읽기를 멈춘다).
+            extra_stream = FakeStream(ndjson([
+                {'message': {'role': 'assistant', 'content': '끝난 '}, 'done': False},
+                {'message': {'role': 'assistant', 'content': '답'}, 'done': False},
+                {'message': {'role': 'assistant', 'content': ''}, 'done': True,
+                 'eval_count': 1, 'prompt_eval_count': 1},
+                {'message': {'role': 'assistant', 'content': '이건 무시되어야 함'}, 'done': False},
+            ]))
+            providers._open_stream = lambda *a, **k: extra_stream
+            status, headers_out, raw = v1_stream('v042 완료 뒤 추가', 'conv_v042_extra')
+            frames, parsed = sse_split(raw)
+            joined_extra = ''.join((((c.get('choices') or [{}])[0] or {}).get('delta') or {}).get('content') or ''
+                                   for c in parsed)
+            with app.connect() as con:
+                stored_extra = [r['content'] for r in con.execute(
+                    'SELECT content FROM messages WHERE conversation_id = ? ORDER BY id',
+                    ('conv_v042_extra',))]
+            check('P0-1 ③ 완료 신호 뒤 데이터는 무시된다(조각도 이력도 늘지 않는다)',
+                  joined_extra == '끝난 답' and stored_extra == ['v042 완료 뒤 추가', '끝난 답']
+                  and extra_stream.consumed == 3,
+                  '%s %s %s' % (joined_extra, stored_extra, extra_stream.consumed))
+
+            # ④ 중간에 끊긴 연결(IncompleteRead)도 같은 실패로 본다(제너레이터 수준).
+            broken = FakeStream(ndjson([
+                {'message': {'role': 'assistant', 'content': '한 조각'}, 'done': False},
+                {'message': {'role': 'assistant', 'content': '두 번째'}, 'done': False},
+            ]), fail_after=1)
+            providers._open_stream = lambda *a, **k: broken
+            ctx_stub = {'system': 's', 'messages': [{'role': 'user', 'content': 'x'}], 'memories': [],
+                        'persona': {'id': 'default', 'version': 1}}
+            stream_events, read_error, read_unexpected = [], None, None
+            try:
+                for kind, data in providers.stream_chat(ctx_stub, provider='ollama'):
+                    stream_events.append(kind)
+            except providers.ProviderError as err:
+                read_error = err
+            except BaseException as err:   # noqa: BLE001 — 예상 밖 예외도 '실패'로 기록하고 계속한다
+                read_unexpected = '%s: %s' % (type(err).__name__, err)
+            check('P0-1 ④ 읽다 끊긴 연결도 stream_ended_before_done(부분 조각 수 기록)',
+                  read_error is not None and read_error.code == providers.STREAM_INCOMPLETE_CODE
+                  and getattr(read_error, 'partial_chunks', 0) == 1
+                  and 'done' not in stream_events,
+                  '%s %s %s' % (read_error, read_unexpected, stream_events))
+
+            # ⑤ OpenAI 호환 스트림도 [DONE]을 받았을 때만 완료.
+            os.environ['HARU_ALLOW_EXTERNAL'] = '1'
+            os.environ['GROQ_API_KEY'] = 'test-groq-key-not-real'
+            try:
+                providers._open_stream = lambda *a, **k: FakeStream([
+                    b'data: {"choices":[{"delta":{"content":"a"}}]}\n',
+                    b'data: {"choices":[{"delta":{"content":"b"}}]}\n',
+                ])
+                groq_events, groq_error = [], None
+                try:
+                    for kind, data in providers.stream_chat(ctx_stub, provider='groq'):
+                        groq_events.append(kind)
+                except providers.ProviderError as err:
+                    groq_error = err
+                check('P0-1 ⑤ OpenAI 호환 스트림도 [DONE] 없이 끝나면 stream_ended_before_done',
+                      groq_error is not None and groq_error.code == providers.STREAM_INCOMPLETE_CODE
+                      and getattr(groq_error, 'partial_chunks', 0) == 2 and 'done' not in groq_events,
+                      '%s %s' % (groq_error, groq_events))
+
+                providers._open_stream = lambda *a, **k: FakeStream([
+                    b'data: {"choices":[{"delta":{"content":"a"}}]}\n',
+                    b'data: [DONE]\n',
+                    b'data: {"choices":[{"delta":{"content":"\\uubb34\\uc2dc"}}]}\n',
+                ])
+                groq_ok = []
+                for kind, data in providers.stream_chat(ctx_stub, provider='groq'):
+                    groq_ok.append((kind, data))
+                pieces_ok = ''.join(data for kind, data in groq_ok if kind == 'delta')
+                check('P0-1 ⑤ [DONE]을 받으면 done 1회 · 뒤 데이터는 무시',
+                      [kind for kind, _ in groq_ok].count('done') == 1 and pieces_ok == 'a',
+                      '%s %s' % (pieces_ok, [kind for kind, _ in groq_ok]))
+            finally:
+                os.environ.pop('HARU_ALLOW_EXTERNAL', None)
+                os.environ.pop('GROQ_API_KEY', None)
+        finally:
+            providers._open_stream = real_open_stream
+
+        # ---- P0-2: 실패 경로도 취소를 본다 ----
+        def raw_job422(jid):
+            with app.connect() as con:
+                return con.execute(
+                    'SELECT state, error, error_code, result, evidence, cancel_requested_at '
+                    'FROM jobs WHERE id = ?', (jid,)).fetchone()
+
+        def running_job422(request_id, message):
+            with app.connect() as con:
+                created, _ = app.jobs.create(con, message=message, request_id=request_id)
+                _job, token, _hash = app.jobs.approve(con, created['id'], created['actionHash'])
+                app.jobs.run(con, created['id'], token)
+                return created['id']
+
+        def wait_calls_done(limit=5.0):
+            deadline = time.time() + limit
+            while time.time() < deadline:
+                stats = worker.call_stats()
+                if not stats['callsInFlight'] and not stats['slotsHeld']:
+                    return True
+                time.sleep(0.02)
+            return False
+
+        real_finish = worker._finish
+        cancel_hook = {'job_id': None}
+
+        def finish_with_cancel_in_window(job_id, attempt=None, result=None, error=None, code=None,
+                                         evidence=None):
+            """_finish 직전에 취소를 DB에 넣는다 — '마지막 취소 확인 뒤·마감 전' 창을 순서로 고정한다."""
+            if cancel_hook.get('job_id') == job_id:
+                cancel_hook['job_id'] = None
+                with app.connect() as con:
+                    con.execute(
+                        "UPDATE jobs SET cancel_requested_at = ? WHERE id = ? AND state = 'running'",
+                        (worker._now(), job_id))
+            return real_finish(job_id, attempt=attempt, result=result, error=error, code=code,
+                               evidence=evidence)
+
+        def slow_chat422(built, provider='', model='', **_kw):
+            time.sleep(1.0)
+            return {'reply': '늦게 온 답', 'provider': 'ollama', 'model': 'qwen2.5:7b-instruct'}
+
+        def failing_chat422(built, provider='', model='', **_kw):
+            raise providers.ProviderError('제공자가 응답하지 않았어요.', status=502)
+
+        worker._finish = finish_with_cancel_in_window
+        try:
+            # ① 취소가 접수된 뒤 타임아웃 — 취소 사유로 마감하되 타임아웃 시각은 남긴다.
+            slow_id = running_job422('v042-timeout-after-cancel', '타임아웃과 취소가 겹친 작업')
+            cancel_hook['job_id'] = slow_id
+            worker.process(slow_id, chat=slow_chat422, timeout=0.2)
+            row = raw_job422(slow_id)
+            evidence = json.loads(row['evidence'] or '{}')
+            check('P0-2 취소가 먼저 접수된 타임아웃은 취소로 마감한다(code=timed_out_after_cancel)',
+                  row['state'] == 'failed' and row['error_code'] == 'timed_out_after_cancel',
+                  '%s %s' % (row['state'], row['error_code']))
+            check('P0-2 그때도 타임아웃 시각은 증거에 함께 남는다(timedOutAt · status=cancelled)',
+                  bool(evidence.get('timedOutAt')) and evidence.get('status') == 'cancelled',
+                  str(evidence)[:240])
+            check('P0-2 결과는 반영하지 않고, 문구는 취소와 타임아웃을 함께 말한다',
+                  row['result'] is None and '취소' in (row['error'] or '')
+                  and '응답 대기' in (row['error'] or '') and '반영하지 않았습니다' in (row['error'] or ''),
+                  str(row['error'])[:160])
+            with app.connect() as con:
+                check('P0-2 timed_out_after_cancel도 sideEffectUnknown=true(호출 지속 불확실)',
+                      app.jobs.get(con, slow_id)['sideEffectUnknown'] is True)
+            wait_calls_done(3.0)
+            time.sleep(0.3)   # 늦은 결과 기록(lateResultAt)이 끝날 시간을 준다
+
+            # ② 제공자 오류도 취소가 먼저 접수됐으면 취소 사유로 마감한다.
+            fail_id = running_job422('v042-error-after-cancel', '오류와 취소가 겹친 작업')
+            cancel_hook['job_id'] = fail_id
+            worker.process(fail_id, chat=failing_chat422, timeout=5)
+            row = raw_job422(fail_id)
+            check('P0-2 취소가 먼저 접수되면 제공자 오류도 취소로 마감(code=cancelled · 호출 뒤 취소 문구)',
+                  row['state'] == 'failed' and row['error_code'] == app.jobs.CANCEL_ERROR_CODE
+                  and row['error'] == app.jobs.CANCEL_AFTER_CALL_ERROR,
+                  '%s %s %s' % (row['state'], row['error_code'], str(row['error'])[:80]))
+            check('P0-2 취소로 마감된 실패에는 result가 없다', row['result'] is None, str(row['result']))
+
+            # ③ 회귀: 실행 전 취소는 그 문구 그대로(취소 뒤 문구로 덮지 않는다) · 모델 미호출.
+            early_id = running_job422('v042-cancel-before', '실행 전 취소')
+            with app.connect() as con:
+                con.execute('UPDATE jobs SET cancel_requested_at = ? WHERE id = ?',
+                            (worker._now(), early_id))
+            early_calls = []
+
+            def must_not_call422(built, provider='', model='', **_kw):
+                early_calls.append(1)
+                return {'reply': 'x', 'provider': 'ollama', 'model': 'm'}
+
+            worker.process(early_id, chat=must_not_call422, timeout=5)
+            row = raw_job422(early_id)
+            check('P0-2 (회귀) 실행 전 취소는 CANCEL_BEFORE_CALL_ERROR 그대로',
+                  row['error_code'] == app.jobs.CANCEL_ERROR_CODE
+                  and row['error'] == app.jobs.CANCEL_BEFORE_CALL_ERROR and early_calls == [],
+                  '%s %s' % (row['error'], early_calls))
+
+            # ④ 회귀: 취소가 없으면 실패 경로는 그대로(모델 오류 · code 없음).
+            plain_id = running_job422('v042-error-plain', '취소 없는 모델 오류')
+            worker.process(plain_id, chat=failing_chat422, timeout=5)
+            row = raw_job422(plain_id)
+            check('P0-2 (회귀) 취소가 없으면 실패 경로·code는 그대로',
+                  row['state'] == 'failed' and '모델 호출이 실패' in (row['error'] or '')
+                  and row['error_code'] is None and row['cancel_requested_at'] is None,
+                  '%s %s' % (row['state'], row['error_code']))
+        finally:
+            worker._finish = real_finish
+            with app.connect() as con:
+                con.execute("DELETE FROM jobs WHERE request_id LIKE 'v042-%'")
+                con.commit()
 
     finally:
         v2_server.shutdown()

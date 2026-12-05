@@ -26,6 +26,7 @@
   받아 제공자별 요청 본문으로 옮기기만 한다(제공자마다 프롬프트가 달라지지 않게).
 """
 
+import http.client
 import json
 import os
 import urllib.error
@@ -188,6 +189,20 @@ LOCAL_REDIRECT_MESSAGE = (
 DEFAULT_HTTP_TIMEOUT = 60.0
 MIN_HTTP_TIMEOUT = 1.0
 MAX_HTTP_TIMEOUT = 600.0
+
+# ---- 스트리밍 완료 신호 fail-closed(v0.4.2) ----------------------------------
+# NDJSON의 `"done": true`(ollama)와 `data: [DONE]`(OpenAI 호환)만이 "생성이 끝났다"는 증거다.
+# 연결이 끊겨 스트림이 그냥 끝나면 그때까지 온 조각은 **부분 응답**이고 정상 결과가 아니다.
+# 부분 조각을 성공으로 내보내면 사용자는 잘린 답을 완성된 답으로 읽고, 그 턴이 이력에 남는다.
+STREAM_INCOMPLETE_CODE = 'stream_ended_before_done'
+STREAM_INCOMPLETE_MESSAGE = (
+    '모델의 스트리밍 응답이 완료 신호(done) 없이 끝났어요. '
+    '끊긴 데까지 온 부분(%d조각·%d자)은 정상 결과로 저장하지 않았습니다. 다시 시도해 주세요.'
+)
+
+# 로컬 모델을 부를 수 없을 때의 코드 — "데몬이 꺼짐"과 "모델 미설치"를 앱이 구분할 수 있게 한다.
+LOCAL_UNREACHABLE_CODE = 'local_model_unreachable'
+MODEL_NOT_INSTALLED_CODE = 'model_not_installed'
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -465,7 +480,7 @@ def choose(user_provider='', user_model=''):
         '로컬 모델(ollama)에 연결하지 못했어요. ollama가 켜져 있는지 확인해 주세요: %s\n'
         '(자동 선택은 로컬만 씁니다. 외부 무료 API는 설정에서 그 제공자를 직접 고를 때만 씁니다 — '
         '개발·검수용 HARU_ALLOW_EXTERNAL=1 필요)' % ollama_host(),
-        status=503,
+        status=503, code=LOCAL_UNREACHABLE_CODE,
     )
 
 
@@ -644,12 +659,12 @@ def _ollama(model, payload):
             raise ProviderError(
                 '로컬 모델(ollama)에 연결하지 못했어요. ollama가 켜져 있는지 확인해 주세요: %s'
                 % ollama_host(),
-                status=503,
+                status=503, code=LOCAL_UNREACHABLE_CODE,
             )
         if '404' in message:
             raise ProviderError(
                 '로컬에 \'%s\' 모델이 없어요. ollama pull %s 로 받아 주세요.' % (model, model),
-                status=503,
+                status=503, code=MODEL_NOT_INSTALLED_CODE,
             )
         raise
 
@@ -712,6 +727,23 @@ def _research(model, payload):
     }
 
 
+def _stream_incomplete(partial, cause=None):
+    """완료 신호 없이 끝난 스트림의 오류. 부분 조각 수·길이는 증거(메타)로만 남긴다.
+
+    부분 응답 원문은 오류 문구에도 넣지 않는다 — 잘린 답을 사용자에게 완성처럼 보여 주지 않고,
+    원문 취급은 result에만 둔다는 규칙(evidence)을 지킨다.
+    """
+    chunks = int((partial or {}).get('chunks') or 0)
+    chars = int((partial or {}).get('chars') or 0)
+    error = ProviderError(STREAM_INCOMPLETE_MESSAGE % (chunks, chars), status=502,
+                          code=STREAM_INCOMPLETE_CODE)
+    error.partial_chunks = chunks
+    error.partial_chars = chars
+    if cause is not None:
+        error.stream_cause = '%s: %s' % (type(cause).__name__, str(cause)[:200])
+    return error
+
+
 def stream_chat(context, provider='', model=''):
     """대화 1회를 스트리밍으로. context는 context.build_context 결과.
 
@@ -724,6 +756,11 @@ def stream_chat(context, provider='', model=''):
     ollama(NDJSON)와 groq/openrouter(OpenAI SSE)는 실제 생성 조각을 그대로 흘리고,
     gemini·연구 모델은 형식이 달라 한 번에 받아 한 덩어리로 흘린다(계약은 같다).
     실패해도 다른 제공자로 폴백하지 않는다.
+
+    **완료는 완료 신호를 받았을 때만**(v0.4.2): `done: true` 또는 `data: [DONE]`을 실제로 받지 못한
+    스트림은 `ProviderError(502, code=stream_ended_before_done)`이다. 연결이 끊겨 그냥 끝난 부분
+    응답은 `done` 이벤트를 내보내지 않으므로 호출자는 그것을 성공으로 저장할 수 없다(fail-closed).
+    완료 신호 뒤에 더 오는 데이터는 무시한다(그 시점에 읽기를 멈춘다).
     """
     provider, model = choose(provider, model)
     payload = build_payload(provider, model, context)
@@ -739,16 +776,18 @@ def stream_chat(context, provider='', model=''):
                 raise ProviderError(
                     '로컬 모델(ollama)에 연결하지 못했어요. ollama가 켜져 있는지 확인해 주세요: %s'
                     % ollama_host(),
-                    status=503,
+                    status=503, code=LOCAL_UNREACHABLE_CODE,
                 )
             if '404' in message:
                 raise ProviderError(
                     "로컬에 '%s' 모델이 없어요. ollama pull %s 로 받아 주세요." % (model, model),
-                    status=503,
+                    status=503, code=MODEL_NOT_INSTALLED_CODE,
                 )
             raise
         yield ('meta', {'provider': provider, 'model': model, 'external': False})
         usage = {}
+        seen_done = False
+        partial = {'chunks': 0, 'chars': 0}
         try:
             for raw in res:
                 line = raw.decode('utf-8', 'replace').strip()
@@ -760,14 +799,24 @@ def stream_chat(context, provider='', model=''):
                     continue
                 piece = ((item.get('message') or {}).get('content') or '') if isinstance(item, dict) else ''
                 if piece:
+                    partial['chunks'] += 1
+                    partial['chars'] += len(piece)
                     yield ('delta', piece)
                 if isinstance(item, dict) and item.get('done'):
+                    # 완료 신호를 실제로 받았다 — 여기서 확정하고, 뒤에 오는 데이터는 읽지 않는다.
+                    seen_done = True
                     usage = {'input': item.get('prompt_eval_count'), 'output': item.get('eval_count')}
+                    break
+        except (OSError, http.client.HTTPException) as err:
+            # 중간에 끊긴 연결(IncompleteRead·reset·소켓 타임아웃)도 "완료 신호 없이 끝남"이다.
+            raise _stream_incomplete(partial, err)
         finally:
             try:
                 res.close()
             except Exception:
                 pass
+        if not seen_done:
+            raise _stream_incomplete(partial)
         yield ('done', {'usage': usage})
         return
 
@@ -788,6 +837,8 @@ def stream_chat(context, provider='', model=''):
         res = _open_stream(url, payload, headers)
         yield ('meta', {'provider': provider, 'model': model, 'external': True})
         usage = {}
+        seen_done = False
+        partial = {'chunks': 0, 'chars': 0}
         try:
             for raw in res:
                 line = raw.decode('utf-8', 'replace').strip()
@@ -795,6 +846,8 @@ def stream_chat(context, provider='', model=''):
                     continue
                 data = line[5:].strip()
                 if data == '[DONE]':
+                    # OpenAI 호환 스트림의 완료 신호 — 이때만 완료를 확정한다.
+                    seen_done = True
                     break
                 try:
                     item = json.loads(data)
@@ -806,15 +859,21 @@ def stream_chat(context, provider='', model=''):
                 delta = (choices[0].get('delta') or {}) if choices else {}
                 piece = delta.get('content') if isinstance(delta, dict) else ''
                 if isinstance(piece, str) and piece:
+                    partial['chunks'] += 1
+                    partial['chars'] += len(piece)
                     yield ('delta', piece)
                 if isinstance(item.get('usage'), dict):
                     usage = {'input': item['usage'].get('prompt_tokens'),
                              'output': item['usage'].get('completion_tokens')}
+        except (OSError, http.client.HTTPException) as err:
+            raise _stream_incomplete(partial, err)
         finally:
             try:
                 res.close()
             except Exception:
                 pass
+        if not seen_done:
+            raise _stream_incomplete(partial)
         yield ('done', {'usage': usage})
         return
 

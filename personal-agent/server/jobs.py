@@ -78,6 +78,7 @@ DB 연결은 호출자가 넘긴다(app.py의 connect()). 화면은 닷 담당�
     approval_expired         승인 유효 시간이 지나 워커가 집기 전에 실행 자격을 잃었다(모델 미호출).
     cancelled                사용자가 취소(실행 전).
     provider_timeout         응답 대기가 끝났을 뿐, 모델 호출이 중단됐다고 보장할 수 없다(자동 재실행 없음).
+    timed_out_after_cancel   취소가 접수된 뒤에 응답 대기가 끝나 마감(결과는 반영 안 함, 타임아웃 사실은 남김).
     evidence_write_failed    호출 전 증거 기록 실패 — 모델을 부르지 않았다(fail-closed).
     evidence_incomplete      호출 뒤 증거 갱신 실패 — 결과는 남기고 표시만 했다(done + code).
     orphan_running_no_approval  승인을 소비하지 않은 running 행을 워커가 정리했다(모델 미호출).
@@ -182,6 +183,16 @@ INVALIDATION_REASONS = {
 # **모델 호출이 실제로 중단됐다고 보장할 수 없다** — "작업 중단"이라고 적으면 거짓이다.
 PROVIDER_TIMEOUT_CODE = 'provider_timeout'
 PROVIDER_TIMEOUT_TEXT = '응답 대기가 끝났을 뿐 모델 호출이 실제로 중단됐다고 보장할 수 없습니다. 자동 재실행하지 않았습니다.'
+
+# 실행 중 취소가 접수된 뒤에 응답 대기 상한이 지나 마감된 작업(v0.4.2).
+# 취소가 먼저 접수됐으므로 종료 사유는 취소("결과를 반영하지 않았다")이고, 타임아웃이 있었다는 사실은
+# code로 구분해 남긴다(evidence.timedOutAt에도 그 시각이 남는다).
+TIMEOUT_AFTER_CANCEL_CODE = 'timed_out_after_cancel'
+TIMEOUT_AFTER_CANCEL_ERROR = (
+    '실행 중 취소가 접수된 뒤에 응답 대기 시간이 끝나 작업을 실패로 마감했어요. '
+    '결과는 반영하지 않았습니다. 다만 응답 대기가 끝났을 뿐 모델 호출이 실제로 중단됐다고 보장할 수 없으니, '
+    '새로 실행하기 전에 결과부터 확인해 주세요. 자동 재실행하지 않았습니다.'
+)
 
 
 # 타임아웃으로 끝난 작업을 같은 requestId로 다시 만들려 할 때(자동 재시도 금지).
@@ -428,8 +439,9 @@ def _row(row):
         'invalidatedAt': row['invalidated_at'] if 'invalidated_at' in keys else None,
         # 타임아웃(provider_timeout)은 "모델 호출이 중단됐다"고 보장할 수 없다 — 외부 부작용이
         # 실제로 일어났을 수 있다는 표시(v0.4.0). 자동 재실행 금지 규칙과 함께 본다.
+        # 취소 뒤에 타임아웃으로 마감된 작업(timed_out_after_cancel, v0.4.2)도 같은 불확실성을 안고 있다.
         'sideEffectUnknown': ((row['error_code'] if 'error_code' in keys else None)
-                              == PROVIDER_TIMEOUT_CODE),
+                              in (PROVIDER_TIMEOUT_CODE, TIMEOUT_AFTER_CANCEL_CODE)),
         'created_at': row['created_at'],
         'updated_at': row['updated_at'],
     }
@@ -486,6 +498,7 @@ def _existing_for_request(con, request_id, title_text, body, conversation_id):
 
     타임아웃(provider_timeout)으로 끝난 작업은 같은 requestId 재전송을 409로 거부한다(v0.3.0) —
     그 모델 호출이 실제로 계속됐을 수 있어 조용히 같은 작업을 돌려주면 "다시 실행됐다"로 읽힌다.
+    취소 뒤에 타임아웃으로 마감된 작업(timed_out_after_cancel, v0.4.2)도 같다.
     자동 재시도 금지: 새 실행은 새 requestId로만 연다.
     """
     if not request_id:
@@ -501,7 +514,7 @@ def _existing_for_request(con, request_id, title_text, body, conversation_id):
             status=409,
             code='request_conflict',
         )
-    if (row['error_code'] or '') == PROVIDER_TIMEOUT_CODE:
+    if (row['error_code'] or '') in (PROVIDER_TIMEOUT_CODE, TIMEOUT_AFTER_CANCEL_CODE):
         raise JobError(TIMEOUT_RETRY_ERROR, status=409, code=TIMEOUT_RETRY_CODE,
                        extra={'jobId': row['id']})
     job = _row(row)

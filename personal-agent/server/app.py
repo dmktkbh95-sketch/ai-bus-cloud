@@ -83,7 +83,7 @@ APP_DIR = ROOT.parent / 'app'
 SCHEMA_PATH = ROOT / 'schema.sql'
 DB_PATH = Path(os.environ.get('HARU_DB', str(ROOT / 'data' / 'app.db'))).resolve()
 
-VERSION = '0.4.1'
+VERSION = '0.4.2'
 MAX_BODY = 1_000_000
 MAX_MESSAGE = 4000
 MAX_CONVERSATION_ID = 64
@@ -1578,6 +1578,10 @@ class Handler(BaseHTTPRequestHandler):
         클라이언트가 끊으면(중지·앱 종료) 조용히 끝낸다. 이력 규칙은 **생성이 끝났는가**로 갈린다:
         생성 도중(BrokenPipeError 등) 끊긴 턴은 남기지 않고, 마지막 바이트에서 끊겨도
         이미 완성된 턴은 저장한다(save_turn을 마지막 쓰기보다 앞에 둔다).
+
+        완료는 `done` 이벤트를 실제로 받았을 때만 확정한다(v0.4.2). 스트림이 완료 신호 없이 끝나면
+        `providers.stream_chat`이 `ProviderError(code=stream_ended_before_done)`을 내고, 여기서는
+        오류 프레임만 보낸 뒤 `finish_reason=stop` 없이 닫는다 — 잘린 부분 응답을 정상 완료로 보이게 하지 않는다.
         """
         created = int(time.time())
         try:
@@ -1608,6 +1612,8 @@ class Handler(BaseHTTPRequestHandler):
         pieces = []
         usage = {}
         finished = False
+        # 스트림이 오류로 끝났는가(v0.4.2) — 오류 뒤에 정상 종료(finish_reason=stop)를 보내지 않는다.
+        failed = False
         base_chunk = {'id': chat_id, 'object': 'chat.completion.chunk',
                       'created': created, 'model': echo_model,
                       # 헤더를 벗겨 버리는 중계 프록시를 위해 모든 청크에도 같은 값을 싣는다.
@@ -1648,22 +1654,34 @@ class Handler(BaseHTTPRequestHandler):
                 # 바깥 핸들러로 넘긴다(이력도 남기지 않는다: 이 턴은 완성되지 않았다).
                 raise
             except providers.ProviderError as err:
-                sys.stderr.write('v1 스트리밍 오류: %s\n' % err)
+                failed = True
+                sys.stderr.write('v1 스트리밍 오류(%s): %s\n'
+                                 % (getattr(err, 'code', None) or '-', err))
                 self._sse({'error': {'message': str(err), 'type': 'server_error',
-                                     'code': v1_error_code(getattr(err, 'status', 502))}})
+                                     'code': getattr(err, 'code', None)
+                                             or v1_error_code(getattr(err, 'status', 502))}})
             except Exception as err:
                 # 제공자 응답을 읽다 생긴 예상 밖 오류 — 원문·키는 내보내지 않는다.
+                failed = True
                 sys.stderr.write('v1 스트리밍 예외: %r\n' % (err,))
                 self._sse({'error': {'message': '모델 응답을 처리하다 오류가 났어요.',
                                      'type': 'server_error', 'code': 'upstream_error'}})
             # 생성이 끝났으면 마지막 쓰기보다 먼저 저장한다 — 클라이언트가 마지막 바이트에서
             # 끊겨도(OSError) 이미 완성된 턴의 이력은 남는다.
             save_turn()
-            self._sse(dict(base_chunk, choices=[{'index': 0, 'delta': {}, 'finish_reason': 'stop'}],
-                           usage=v1_usage(usage)))
-            self.wfile.write(b'data: [DONE]\n\n')
-            self.wfile.flush()
-            self._log(200, sum(len(p) for p in pieces))
+            if failed:
+                # 생성이 끝나지 않았다 — `finish_reason=stop`을 보내지 않는다(v0.4.2).
+                # 마지막 프레임은 오류 프레임이고, 아래 [DONE]은 스트림을 닫는 표시일 뿐 "완료"가 아니다.
+                # (완료 턴은 finished 조건으로 이미 저장했거나 저장하지 않았다.)
+                self.wfile.write(b'data: [DONE]\n\n')
+                self.wfile.flush()
+                self._log(200, sum(len(p) for p in pieces))
+            else:
+                self._sse(dict(base_chunk, choices=[{'index': 0, 'delta': {}, 'finish_reason': 'stop'}],
+                               usage=v1_usage(usage)))
+                self.wfile.write(b'data: [DONE]\n\n')
+                self.wfile.flush()
+                self._log(200, sum(len(p) for p in pieces))
         except OSError:
             # 클라이언트가 끊었다 — 조용히 끝낸다(로그에 예외를 남기지 않는다).
             return
