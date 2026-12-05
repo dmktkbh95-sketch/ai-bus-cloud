@@ -32,7 +32,11 @@ queued job with a staged action, avoiding an unsafe migration of older SQLite
 `CHECK` constraints. Idempotency now rejects reuse of a `requestId` with
 changed message, conversation, title or payload.
 
-Verification: original 131 smoke checks, 6 new server tests (including live
+Runtime provider selection is local-only even when an old
+`HARU_ALLOW_EXTERNAL=1` variable and development API key are present. This
+does not modify the separate AI-BUS development review executors.
+
+Verification: 132 smoke checks, 6 new server tests (including live
 loopback HTTP, concurrency and restart), 21 client HTTP checks and 27 static
 frontend checks. Client runner selects a Node flag only on versions below 24.
 

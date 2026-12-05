@@ -1,12 +1,11 @@
 """모델 제공자 호출.
 
 - 기본은 로컬(Ollama)이다. API 키 없이 내 컴퓨터에서 모델이 돌면 대화가 된다.
-- 무료 티어 API(Gemini/Groq/OpenRouter)는 대체 경로로 남긴다.
+- 외부 제공자 구현은 이전 개발 코드로만 남아 있으며 런타임에서 선택할 수 없다.
 - 키는 환경변수에서만 읽고, 로그나 응답에 남기지 않는다.
 - 유료 제공자(OpenAI, Anthropic)는 의도적으로 호출 경로를 두지 않는다.
 - OpenRouter는 모델 이름이 ':free'로 끝나야만 호출한다.
-- 외부 API는 HARU_ALLOW_EXTERNAL=1이 명시될 때만 쓴다. 기본값(local)은 로컬 모델뿐이다.
-  키가 있다는 이유만으로 대화가 외부로 나가지 않게 하는 것이 이 파일의 기본 계약이다.
+- 이 앱의 런타임은 로컬 전용이다. 환경변수로 외부 API 호출을 켤 수 없다.
 - 이 파일은 context를 조립하지 않는다. context.py가 만든 {'system','messages','memories'}를
   받아 제공자별 요청 본문으로 옮기기만 한다(제공자마다 프롬프트가 달라지지 않게).
 """
@@ -76,10 +75,7 @@ SYSTEM_PROMPT = (
     "목록은 3개 이내로 짧게, 필요한 경우에만 단계를 나눈다."
 )
 
-EXTERNAL_BLOCKED_MESSAGE = (
-    '외부 AI 호출이 꺼져 있어요. 대화는 이 컴퓨터의 로컬 모델로만 나갑니다. '
-    '외부 무료 API를 쓰려면 서버 환경변수에 HARU_ALLOW_EXTERNAL=1을 넣고 다시 시작하세요.'
-)
+EXTERNAL_BLOCKED_MESSAGE = '이 앱의 대화는 로컬 모델만 사용합니다. 외부 AI API는 사용할 수 없습니다.'
 
 
 class ProviderError(Exception):
@@ -89,8 +85,8 @@ class ProviderError(Exception):
 
 
 def external_allowed():
-    """외부 AI API를 써도 되는지. 명시적으로 켜지 않으면 꺼진 상태다."""
-    return (os.environ.get('HARU_ALLOW_EXTERNAL') or '').strip().lower() in ('1', 'true', 'yes', 'on')
+    """Runtime is local-only. Development reviews use a separate executor."""
+    return False
 
 
 def research_enabled():
@@ -153,7 +149,7 @@ def key_for(provider):
 
 
 def available():
-    """지금 바로 쓸 수 있는 제공자. 외부는 허용된 경우에만 목록에 들어간다."""
+    """Runtime providers; never expose external development API routes."""
     names = []
     if ollama_status()['reachable']:
         names.append('ollama')
@@ -204,7 +200,7 @@ def _auto_ollama():
 def choose(user_provider='', user_model=''):
     """지정한 제공자가 있으면 그걸, 없으면 로컬만 고른다.
 
-    외부 API는 HARU_ALLOW_EXTERNAL=1이 있을 때만 후보가 된다(자동 선택·직접 지정 모두).
+    외부 API는 자동 선택과 직접 지정 모두 차단한다.
     """
     if user_provider == 'ollama':
         return 'ollama', ollama_model(user_model)
@@ -241,7 +237,7 @@ def choose(user_provider='', user_model=''):
         )
     raise ProviderError(
         '로컬 모델(ollama)에 연결하지 못했어요. ollama가 켜져 있는지 확인해 주세요: %s\n'
-        '(외부 무료 API를 함께 쓰려면 HARU_ALLOW_EXTERNAL=1)' % ollama_host(),
+        '로컬 모델을 시작하거나 설치해 주세요.' % ollama_host(),
         status=503,
     )
 

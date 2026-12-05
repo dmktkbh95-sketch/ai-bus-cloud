@@ -10,7 +10,7 @@
   - 바인딩은 127.0.0.1. 외부 인터페이스(HARU_HOST=0.0.0.0 등)는 HARU_TOKEN이 없으면 기동을 거부한다.
   - HARU_TOKEN이 있으면 모든 /api/* 요청에 Authorization: Bearer <token> 또는 X-Haru-Token 헤더가 필요하다.
   - CORS는 HARU_ORIGINS(쉼표 구분) + 동일 출처 + Capacitor 앱 오리진만 허용한다(전체 허용 없음).
-  - 외부 AI API는 HARU_ALLOW_EXTERNAL=1, 연구용 로컬 모델은 HARU_ENABLE_RESEARCH=1일 때만 호출된다.
+  - 외부 AI API는 런타임에서 항상 차단한다. 연구용 로컬 모델은 HARU_ENABLE_RESEARCH=1일 때만 명시 호출한다.
 
 계약(닷과 문서로 확정, docs/API.md)
   GET  /api/health

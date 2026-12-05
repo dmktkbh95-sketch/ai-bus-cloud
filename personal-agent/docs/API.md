@@ -91,7 +91,7 @@ DB를 읽지 못하면 `500` + `{"error": "..."}` (성공으로 넘기지 않는
 - `conversationId`를 안 보내면 서버가 `conv_<16hex>`를 만들어 응답에 돌려준다.
 - `history`를 안 보내면 서버가 그 `conversationId`의 최근 메시지 20건을 DB에서 읽어 쓴다.
 - `memory`는 사용자가 직접 넣은 기억으로 보고 승인된 것으로 취급한다.
-- `provider`: `""`(자동=로컬), `ollama`, `gemini`, `groq`, `openrouter`, `openai_compatible`(연구용).
+- `provider`: `""`(자동=로컬), `ollama`, `openai_compatible`(명시적 로컬 연구용). 외부 제공자 지정은 거부한다.
 
 응답 `200`:
 
@@ -189,7 +189,7 @@ queued ──▶ running ──▶ done
 | 제공자 | 조건 | 비고 |
 |---|---|---|
 | `ollama`(로컬) | 기본. 자동 선택의 첫 후보 | 키 불필요 |
-| `gemini`/`groq`/`openrouter` | `HARU_ALLOW_EXTERNAL=1` + 키 | 자동 선택에도 이 플래그가 필요. 없으면 직접 지정도 `403` |
+| `gemini`/`groq`/`openrouter` | 런타임에서 차단 | 예전 환경변수와 키가 있어도 선택·자동 폴백 불가 (`403`) |
 | `openai_compatible`(연구용) | `HARU_ENABLE_RESEARCH=1` + 명시 선택 | **자동 후보에 절대 없음** |
 
 유료 제공자(OpenAI·Anthropic·Azure)는 호출 경로 자체가 없다(400).
@@ -233,7 +233,7 @@ HARU_ENABLE_RESEARCH=1 python3 server/app.py       # 그리고 앱 설정에서 
 | `HARU_PORT` (예전 `PORT`) | `8000` | 포트 |
 | `HARU_TOKEN` | 없음 | 있으면 모든 `/api/*` 인증. 외부 바인딩 시 필수 |
 | `HARU_ORIGINS` | 없음 | 추가 CORS 허용 오리진(쉼표 구분) |
-| `HARU_ALLOW_EXTERNAL` | 꺼짐 | `1`이면 무료 외부 API 허용 |
+| `HARU_ALLOW_EXTERNAL` | 무시 | 과거 호환 변수이며 런타임 외부 호출을 켤 수 없음 |
 | `HARU_ENABLE_RESEARCH` | 꺼짐 | `1`이면 연구용 로컬 모델 허용 |
 | `HARU_DB` | `server/data/app.db` | SQLite 파일 경로 |
 | `OLLAMA_HOST` / `OLLAMA_MODEL` | `http://127.0.0.1:11434` / `qwen2.5:7b-instruct` | 로컬 모델 |
@@ -245,3 +245,21 @@ HARU_ENABLE_RESEARCH=1 python3 server/app.py       # 그리고 앱 설정에서 
 3. "하는 일" 탭을 `GET /api/jobs`로 읽고, 상태 변경은 `POST /api/jobs/{id}/state`로. 화면의 `waiting`은 서버의 `queued`에 대응.
 4. 기억 화면을 `/api/memories`(복수형)로 바꾸고 삭제는 `DELETE /api/memories/{id}`. 모델 제안 기억은 `consent: 0`으로 내려오니 "승인" UI가 필요.
 5. 앱의 `MODEL_CHOICES`에 연구용 모델을 넣을 경우 `provider: 'openai_compatible'`, `model: 'haru-tiny-ab-v02'`로 하고 "연구용 · 일반 대화 불가" 라벨을 붙일 것.
+
+## 8. 제안된 내부 일정 승인 API (별도 검토 브랜치)
+
+이 기능은 현재 정식 `personal-agent-v1`에 합쳐지지 않았다. 모델의 JSON을
+HTTP로 직접 승인 대기에 넣는 엔드포인트는 없다. 검증된 로컬 워커만
+`approvals.stage_action()`을 호출하며, 필요한 근거와 보정 정보가 없으면 중단한다.
+
+| 경로 | 조건과 반환 |
+|---|---|
+| `GET /api/jobs/{id}` | 승인 대기일 때 `state: pending_approval`, `summary`, `actionHash` 반환. 토큰·원문 인자는 반환하지 않음. |
+| `POST /api/jobs/{id}/approve` | `HARU_TOKEN` 인증 필수, `{"expectedActionHash":"64자리 hex"}`. 5분 유효 일회용 `approvalToken`을 이 응답에서만 반환. |
+| `POST /api/jobs/{id}/run` | `{"approvalToken":"..."}`. 동일 인증 사용자·작업·인자 해시·유효기간 확인 후 **HARU 내부 SQLite 일정**만 처리. 재사용·동시 실행 거부. |
+| `GET /api/schedules` | HARU 내부 일정만 반환하며 `scope: haru_local_only` 명시. 휴대전화/Google 캘린더와 동기화하지 않음. |
+
+내부 작업은 일정 등록/취소 두 가지뿐이다. 외부 발송·브라우저·셸은 승인
+후에도 이 API에서 실행할 수 없다. `/api/jobs/{id}/state`는 승인 대기
+작업을 `running`으로 바꿀 수 없다. 변경된 본문으로 같은 `requestId`를
+다시 보내면 409이며, 정확히 같은 요청만 기존 작업을 돌려준다.

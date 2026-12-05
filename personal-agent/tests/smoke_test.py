@@ -692,17 +692,24 @@ def main():
         providers.choose('gemini')
         check('외부 기본값 꺼짐 → 직접 지정도 거부', False)
     except providers.ProviderError as err:
-        check('외부 기본값 꺼짐 → 직접 지정도 거부', err.status == 403 and 'HARU_ALLOW_EXTERNAL' in str(err),
+        check('외부 기본값 꺼짐 → 직접 지정도 거부', err.status == 403 and '로컬' in str(err),
               str(err))
 
     os.environ['HARU_ALLOW_EXTERNAL'] = '1'
     os.environ['GEMINI_API_KEY'] = 'test-key-not-real'
     try:
-        check('HARU_ALLOW_EXTERNAL=1 → 외부 허용', providers.external_allowed() is True)
-        name, model = providers.choose('gemini')
-        check('허용 후 gemini 선택', name == 'gemini' and model in providers.FREE_MODELS['gemini'],
-              '%s %s' % (name, model))
-        check('available에 외부 포함', 'gemini' in providers.available(), str(providers.available()))
+        check('HARU_ALLOW_EXTERNAL=1도 외부 런타임 차단', providers.external_allowed() is False)
+        try:
+            providers.choose('gemini')
+            check('플래그와 키가 있어도 직접 지정 거부', False)
+        except providers.ProviderError as err:
+            check('플래그와 키가 있어도 직접 지정 거부', err.status == 403)
+        check('available에 외부 없음', 'gemini' not in providers.available(), str(providers.available()))
+        try:
+            providers.choose()
+            check('로컬 모델 실패 시 외부 자동 폴백 없음', False)
+        except providers.ProviderError as err:
+            check('로컬 모델 실패 시 외부 자동 폴백 없음', err.status == 503)
     finally:
         os.environ.pop('HARU_ALLOW_EXTERNAL', None)
         os.environ.pop('GEMINI_API_KEY', None)
