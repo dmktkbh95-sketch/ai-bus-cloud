@@ -21,7 +21,11 @@ jobs:
         working-directory: personal-agent/research/oss_tool_router
         run: python -B -m unittest -v test_oss_unified test_oss_batch test_oss_local_services
       - name: Install test-only document dependencies
-        run: python -m pip install pypdf==5.9.0 python-docx==1.2.0 openpyxl==3.1.5 python-pptx==1.0.2
+        run: python -m pip install pypdf==5.9.0 python-docx==1.2.0 openpyxl==3.1.5 python-pptx==1.0.2 rapidfuzz==3.14.1
       - name: Actual document upload extraction and ownership tests
         working-directory: personal-agent
         run: python -B tests/test_oss_documents.py
+
+      - name: Local runtime routing and approved memory tests
+        working-directory: personal-agent
+        run: python -B tests/test_oss_runtime.py
