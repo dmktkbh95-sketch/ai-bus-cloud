@@ -29,3 +29,22 @@ jobs:
           name: AI-BUS-verified-team-batch
           path: /tmp/aibus-team-batch/*.json
           retention-days: 7
+
+  haru-integration:
+    name: HARU chat, documents and approvals
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: personal-agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Document streaming and approval over HTTP
+        run: python -B tests/test_unified_candidate.py
+      - name: Chat and storage smoke tests
+        run: python -B tests/smoke_test.py
+      - name: Approval state and concurrency checks
+        run: python -B tests/test_gate_adversarial.py

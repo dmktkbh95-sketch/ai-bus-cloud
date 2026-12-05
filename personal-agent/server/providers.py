@@ -802,7 +802,7 @@ def stream_chat(context, provider='', model=''):
                     partial['chunks'] += 1
                     partial['chars'] += len(piece)
                     yield ('delta', piece)
-                if isinstance(item, dict) and item.get('done'):
+                if isinstance(item, dict) and item.get('done') is True:
                     # 완료 신호를 실제로 받았다 — 여기서 확정하고, 뒤에 오는 데이터는 읽지 않는다.
                     seen_done = True
                     usage = {'input': item.get('prompt_eval_count'), 'output': item.get('eval_count')}
