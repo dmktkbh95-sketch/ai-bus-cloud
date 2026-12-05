@@ -26,8 +26,26 @@ test_real_browser_via_bridge (test_bridge.BridgeTests.test_real_browser_via_brid
 test_role_spoof (test_bridge.BridgeTests.test_role_spoof) ... ok
 test_scope (test_bridge.BridgeTests.test_scope) ... ok
 test_unknown (test_bridge.BridgeTests.test_unknown) ... ok
+test_after_done (test_stream_bridge.StreamTests.test_after_done) ... ok
+test_after_finish (test_stream_bridge.StreamTests.test_after_finish) ... ok
+test_content_json_split (test_stream_bridge.StreamTests.test_content_json_split) ... ok
+test_done_no_finish (test_stream_bridge.StreamTests.test_done_no_finish) ... ok
+test_duplicate_json (test_stream_bridge.StreamTests.test_duplicate_json) ... ok
+test_length (test_stream_bridge.StreamTests.test_length) ... ok
+test_limit (test_stream_bridge.StreamTests.test_limit) ... ok
+test_mixed_id (test_stream_bridge.StreamTests.test_mixed_id) ... ok
+test_multiple_calls (test_stream_bridge.StreamTests.test_multiple_calls) ... ok
+test_mutation (test_stream_bridge.StreamTests.test_mutation) ... ok
+test_no_done (test_stream_bridge.StreamTests.test_no_done) ... ok
+test_plain_prose (test_stream_bridge.StreamTests.test_plain_prose) ... ok
+test_real_browser (test_stream_bridge.StreamTests.test_real_browser) ... ok
+test_scope (test_stream_bridge.StreamTests.test_scope) ... ok
+test_second_index (test_stream_bridge.StreamTests.test_second_index) ... ok
+test_split_args (test_stream_bridge.StreamTests.test_split_args) ... ok
+test_spoof_role (test_stream_bridge.StreamTests.test_spoof_role) ... ok
+test_truncated_event (test_stream_bridge.StreamTests.test_truncated_event) ... ok
 
 ----------------------------------------------------------------------
-Ran 28 tests in 2.322s
+Ran 46 tests in 3.365s
 
 OK
