@@ -11,6 +11,12 @@ def rank(items, query):
     original = list(items)
     if not enabled() or not isinstance(query,str) or not query.strip():
         return original
+    if os.environ.get('HARU_OSS_MEMORY_BACKEND') == 'qdrant':
+        try:
+            from oss_collaboration import rank_approved
+            return rank_approved(original, query)
+        except Exception:
+            return original
     try:
         from rapidfuzz import fuzz
     except ImportError:
