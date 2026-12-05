@@ -1,9 +1,10 @@
 import concurrent.futures
 import datetime as dt
+import json
 import tempfile
 import unittest
 from pathlib import Path
-from budget_ledger import Ledger,BudgetError
+from budget_ledger import Ledger,BudgetError,DAILY,MONTHLY,LIMITS
 
 NOW=dt.datetime(2026,12,4,12,tzinfo=dt.timezone.utc)
 ZERO={"openai":0,"claude":0,"gemini":0}
@@ -24,9 +25,22 @@ class TestLedger(unittest.TestCase):
         self.assertEqual(other.status(NOW)["day_charged_or_reserved_krw"],100)
         with self.assertRaisesRegex(BudgetError,"duplicate"): other.reserve("a","openai",10,NOW)
     def test_daily(self):
-        self.seed({"openai":900,"claude":0,"gemini":0},{"openai":900,"claude":0,"gemini":0})
-        with self.assertRaisesRegex(BudgetError,"budget_exceeded"): self.l.reserve("a","openai",101,NOW)
-        self.l.reserve("a","openai",100,NOW)
+        baseline={"openai":5500,"claude":3500,"gemini":0}
+        self.seed(baseline,baseline)
+        with self.assertRaisesRegex(BudgetError,"budget_exceeded"): self.l.reserve("a","openai",1001,NOW)
+        self.l.reserve("a","openai",1000,NOW)
+        self.assertEqual(self.l.status(NOW)["day_charged_or_reserved_krw"],10000)
+    def test_above_old_daily_cap_is_allowed(self):
+        self.seed()
+        self.assertEqual(self.l.reserve("new-cap","openai",1001,NOW)["reserved_krw"],1001)
+    def test_declared_policy_matches_active_ledger_limits(self):
+        root=Path(__file__).resolve().parent
+        policy=json.loads((root/"API_BUDGET_POLICY.json").read_text())
+        queue=json.loads((root/"EXECUTIVE_QUEUE.json").read_text())["policy"]["approved_api_budget"]
+        self.assertEqual((policy["daily_limit"],queue["daily_krw"],DAILY),(10000,10000,10000))
+        self.assertEqual((policy["monthly_limit"],queue["monthly_krw"],MONTHLY),(30000,30000,30000))
+        self.assertEqual({p:policy["monthly_provider_limits"][p] for p in LIMITS},LIMITS)
+        self.assertIs(queue["paid_execution_enabled"],False)
     def test_provider(self):
         self.seed(month={"openai":14990,"claude":0,"gemini":0})
         with self.assertRaisesRegex(BudgetError,"budget_exceeded"): self.l.reserve("a","openai",11,NOW)
