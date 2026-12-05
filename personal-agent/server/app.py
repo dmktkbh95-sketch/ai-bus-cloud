@@ -83,7 +83,7 @@ APP_DIR = ROOT.parent / 'app'
 SCHEMA_PATH = ROOT / 'schema.sql'
 DB_PATH = Path(os.environ.get('HARU_DB', str(ROOT / 'data' / 'app.db'))).resolve()
 
-VERSION = '0.4.0'
+VERSION = '0.4.1'
 MAX_BODY = 1_000_000
 MAX_MESSAGE = 4000
 MAX_CONVERSATION_ID = 64

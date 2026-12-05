@@ -158,6 +158,12 @@ ACTION_MISMATCH_ERROR = (
     '작업을 다시 읽어 새 actionHash로 새로 승인해 주세요.'
 )
 
+# 무효화 CAS가 재시도 안에서도 계속 0행일 때(v0.4.1) — 드문 경합이다. 이때 `payload_changed`를
+# 내면 "승인이 무효가 됐다"고 말하면서 토큰은 그대로 살아 있다(거짓). 그래서 경합 자체를 코드로 낸다
+# — 같은 `approval_race`를 쓰되 문구는 무효화 여부를 단정하지 않는다.
+APPROVAL_RACE_CODE = 'approval_race'
+APPROVAL_RACE_CONTENTION_ERROR = '승인 상태가 계속 바뀌고 있어요. 잠시 뒤 다시 확인해 주세요.'
+
 # 승인이 **이미** 무효화된 뒤에 실행을 시도한 경우(v0.4.0).
 # 무효화는 응답보다 먼저 커밋되므로(그래야 응답이 유실되어도 무효화가 남는다) 409를 받지 못한
 # 클라이언트가 올 수 있다. 그때 "승인되지 않았어요"만 보이면 이유를 알 수 없으므로,
@@ -203,6 +209,15 @@ ORPHAN_RUNNING_ERROR = (
     '승인 기록 없이 실행 중(running)으로 남아 있던 작업이라 실행하지 않고 정리했어요. '
     '모델을 호출하지 않았습니다. 새로 실행하려면 작업을 다시 만들고 승인해 주세요.'
 )
+
+# 옛 running 행 구제(approved_at → approval_consumed_at)는 추정이다 — 기본은 끔(v0.4.1).
+# 코드가 시작한 DB에서 추정으로 실행 자격을 만들어 주지 않는다(모르는 행은 failed로 내린다).
+LEGACY_RESCUE_ENV = 'HARU_LEGACY_RESCUE'
+
+
+def legacy_rescue_enabled():
+    """옛 running 행 구제를 할지. 기본 꺼짐 — 출처가 확인된 DB에서만 `HARU_LEGACY_RESCUE=1`."""
+    return (os.environ.get(LEGACY_RESCUE_ENV) or '').strip().lower() in ('1', 'true', 'yes', 'on')
 
 # 사용자가 실행 전에 취소한 작업에 남기는 문구(모델은 부르지 않았다).
 CANCEL_ERROR = '사용자가 실행 전에 취소했어요.'
@@ -783,6 +798,10 @@ def _payload_changed_response(con, job_id, row, current_hash):
     """(i) 승인 뒤 내용 변경 → **무효화를 커밋한 뒤** 409 payload_changed를 낸다(v0.4.0).
 
     CAS가 0행이면(그 사이 다시 승인·실행됨) 최신 행으로 다시 판정한다. 항상 JobError를 던진다.
+
+    재시도(3회) 안에도 CAS가 한 번도 성공하지 못하면 **`payload_changed`를 쓰지 않는다**(v0.4.1).
+    실제로는 무효화가 일어나지 않았는데(토큰 살아 있음) "승인이 무효가 됐다"고 말하게 되기 때문이다.
+    그 경합은 `approval_race`(문구: 승인 상태가 계속 바뀌고 있다)로 내고 토큰은 건드리지 않는다.
     """
     for _ in range(3):
         affected, fresh = _invalidate_approval_cas(
@@ -804,7 +823,8 @@ def _payload_changed_response(con, job_id, row, current_hash):
         # 그 사이 (바뀐 내용으로) 새 승인이 만들어졌다 — 내 토큰은 그 승인이 아니다.
         raise JobError(ACTION_MISMATCH_ERROR, status=409, code=ACTION_MISMATCH_CODE,
                        extra={'actionHash': fresh_current})
-    raise JobError(PAYLOAD_CHANGED_ERROR, status=409, code=PAYLOAD_CHANGED_CODE,
+    # 3회 연속 CAS 0행 — 무효화가 일어나지 않았으므로 payload_changed라고 말하지 않는다.
+    raise JobError(APPROVAL_RACE_CONTENTION_ERROR, status=409, code=APPROVAL_RACE_CODE,
                    extra={'actionHash': current_hash})
 
 
@@ -898,24 +918,27 @@ def count_orphan_running(con):
 
 
 def sweep_orphan_running(con):
-    """승인 없이 running이 된 행을 failed로 정리한다(v0.3.0, v0.4.0에서 구제 조건 한정).
+    """승인 없이 running이 된 행을 failed로 정리한다(v0.3.0, v0.4.0 구제 조건 한정, v0.4.1 기본 OFF).
 
-    먼저 옛 행을 구제한다: `state='running'`이고 approved_at이 있는데 approval_consumed_at이 없으면
-    (기능 도입 전에 승인을 거쳐 running이 된 행) approved_at으로 채운다 — 승인이 실제로 있었다는
-    증거가 있으므로 비정상으로 몰지 않는다. 단 **구제는 `attempt = 0`인 행으로 한정한다**(v0.4.0):
-    v0.4.0의 `/run`은 running으로 올리면서 attempt를 1 이상으로 올리고 approval_consumed_at도 같이
-    쓰므로, attempt > 0인데 consumed가 NULL이면 진짜 비정상이다. 구제로 덮으면 그 비정상을
-    "승인 있었다"로 바꿔 버린다.
+    옛 행 구제(`approved_at` → `approval_consumed_at`)는 **`HARU_LEGACY_RESCUE=1`일 때만** 한다(v0.4.1).
+    구제는 "기능 도입 전에 승인을 거쳐 running이 된 행"이라는 **추정**이고, 코드가 시작한 DB의 행을
+    추정으로 살리는 것은 안전한 기본값이 아니다. 그래서 기본(미설정)은 구제 없이 전부 failed로 내린다
+    (모델은 부르지 않는다 — 모르는 실행을 계속하지 않는 쪽이 좁은 실패다). 출처가 확인된 DB에서만 켠다.
+
+    구제를 켰을 때도 **`attempt = 0`인 행으로 한정한다**(v0.4.0): v0.4.0의 `/run`은 running으로 올리면서
+    attempt를 1 이상으로 올리고 approval_consumed_at도 같이 쓰므로, attempt > 0인데 consumed가 NULL이면
+    진짜 비정상이다. 구제로 덮으면 그 비정상을 "승인 있었다"로 바꿔 버린다.
     그 뒤 남은 `running AND approval_consumed_at IS NULL`(승인 기록 자체가 없는 행)만 failed로 내린다.
     모델은 부르지 않는다. 반환: failed로 정리한 건수.
     """
     now = _now()
-    con.execute(
-        "UPDATE jobs SET approval_consumed_at = COALESCE(approved_at, updated_at, ?), updated_at = ? "
-        "WHERE state = 'running' AND approval_consumed_at IS NULL AND approved_at IS NOT NULL "
-        "AND COALESCE(attempt, 0) = 0",
-        (now, now),
-    )
+    if legacy_rescue_enabled():
+        con.execute(
+            "UPDATE jobs SET approval_consumed_at = COALESCE(approved_at, updated_at, ?), updated_at = ? "
+            "WHERE state = 'running' AND approval_consumed_at IS NULL AND approved_at IS NOT NULL "
+            "AND COALESCE(attempt, 0) = 0",
+            (now, now),
+        )
     cur = con.execute(
         "UPDATE jobs SET state = 'failed', error = ?, error_code = ?, result = NULL, "
         "finished_at = ?, updated_at = ?, approval_token = NULL, approval_expires_at = NULL "

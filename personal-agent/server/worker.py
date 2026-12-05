@@ -13,7 +13,8 @@
 
 실행 중 취소(A-11)
   사용자가 running 작업을 취소하면 jobs.cancel()이 cancel_requested_at만 남기고 state는 running으로 둔다.
-  워커는 모델을 부르기 **전**(클레임 직후·context 조립 뒤)과 **후**(응답을 받은 뒤)에 이 값을 확인한다.
+  워커는 모델을 부르기 **전**(클레임 직후·context 조립 뒤·**동시 호출 슬롯을 잡은 직후** — v0.4.1)과
+  **후**(응답을 받은 뒤)에 이 값을 확인한다.
     전: provider를 부르지 않고 failed (CANCEL_BEFORE_CALL_ERROR)
     후: 결과를 저장하지 않고 failed (CANCEL_AFTER_CALL_ERROR) — 모델 호출 말고는 반영된 것이 없다
   어느 쪽도 자동 재실행하지 않는다. 취소 확인이 DB 오류로 실패하면 그 사실만 로그에 남기고 계속한다
@@ -57,8 +58,9 @@
   정상 running 행은 /run이 approval_consumed_at을 남긴다. 집기 전에 옛 running 행을 구제한 뒤
   `running AND approval_consumed_at IS NULL`(승인 기록 자체가 없는 비정상 행)만 failed +
   `orphan_running_no_approval`로 정리한다(jobs.sweep_orphan_running). 옛 행 구제(approved_at으로
-  consumed 채우기)는 **`attempt = 0`인 행으로 한정**한다(v0.4.0) — /run이 attempt를 1 이상으로 올리면서
-  consumed를 같이 쓰므로, attempt > 0인데 consumed가 NULL이면 진짜 비정상이다. 모델은 부르지 않는다.
+  consumed 채우기)는 v0.4.1부터 **기본 꺼져 있고**(`HARU_LEGACY_RESCUE=1`일 때만), 켰을 때도
+  **`attempt = 0`인 행으로 한정**한다(v0.4.0) — /run이 attempt를 1 이상으로 올리면서 consumed를 같이
+  쓰므로, attempt > 0인데 consumed가 NULL이면 진짜 비정상이다. 모델은 부르지 않는다.
 
 승인 창 검사
   잡은 작업의 approval_expires_at이 지난 값이면 모델을 부르지 않고 failed로 끝낸다
@@ -479,22 +481,53 @@ def _patch_evidence(job_id, patch, attempt=None, running_only=False):
         return 'error'
 
 
+def _started_blocked_reason(job_id, attempt):
+    """started 증거 기록이 0행이 된 이유(로그용 문장). 읽기 실패도 그 자체로 사유다."""
+    try:
+        with _connect() as con:
+            row = con.execute(
+                'SELECT state, COALESCE(attempt, 0) AS attempt, cancel_requested_at '
+                'FROM jobs WHERE id = ?', (job_id,),
+            ).fetchone()
+    except sqlite3.Error as err:
+        return '상태를 읽지 못했습니다: %s' % err
+    if row is None:
+        return '작업 행이 없습니다'
+    if row['cancel_requested_at']:
+        return '취소 요청이 접수됐습니다'
+    if row['state'] != 'running':
+        return '상태가 %s로 바뀌었습니다' % row['state']
+    if int(row['attempt'] or 0) != int(attempt or 0):
+        return '회차가 %s에서 %s로 바뀌었습니다' % (attempt, row['attempt'])
+    return '조건이 맞지 않습니다'
+
+
 def _record_started_evidence(job_id, attempt, evidence):
-    """호출 **전에** status=started를 기록한다. 반환: 기록됐는가(v0.3.0).
+    """호출 **전에** status=started를 기록한다. 반환: 기록됐는가(v0.3.0, v0.4.1에서 0행 판정).
 
     그래야 호출 도중 프로세스가 죽어도 "모델 호출은 시작됐다"는 사실이 남는다
     (재시작 복구는 이 작업을 recovery_unknown_result로 내린다).
     **이 기록이 실패하면 호출자는 모델을 부르면 안 된다** — 기록 없는 실행은 나중에 확인할 수 없다
     (fail-closed). 그래서 성공 여부를 돌려준다.
+
+    v0.4.0까지는 예외가 없으면 True였다 — 그래서 WHERE(`state='running' AND attempt=?`)가 0행이 되어도
+    (슬롯 대기 중 취소·복구·재승인) 호출자가 모델을 불렀다. v0.4.1은 **rowcount == 1**만 성공으로 본다.
+    같은 문장에 `cancel_requested_at IS NULL`을 넣어(v0.4.1) 취소와 기록을 원자적으로 판정한다 —
+    "취소됐는데 started 증거가 남는" 상태도, "취소됐는데 호출은 나가는" 상태도 만들지 않는다.
     """
     where, args = _evidence_where(job_id, attempt, running_only=True)
+    where += ' AND cancel_requested_at IS NULL'
     try:
         with _connect() as con:
-            con.execute('UPDATE jobs SET evidence = ? WHERE ' + where, [_evidence_json(evidence)] + args)
-        return True
+            cur = con.execute('UPDATE jobs SET evidence = ? WHERE ' + where, [_evidence_json(evidence)] + args)
+            written = cur.rowcount == 1
     except sqlite3.Error as err:
         _log('작업 %s 증거 기록 실패(모델을 부르지 않습니다): %s' % (job_id, err))
         return False
+    if not written:
+        _log('작업 %s 증거 기록이 0행이라 모델을 부르지 않습니다 — %s'
+             % (job_id, _started_blocked_reason(job_id, attempt)))
+    return written
 
 
 def _update_evidence(job_id, attempt, evidence):
@@ -592,7 +625,14 @@ def _call_with_timeout(chat_fn, built, provider, model, timeout, job_id=None, at
     늦게 나온 결과는 `_record_late_result`로 evidence에만 남긴다(클로저가 job_id·attempt를 캡처).
     """
     box = {}
-    gave_up = threading.Event()
+    # 포기 여부와 호출 스레드의 종료를 **같은 락**으로 판정한다(v0.4.1).
+    # v0.4.0은 `join` 만료 → `is_alive()` → `gave_up.set()` 사이에 스레드가 끝나면, 그 스레드의
+    # `gave_up.is_set()`이 False라 늦은 결과가 어디에도 남지 않았다(결과 유실). 이제는
+    #   - 호출 스레드가 먼저 락을 잡고 `done=True`를 남기면 → 호출자는 포기하지 않고 결과를 쓴다.
+    #   - 호출자가 먼저 락을 잡고 `gave_up=True`를 남기면 → 스레드는 끝나면서 늦은 결과를 evidence에 남긴다.
+    # 둘 중 하나는 반드시 일어나므로 "결과가 있는데 아무 데도 없는" 상태가 없다.
+    call_state = {'done': False, 'gave_up': False}
+    state_lock = threading.Lock()
 
     def target():
         global _calls_in_flight
@@ -606,8 +646,11 @@ def _call_with_timeout(chat_fn, built, provider, model, timeout, job_id=None, at
             with _calls_lock:
                 _calls_in_flight = max(0, _calls_in_flight - 1)
             release_slot()   # 실제 호출 스레드가 끝날 때만 슬롯을 반납한다
+            with state_lock:
+                call_state['done'] = True
+                gave_up_already = call_state['gave_up']
         # 이미 타임아웃으로 실패 처리된 작업이면 결과는 evidence에만 남긴다(result에는 넣지 않는다).
-        if gave_up.is_set() and 'result' in box:
+        if gave_up_already and 'result' in box:
             _record_late_result(job_id, attempt, evidence, box['result'])
 
     thread = threading.Thread(target=target, name='haru-job-call', daemon=True)
@@ -617,17 +660,23 @@ def _call_with_timeout(chat_fn, built, provider, model, timeout, job_id=None, at
         release_slot()
         return None, '모델 호출 스레드를 시작하지 못해 작업을 실행하지 못했어요.', False
     thread.join(timeout)
-    if thread.is_alive():
-        gave_up.set()
+    with state_lock:
+        # 호출 스레드가 이 락을 먼저 잡아 끝났다면 결과를 쓴다(포기하지 않는다).
+        gave_up_now = not call_state['done']
+        if gave_up_now:
+            call_state['gave_up'] = True
+        finished_error = box.get('error') if call_state['done'] else None
+        finished_result = box.get('result') if call_state['done'] else None
+    if gave_up_now:
         stats = call_stats()
         _log('작업 %s 응답 대기를 포기했습니다(%.2fs) — 실제 호출은 계속 진행 중일 수 있습니다 '
              '(callsInFlight=%d, slotsHeld=%d).' % (job_id, timeout, stats['callsInFlight'], stats['slotsHeld']))
         error_text = '모델 응답이 %g초 안에 오지 않아 작업을 실패로 표시했어요. %s' % (
             timeout, jobs.PROVIDER_TIMEOUT_TEXT)
         return None, error_text, True
-    if 'error' in box:
-        return None, _describe_error(box['error']), False
-    result = box.get('result')
+    if finished_error is not None:
+        return None, _describe_error(finished_error), False
+    result = finished_result
     if not isinstance(result, dict) or not isinstance(result.get('reply'), str):
         return None, '모델이 쓸 만한 응답을 보내지 않아 작업을 실패로 처리했어요.', False
     return result, None, False
@@ -720,8 +769,19 @@ def process(job_id, chat=None, timeout=None):
              % (job_id, slot_wait(), SLOT_TIMEOUT_CODE))
         return 'failed' if _finish(job_id, attempt, error=SLOT_TIMEOUT_ERROR,
                                    code=SLOT_TIMEOUT_CODE) else None
+    # 슬롯을 기다리는 동안(최대 HARU_SLOT_WAIT) 취소가 들어올 수 있다 — 잡은 직후 다시 본다(v0.4.1).
+    # v0.4.0은 슬롯 획득 전에만 봐서, 대기 중 취소된 작업이 슬롯이 비는 순간 모델을 불렀다.
+    if _cancel_requested(job_id):
+        release_slot()   # 호출 스레드가 없으니 슬롯은 여기서 반납한다.
+        return 'failed' if _finish(job_id, attempt, error=jobs.CANCEL_BEFORE_CALL_ERROR,
+                                   code=jobs.CANCEL_ERROR_CODE) else None
     if not _record_started_evidence(job_id, attempt, evidence):
         release_slot()   # 호출 스레드가 없으니 슬롯은 여기서 반납한다.
+        # 0행의 두 사유를 구분한다 — 취소는 started UPDATE에서 원자적으로 판정되므로, 여기서 다시 보면
+        # 취소 문구로 정직하게 끝낼 수 있다(호출은 하지 않았다). 그 밖(상태·회차 변경·DB 오류)은 기록 실패다.
+        if _cancel_requested(job_id):
+            return 'failed' if _finish(job_id, attempt, error=jobs.CANCEL_BEFORE_CALL_ERROR,
+                                       code=jobs.CANCEL_ERROR_CODE) else None
         return 'failed' if _finish(job_id, attempt, error=jobs.EVIDENCE_WRITE_FAILED_ERROR,
                                    code=jobs.EVIDENCE_WRITE_FAILED_CODE) else None
     result, error_text, timed_out = _call_with_timeout(

@@ -3847,26 +3847,63 @@ def main():
               '버렸습니다' in drop_log.getvalue(), drop_log.getvalue()[-200:])
         v3_drain()
 
-        # ⑦ 옛 행 구제는 attempt=0에만 — attempt>0 + approval_consumed_at NULL은 진짜 비정상이다.
+        # ⑦ 옛 행 구제는 기본 꺼짐(v0.4.1) — 켰을 때만 `attempt=0` 행에 적용된다.
+        #    attempt>0 + approval_consumed_at NULL은 진짜 비정상이다(항상 failed).
         rescue_stamp = '2026-12-05T09:30:00.000+00:00'
+
+        def seed_legacy_rows(suffix):
+            """옛 구제 대상 모양(attempt=0 + approved_at, consumed NULL)과 회차 비정상 행을 만든다."""
+            with app.connect() as con:
+                con.execute(
+                    'INSERT INTO jobs (request_id, title, state, payload, approved_at, approval_consumed_at, '
+                    "attempt, created_at, updated_at) VALUES (?, '옛 행 구제', 'running', '{}', ?, NULL, 0, ?, ?)",
+                    ('rescue-legacy%s' % suffix, rescue_stamp, rescue_stamp, rescue_stamp))
+                legacy = con.execute('SELECT id FROM jobs WHERE request_id = ?',
+                                     ('rescue-legacy%s' % suffix,)).fetchone()['id']
+                con.execute(
+                    'INSERT INTO jobs (request_id, title, state, payload, approved_at, approval_consumed_at, '
+                    "attempt, created_at, updated_at) VALUES (?, '회차 비정상', 'running', '{}', ?, NULL, 1, ?, ?)",
+                    ('orphan-attempt%s' % suffix, rescue_stamp, rescue_stamp, rescue_stamp))
+                bad_round = con.execute('SELECT id FROM jobs WHERE request_id = ?',
+                                        ('orphan-attempt%s' % suffix,)).fetchone()['id']
+                con.commit()
+            return legacy, bad_round
+
+        def read_legacy(legacy, bad_round):
+            with app.connect() as con:
+                return (con.execute('SELECT state, error_code, approval_consumed_at FROM jobs WHERE id = ?',
+                                    (legacy,)).fetchone(),
+                        con.execute('SELECT state, error_code, approval_consumed_at FROM jobs WHERE id = ?',
+                                    (bad_round,)).fetchone())
+
+        # ⑦-1 기본(env 미설정) — 어떤 running 행도 구제하지 않고 failed로 내린다.
+        os.environ.pop('HARU_LEGACY_RESCUE', None)
+        check('⑦ 기본값은 구제 OFF(HARU_LEGACY_RESCUE 미설정)', app.jobs.legacy_rescue_enabled() is False,
+              str(app.jobs.legacy_rescue_enabled()))
+        default_legacy, default_bad = seed_legacy_rows('-default')
         with app.connect() as con:
-            con.execute(
-                'INSERT INTO jobs (request_id, title, state, payload, approved_at, approval_consumed_at, '
-                "attempt, created_at, updated_at) VALUES ('rescue-legacy', '옛 행 구제', 'running', '{}', ?, NULL, 0, ?, ?)",
-                (rescue_stamp, rescue_stamp, rescue_stamp))
-            rescue_id = con.execute("SELECT id FROM jobs WHERE request_id = 'rescue-legacy'").fetchone()['id']
-            con.execute(
-                'INSERT INTO jobs (request_id, title, state, payload, approved_at, approval_consumed_at, '
-                "attempt, created_at, updated_at) VALUES ('orphan-attempt', '회차 비정상', 'running', '{}', ?, NULL, 1, ?, ?)",
-                (rescue_stamp, rescue_stamp, rescue_stamp))
-            bad_round_id = con.execute("SELECT id FROM jobs WHERE request_id = 'orphan-attempt'").fetchone()['id']
+            default_swept = app.jobs.sweep_orphan_running(con)
+        default_legacy_row, default_bad_row = read_legacy(default_legacy, default_bad)
+        check('⑦ (a0) env 미설정이면 attempt=0 + approved_at 행도 구제 없이 failed(orphan_running_no_approval)',
+              default_swept == 2 and default_legacy_row['state'] == 'failed'
+              and default_legacy_row['error_code'] == 'orphan_running_no_approval'
+              and default_legacy_row['approval_consumed_at'] is None,
+              '%s %s' % (default_swept, str(dict(default_legacy_row))[:200]))
+        with app.connect() as con:
+            con.execute("DELETE FROM jobs WHERE request_id IN ('rescue-legacy-default', 'orphan-attempt-default')")
             con.commit()
-        with app.connect() as con:
-            rescued = app.jobs.sweep_orphan_running(con)
-            legacy_row = con.execute(
-                'SELECT state, approval_consumed_at FROM jobs WHERE id = ?', (rescue_id,)).fetchone()
-            bad_round_row = con.execute(
-                'SELECT state, error_code, approval_consumed_at FROM jobs WHERE id = ?', (bad_round_id,)).fetchone()
+
+        # ⑦-2 HARU_LEGACY_RESCUE=1 — 출처가 확인된 DB에서만 옛 행을 살린다.
+        os.environ['HARU_LEGACY_RESCUE'] = '1'
+        try:
+            check('⑦ env를 켜면 구제가 활성화된다', app.jobs.legacy_rescue_enabled() is True,
+                  str(app.jobs.legacy_rescue_enabled()))
+            rescue_id, bad_round_id = seed_legacy_rows('')
+            with app.connect() as con:
+                rescued = app.jobs.sweep_orphan_running(con)
+            legacy_row, bad_round_row = read_legacy(rescue_id, bad_round_id)
+        finally:
+            os.environ.pop('HARU_LEGACY_RESCUE', None)
         check('⑦ (a) attempt=0 + approved_at 있는 running은 구제되어 running 유지(consumed_at 채움)',
               rescued == 1 and legacy_row['state'] == 'running'
               and legacy_row['approval_consumed_at'] == rescue_stamp, str(dict(legacy_row))[:200])
@@ -4181,6 +4218,400 @@ def main():
                   status == 200, '%s %s' % (status, body.decode('utf-8', 'replace')[:160]))
         finally:
             app.auth_token = auth_before_rotate
+
+        # ---------------------------------------------------------------- v0.4.1
+        # 클로드(claude-sonnet-5-5)가 v0.4.0 변경분을 읽고 낸 지적 중 버디가 코드로 확인해 사실로 판정한 7건.
+        # 원문: /workspace/output/ai-bus/haru-claude-review/v040-response.txt
+        print('33) 클로드 검수 수정 — started 0행·슬롯 대기 취소·늦은 결과 경합·키 원자 생성(v0.4.1)')
+
+        def running_job(request_id, message):
+            """승인하고 실행까지 열어 둔 작업(워커가 집기 전 running 상태)."""
+            job = v2_job(request_id, message)
+            token = v3_approve_and_token(job)
+            status, _, _ = v2_run(job['id'], token)
+            return job, status
+
+        def wait_slot_idle(limit=5.0):
+            deadline = time.time() + limit
+            while time.time() < deadline and worker.call_stats()['slotsHeld']:
+                time.sleep(0.02)
+
+        # P0-1 — started 증거 UPDATE가 0행이면 실패로 본다(예외 없음 ≠ 성공).
+        p01_rows = []
+        for label, sql, args in (
+            ('state=failed', "UPDATE jobs SET state = 'failed' WHERE id = ?", None),
+            ('attempt=2', "UPDATE jobs SET attempt = 2 WHERE id = ?", None),
+        ):
+            job, status = running_job('v041-started-%s' % label.replace('=', '-'), '0행 판정 %s' % label)
+            with app.connect() as con:
+                con.execute(sql, (job['id'],))
+                con.commit()
+            written = worker._record_started_evidence(
+                job['id'], 1, {'status': 'started', 'callId': 'probe-%s' % label})
+            p01_rows.append((label, status, written, v2_raw(job['id'])['evidence']))
+        check('P0-1 실행 회차·상태가 달라 0행이면 _record_started_evidence는 False(성공으로 넘기지 않는다)',
+              all(row[1] == 200 and row[2] is False for row in p01_rows), str(p01_rows)[:240])
+        check('P0-1 그때 started 증거도 남지 않는다(evidence NULL)',
+              all(row[3] is None for row in p01_rows), str(p01_rows)[:240])
+
+        # P0-1(b) 슬롯을 기다리는 사이 행이 바뀌면(복구·재승인) 모델을 부르지 않는다.
+        p01b, p01b_status = running_job('v041-started-slot', '슬롯 대기 중 상태 변경')
+        p01b_calls = []
+
+        def p01b_chat(built, provider='', model='', **_kw):
+            p01b_calls.append(1)
+            return {'reply': '부르면 안 되는 응답', 'provider': 'ollama', 'model': 'fake', 'usage': {}}
+
+        held = worker.acquire_slot()
+        p01b_outcome = []
+        p01b_runner = threading.Thread(
+            target=lambda: p01b_outcome.append(worker.process(p01b['id'], chat=p01b_chat, timeout=5)),
+            daemon=True)
+        p01b_runner.start()
+        deadline = time.time() + 2
+        while time.time() < deadline and worker.call_stats()['jobsWaitingSlot'] < 1:
+            time.sleep(0.01)
+        with app.connect() as con:
+            con.execute("UPDATE jobs SET state = 'failed', error_code = 'recovery_unknown_result' WHERE id = ?",
+                        (p01b['id'],))
+            con.commit()
+        worker.release_slot()
+        p01b_runner.join(10)
+        wait_slot_idle()
+        check('P0-1(b) 슬롯 대기 중 행이 바뀌면 started 0행 → 모델을 부르지 않는다(호출 0회)',
+              held is True and p01b_status == 200 and p01b_calls == [],
+              '%s %s %s' % (held, p01b_status, p01b_calls))
+        check('P0-1(b) 그 작업은 started 증거 없이 끝난다',
+              v2_raw(p01b['id'])['evidence'] is None, str(v2_raw(p01b['id'])['evidence'])[:160])
+
+        # P0-2① 슬롯을 잡은 직후 취소를 다시 본다 — 대기 중 들어온 취소가 반영된다.
+        p02, p02_status = running_job('v041-slot-cancel', '슬롯 대기 중 취소')
+        p02_calls = []
+
+        def p02_chat(built, provider='', model='', **_kw):
+            p02_calls.append(1)
+            return {'reply': '부르면 안 되는 응답', 'provider': 'ollama', 'model': 'fake', 'usage': {}}
+
+        held02 = worker.acquire_slot()
+        p02_outcome = []
+        p02_runner = threading.Thread(
+            target=lambda: p02_outcome.append(worker.process(p02['id'], chat=p02_chat, timeout=5)),
+            daemon=True)
+        p02_runner.start()
+        deadline = time.time() + 2
+        while time.time() < deadline and worker.call_stats()['jobsWaitingSlot'] < 1:
+            time.sleep(0.01)
+        status_cancel, _, body_cancel = request(v2_base, '/api/jobs/%s/cancel' % p02['id'], 'POST', {})
+        worker.release_slot()
+        p02_runner.join(10)
+        wait_slot_idle()
+        p02_row = v2_row(p02['id'])
+        check('P0-2① 대기 중 취소된 작업은 슬롯을 잡은 직후 모델을 부르지 않는다(호출 0회)',
+              held02 is True and p02_status == 200 and status_cancel == 200 and p02_calls == [],
+              '%s %s %s %s' % (held02, p02_status, status_cancel, p02_calls))
+        check('P0-2① 그 작업은 failed · code=cancelled로 끝나고 취소 문구를 쓴다',
+              p02_row['state'] == 'failed' and p02_row.get('errorCode') == 'cancelled'
+              and p02_row.get('error') == app.jobs.CANCEL_BEFORE_CALL_ERROR,
+              str(p02_row)[:240])
+
+        # P0-2② 취소와 started 기록을 같은 UPDATE 문장에서 판정한다.
+        p02b, p02b_status = running_job('v041-started-cancel', '취소와 started 원자 판정')
+        base_meta = worker._new_evidence('ollama', 'fake', 10, 'a' * 64)
+        with app.connect() as con:
+            con.execute('UPDATE jobs SET cancel_requested_at = ? WHERE id = ?', (app.jobs.now_iso(), p02b['id']))
+            con.commit()
+        written_cancel = worker._record_started_evidence(p02b['id'], 1, base_meta)
+        check('P0-2② cancel_requested_at이 있는 행에는 started 증거를 쓰지 않는다(0행 → False)',
+              p02b_status == 200 and written_cancel is False and v2_raw(p02b['id'])['evidence'] is None,
+              '%s %s' % (written_cancel, str(v2_raw(p02b['id'])['evidence'])[:120]))
+        cancel_sql = []
+        trace_con = app.connect()
+        trace_con.set_trace_callback(cancel_sql.append)
+        real_worker_connect = worker._connect
+        worker._connect = lambda: trace_con
+        try:
+            worker._record_started_evidence(p02b['id'], 1, base_meta)
+        finally:
+            worker._connect = real_worker_connect
+            trace_con.set_trace_callback(None)
+            trace_con.close()
+        started_statements = [s for s in cancel_sql if 'UPDATE JOBS SET EVIDENCE' in s.upper()]
+        check('P0-2② started 기록은 cancel_requested_at IS NULL을 같은 문장에 건다(원자 판정)',
+              len(started_statements) == 1 and 'CANCEL_REQUESTED_AT IS NULL' in started_statements[0].upper(),
+              str(started_statements)[:300])
+        with app.connect() as con:
+            p02b_raw = con.execute(
+                'SELECT cancel_requested_at, evidence FROM jobs WHERE id = ?', (p02b['id'],)).fetchone()
+        check('P0-2② 그래서 "취소됐는데 started 증거가 남는" 상태가 없다',
+              p02b_raw['cancel_requested_at'] is not None
+              and p02b_raw['evidence'] is None, str(dict(p02b_raw))[:200])
+
+        # P1-3 타임아웃 경계 — 포기 판정과 스레드 종료를 같은 락으로(늦은 결과 유실 없음).
+        p13, p13_status = running_job('v041-late-boundary', '경계에 도착한 응답')
+        base13 = worker._new_evidence('ollama', 'fake', 10, 'b' * 64)
+        worker._record_started_evidence(p13['id'], 1, base13)
+        gate = threading.Event()
+        late_text = '경계에 도착한 응답'
+
+        def boundary_chat(built, provider='', model='', **_kw):
+            gate.wait(5)
+            return {'reply': late_text, 'provider': 'ollama', 'model': 'fake', 'usage': {}}
+
+        # v0.4.0은 `join` 만료 뒤 `is_alive()`가 True인 사이(마이크로초)에 스레드가 끝나면 결과를 잃었다.
+        # 실제 창은 재현이 안 되므로, is_alive()의 **반환값은 그때의 값으로 고정한 채** 그 사이에 스레드가
+        # 끝나도록 창을 넓힌다(패치 없이도 새 코드는 is_alive를 쓰지 않는다).
+        real_is_alive = threading.Thread.is_alive
+
+        def stale_is_alive(self, *args, **kwargs):
+            snapshot = real_is_alive(self, *args, **kwargs)
+            if snapshot and self.name == 'haru-job-call':
+                time.sleep(0.25)
+            return snapshot
+
+        threading.Thread.is_alive = stale_is_alive
+        worker.acquire_slot()   # 호출 스레드가 finally에서 반납한다
+        try:
+            timer = threading.Timer(0.15, gate.set)
+            timer.start()
+            boundary_result, boundary_error, boundary_timed_out = worker._call_with_timeout(
+                boundary_chat, {'system': '', 'messages': []}, '', '', 0.1,
+                job_id=p13['id'], attempt=1, evidence=base13)
+        finally:
+            gate.set()
+            timer.cancel()
+            threading.Thread.is_alive = real_is_alive
+        check('P1-3 경계 상황은 타임아웃으로 끝난다(테스트 조건 — 호출자는 결과를 받지 않는다)',
+              p13_status == 200 and boundary_timed_out is True and boundary_result is None
+              and boundary_error is not None, '%s %s' % (boundary_timed_out, boundary_result))
+        boundary_meta = None
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            boundary_meta, _boundary_text = evidence_of(p13['id'])
+            if isinstance(boundary_meta, dict) and boundary_meta.get('lateResultAt'):
+                break
+            time.sleep(0.02)
+        check('P1-3 늦게 도착한 결과가 evidence에 남는다(유실 없음 — 길이·HMAC·시각)',
+              isinstance(boundary_meta, dict) and bool(boundary_meta.get('lateResultAt'))
+              and boundary_meta.get('lateResponseChars') == len(late_text)
+              and boundary_meta.get('lateResponseHmac') == evidence_store.hmac_hex(late_text),
+              str(boundary_meta)[:300])
+        check('P1-3 그 늦은 결과는 result에 들어가지 않는다(result NULL)',
+              v2_row(p13['id'])['result'] is None, str(v2_row(p13['id'])['result']))
+        wait_slot_idle()
+
+        # P1-4 키 파일 생성 — 임시 파일 + link로 "빈 파일 읽기"를 없앤다.
+        race_key_path = Path(os.environ['HARU_HMAC_KEY_PATH'])
+        try:
+            race_key_path.unlink()
+        except FileNotFoundError:
+            pass
+        race_keys = {}
+        race_errors = []
+        key_barrier = threading.Barrier(2)
+        real_os_write = evidence_store.os.write
+
+        def slow_write(fd, data):
+            # 최초 생성의 "이름이 생기고 내용이 쓰이기 전" 창을 넓힌다(32바이트 키 쓰기만).
+            if len(data) == 32:
+                time.sleep(0.15)
+            return real_os_write(fd, data)
+
+        def get_key_as(name, delay):
+            try:
+                key_barrier.wait(5)
+                time.sleep(delay)
+                race_keys[name] = evidence_store.get_key()
+            except BaseException as err:  # noqa: BLE001 — 무엇이 났는지 그대로 본다
+                race_errors.append('%s: %s: %s' % (name, type(err).__name__, err))
+
+        evidence_store.os.write = slow_write
+        try:
+            key_threads = [threading.Thread(target=get_key_as, args=('A', 0)),
+                           threading.Thread(target=get_key_as, args=('B', 0.03))]
+            for thread_ in key_threads:
+                thread_.start()
+            for thread_ in key_threads:
+                thread_.join(10)
+        finally:
+            evidence_store.os.write = real_os_write
+        check('P1-4 최초 생성이 겹쳐도 예외 없이 같은 32바이트 키를 받는다(빈 키 예외 없음)',
+              race_errors == [] and len(race_keys) == 2 and race_keys.get('A') == race_keys.get('B')
+              and len(race_keys.get('A') or b'') == 32, '%s %s' % (race_errors, {k: len(v) for k, v in race_keys.items()}))
+        check('P1-4 최종 키 파일의 내용이 두 호출이 받은 키와 같다',
+              race_key_path.read_bytes() == race_keys.get('A'),
+              str(len(race_key_path.read_bytes())) if race_key_path.exists() else 'missing')
+        check('P1-4 임시 파일을 남기지 않는다(.tmp-*)',
+              not list(race_key_path.parent.glob('.tmp-*')),
+              str([p.name for p in race_key_path.parent.glob('.tmp-*')]))
+
+        # P1-4b 권한 조정 실패를 조용히 넘기지 않는다 — 기본은 경고 후 계속, HARU_HMAC_STRICT=1이면 fail-closed.
+        real_chmod = Path.chmod
+
+        def failing_chmod(self, mode, **kwargs):
+            raise PermissionError('chmod 실패(테스트)')
+
+        os.chmod(str(race_key_path), 0o644)   # 넓은 권한으로 만든 뒤 조정이 실패하는 상황
+        perm_log = io.StringIO()
+        old_stderr = sys.stderr
+        Path.chmod = failing_chmod
+        sys.stderr = perm_log
+        try:
+            default_key = evidence_store.get_key()
+        finally:
+            Path.chmod = real_chmod
+            sys.stderr = old_stderr
+        check('P1-4b 기본: 기존 키 권한을 좁히지 못해도 경고를 남기고 계속 쓴다',
+              len(default_key) == 32
+              and '권한을 0600으로 좁히지 못했습니다' in perm_log.getvalue(),
+              '%s %s' % (len(default_key), perm_log.getvalue()[-200:]))
+        os.environ['HARU_HMAC_STRICT'] = '1'
+        strict_error = None
+        strict_log = io.StringIO()
+        Path.chmod = failing_chmod
+        sys.stderr = strict_log
+        try:
+            evidence_store.get_key()
+        except evidence_store.EvidenceKeyError as err:
+            strict_error = err
+        finally:
+            Path.chmod = real_chmod
+            sys.stderr = old_stderr
+            os.environ.pop('HARU_HMAC_STRICT', None)
+        check('P1-4b HARU_HMAC_STRICT=1: 같은 실패가 EvidenceKeyError로 끝난다(fail-closed)',
+              strict_error is not None and '0600' in str(strict_error), str(strict_error))
+        # 새로 만드는 키는 넓은 권한으로 남기지 않는다(조정 실패 → 항상 fail-closed).
+        os.chmod(str(race_key_path), 0o600)
+        new_key_error = None
+        fresh_dir = Path(os.environ['HARU_HMAC_KEY_PATH']).parent / 'fresh-perm-check'
+        fresh_dir.mkdir(parents=True, exist_ok=True)
+        fresh_key_path = fresh_dir / '.hmac-key'
+        fresh_fd = os.open(str(fresh_key_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        os.write(fresh_fd, b'k' * 32)
+        os.close(fresh_fd)
+        os.chmod(str(fresh_key_path), 0o644)
+        Path.chmod = failing_chmod
+        try:
+            evidence_store._tighten_permissions(fresh_key_path, new_file=True)
+        except evidence_store.EvidenceKeyError as err:
+            new_key_error = err
+        finally:
+            Path.chmod = real_chmod
+        check('P1-4b 새로 만드는 키는 권한 조정에 실패하면 항상 fail-closed(기본값에서도)',
+              new_key_error is not None, str(new_key_error))
+
+        # P1-5 보존 정리 — 시각 형식이 섞여도 datetime()으로 정규화해 비교한다.
+        sweep_now = '2026-12-05T11:59:00.000+00:00'
+        with app.connect() as con:
+            con.execute(
+                'INSERT INTO jobs (request_id, title, state, payload, evidence, created_at, updated_at) '
+                "VALUES ('v041-sweep-space-edge', '공백 형식 경계', 'done', '{}', ?, ?, ?)",
+                (json.dumps({'callId': 'space-edge'}), '2026-11-05 12:00:00', '2026-11-05 12:00:00'))
+            edge_id = con.execute(
+                "SELECT id FROM jobs WHERE request_id = 'v041-sweep-space-edge'").fetchone()['id']
+            con.execute(
+                'INSERT INTO jobs (request_id, title, state, payload, evidence, created_at, updated_at) '
+                "VALUES ('v041-sweep-space-old', '공백 형식 지난 행', 'done', '{}', ?, ?, ?)",
+                (json.dumps({'callId': 'space-old'}), '2026-11-05 11:00:00', '2026-11-05 11:00:00'))
+            space_old_id = con.execute(
+                "SELECT id FROM jobs WHERE request_id = 'v041-sweep-space-old'").fetchone()['id']
+            con.execute(
+                'INSERT INTO jobs (request_id, title, state, payload, evidence, finished_at, created_at, updated_at) '
+                "VALUES ('v041-sweep-iso-old', 'ISO 형식 지난 행', 'failed', '{}', ?, ?, ?, ?)",
+                (json.dumps({'callId': 'iso-old'}), '2026-11-05T11:00:00.000+00:00',
+                 '2026-11-05T11:00:00.000+00:00', '2026-11-05T11:00:00.000+00:00'))
+            iso_old_id = con.execute(
+                "SELECT id FROM jobs WHERE request_id = 'v041-sweep-iso-old'").fetchone()['id']
+            con.commit()
+            swept_formats = app.jobs.sweep_evidence(con, days=30, now=sweep_now)
+            edge_left = con.execute('SELECT evidence FROM jobs WHERE id = ?', (edge_id,)).fetchone()['evidence']
+            space_old_left = con.execute('SELECT evidence FROM jobs WHERE id = ?', (space_old_id,)).fetchone()['evidence']
+            iso_old_left = con.execute('SELECT evidence FROM jobs WHERE id = ?', (iso_old_id,)).fetchone()['evidence']
+            con.execute("DELETE FROM jobs WHERE request_id LIKE 'v041-sweep-%'")
+            con.commit()
+        check('P1-5 공백 형식 created_at(2026-11-05 12:00:00)이 경계 당일이면 지우지 않는다',
+              edge_left is not None, '%s %s' % (swept_formats, edge_left))
+        check('P1-5 공백 형식이라도 30일을 넘긴 행은 지운다', space_old_left is None, str(space_old_left))
+        check('P1-5 ISO 형식(finished_at)도 같은 기준으로 판정한다', iso_old_left is None, str(iso_old_left))
+
+        # P1-6 무효화 CAS가 3회 연속 0행이면 payload_changed가 아니라 approval_race.
+        p16 = v2_job('v041-cas-contention', 'CAS 3회 실패')
+        p16_token = v3_approve_and_token(p16)
+        change_payload(p16['id'], 'CAS 경합용 변경')
+        cas_attempts = []
+        real_cas = app.jobs._invalidate_approval_cas
+
+        def always_zero_cas(con_, job_id_, approved_hash_, reason_, when_):
+            cas_attempts.append(reason_)
+            fresh = con_.execute('SELECT %s FROM jobs WHERE id = ?' % app.jobs._COLUMNS,
+                                 (job_id_,)).fetchone()
+            return 0, fresh
+
+        p16_error = None
+        app.jobs._invalidate_approval_cas = always_zero_cas
+        try:
+            with app.connect() as con:
+                p16_row = con.execute('SELECT %s FROM jobs WHERE id = ?' % app.jobs._COLUMNS,
+                                      (p16['id'],)).fetchone()
+                app.jobs._payload_changed_response(con, p16['id'], p16_row, app.jobs.action_hash(p16_row))
+        except app.jobs.JobError as err:
+            p16_error = err
+        finally:
+            app.jobs._invalidate_approval_cas = real_cas
+        check('P1-6 CAS 3회 연속 0행 → 409 code=approval_race(무효화가 일어나지 않았으면 payload_changed가 아니다)',
+              bool(p16_token) and p16_error is not None and p16_error.status == 409
+              and p16_error.code == app.jobs.APPROVAL_RACE_CODE, str(p16_error))
+        check('P1-6 그 문구는 무효화·재승인을 단정하지 않는다',
+              p16_error is not None and str(p16_error) == app.jobs.APPROVAL_RACE_CONTENTION_ERROR,
+              str(p16_error))
+        check('P1-6 재시도는 3회이고, 0행이었으므로 승인 토큰은 보존된다',
+              cas_attempts == ['payload_changed'] * 3
+              and v2_raw(p16['id'])['approval_token'] is not None
+              and v2_raw(p16['id'])['invalidated_reason'] is None,
+              '%s %s' % (cas_attempts, str(dict(v2_raw(p16['id'])))[:200]))
+
+        # P2-7 health 확인용 _get_json은 로컬 주소에만 요청을 만든다.
+        p27_calls = []
+        real_local_opener = providers.local_opener
+        real_urlopen = urllib.request.urlopen
+
+        def counting_opener():
+            p27_calls.append('opener')
+            return real_local_opener()
+
+        def counting_urlopen(*args, **kwargs):
+            p27_calls.append('urlopen')
+            return real_urlopen(*args, **kwargs)
+
+        providers.local_opener = counting_opener
+        urllib.request.urlopen = counting_urlopen
+        try:
+            p27_error = None
+            p27_unexpected = None
+            try:
+                providers._get_json('http://example.com/api/tags')
+            except providers.ProviderError as err:
+                p27_error = err
+            except Exception as err:  # noqa: BLE001 — 정책 오류가 아닌 예외도 실패로 본다(요청을 보냈다는 뜻)
+                p27_unexpected = '%s: %s' % (type(err).__name__, err)
+            p27_remote_calls = list(p27_calls)
+            p27_calls.clear()
+            p27_probe = FakeOllama()
+            p27_probe.start()
+            try:
+                p27_tags = providers._get_json(p27_probe.base + '/api/tags')
+            finally:
+                p27_probe.stop()
+            p27_local_calls = list(p27_calls)
+        finally:
+            providers.local_opener = real_local_opener
+            urllib.request.urlopen = real_urlopen
+        check('P2-7 로컬이 아닌 주소면 요청을 만들지 않고 정책 오류(local_endpoint_not_loopback)',
+              p27_unexpected is None and p27_error is not None
+              and getattr(p27_error, 'code', None) == providers.LOCAL_ENDPOINT_CODE
+              and p27_remote_calls == [], '%s %s %s' % (p27_error, p27_unexpected, p27_remote_calls))
+        check('P2-7 loopback 주소는 프록시를 무시하는 로컬 opener로만 읽는다(urlopen 미사용)',
+              isinstance(p27_tags, dict) and p27_local_calls == ['opener'],
+              '%s %s' % (str(p27_tags)[:80], p27_local_calls))
 
     finally:
         v2_server.shutdown()

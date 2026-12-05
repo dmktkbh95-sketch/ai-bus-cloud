@@ -325,10 +325,19 @@ def ollama_model(requested=''):
 
 
 def _get_json(url, timeout=1.5):
-    """짧은 상태 확인용 GET — health가 오래 붙잡히지 않도록 타임아웃을 늘리지 않는다(HARU_PROVIDER_TIMEOUT 미적용)."""
+    """짧은 상태 확인용 GET — health가 오래 붙잡히지 않도록 타임아웃을 늘리지 않는다(HARU_PROVIDER_TIMEOUT 미적용).
+
+    **로컬(loopback·허용 목록) 주소에만 요청을 보낸다**(v0.4.1). v0.4.0은 `local_endpoint_allowed(url)`이
+    False인 주소를 프록시를 읽는 `urlopen`으로 보냈다 — `OLLAMA_HOST`를 원격 URL로 바꾸면 health 확인이
+    환경 프록시를 거쳐 밖으로 나갔다(로컬 전용 전제 위반). 이제는 정책 오류(`local_endpoint_not_loopback`)를
+    내고 요청을 만들지 않는다. 허용된 주소라도 프록시·리다이렉트를 막은 `local_opener()`로만 연다.
+    """
+    problem = local_endpoint_problem(url)
+    if problem:
+        raise ProviderError(problem, status=400, code=LOCAL_ENDPOINT_CODE)
     req = urllib.request.Request(url, method='GET')
     req.add_header('accept', 'application/json')
-    with _open(req, timeout, local=local_endpoint_allowed(url)) as res:
+    with local_opener().open(req, timeout=timeout) as res:
         return json.loads(res.read().decode('utf-8', 'replace'))
 
 

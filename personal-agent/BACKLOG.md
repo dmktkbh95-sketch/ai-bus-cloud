@@ -29,6 +29,13 @@
 
 ## 닷에게 넘길 것
 
+- **v0.4.1 계약(변경점만)**:
+  ①`/run`의 409에 `code=approval_race`가 하나 더 생겼다 — 무효화 CAS가 3회 연속 0행(승인·내용이 계속 바뀜)일 때다. 문구 "승인 상태가 계속 바뀌고 있어요. 잠시 뒤 다시 확인해 주세요."이고 **승인은 무효가 아니다(토큰 보존)** — `payload_changed`(재승인 필요)와 구분해 보여 준다.
+  ②슬롯을 기다리는 중 취소된 작업은 이제 모델을 부르지 않고 `failed` + `errorCode=cancelled`(문구 `실행 전에 취소되어 모델을 호출하지 않았어요.`)로 끝난다 — 앱은 이미 `cancelled`를 다룬다.
+  ③옛 running 행 구제(`approved_at` → `approval_consumed_at`)는 **기본 꺼짐**. 앱 동작 변화는 없지만, `orphan_running_no_approval`로 정리되는 행이 늘 수 있다.
+  ④키 파일 권한을 좁히지 못하면 `HARU_HMAC_STRICT=1`에서만 기동/실행이 실패한다(`EvidenceKeyError` → `evidence_write_failed`). 기본은 경고 후 계속.
+- **이식 범위**: `guard/guarded_dispatch.py`는 원격 base 트리에 이미 존재 — 이식 불필요(닷 확인 19:45). 중복 복사하지 않는다.
+
 - **v0.4.0 계약**:
   ①무효화 409는 응답보다 먼저 커밋된다. 그래서 그 409를 받지 못했을 수 있고, 나중에 같은 토큰으로 `/run`하면 **409 `approval_invalidated`**(+`reason`·`invalidatedAt`)가 온다 — "미승인"과 구분해 보여 주고 다시 승인받는다. `GET /api/jobs/{id}`의 `invalidatedReason`·`invalidatedAt`으로도 확인 가능.
   ②작업 객체에 `attempt`(실행 회차)·`sideEffectUnknown`(bool)이 추가됐다. `sideEffectUnknown: true`(provider_timeout)면 "외부 효과가 이미 일어났을 수 있다"를 강하게 안내하고 원터치 재실행을 두지 않는다.
@@ -50,6 +57,10 @@
 - `/v1`을 직접 부르는 화면이 생기면 응답 헤더 `X-Haru-Conversation`(또는 본문 `conversationId`)을 다음 요청 헤더에 넣어야 같은 방이 유지된다(v0.1.9).
 
 ## 완료
+
+- **v0.4.1 클로드 검수 7건** — 완료(커밋 feat). ①`_record_started_evidence`가 **0행이면 False**(모델 미호출, 사유 로그) ②슬롯 획득 직후 취소 재확인 + started UPDATE에 `cancel_requested_at IS NULL`을 같은 문장으로(둘 다) ③`gave_up` 판정과 호출 스레드 종료를 같은 락으로(늦은 결과 유실 없음) ④키 파일을 임시 파일 + `os.link`로 원자 생성(빈 파일 읽기 없음) ⑤보존 정리를 `datetime()` 정규화로(형식 혼재 시 하루 일찍 삭제 없음 — **`finished_at` 있는 행만 보는 대안은 쓰지 않았다**: `finished_at`이 빈 옛 종료 행이 무기한 남아 삭제 정책이 무의미해진다. 정규화 비교가 더 정확하고 대상도 넓다) ⑥CAS 3회 실패는 `payload_changed` 대신 `approval_race`(토큰 보존) ⑦health GET(`_get_json`)은 로컬 주소에만(아니면 요청 없이 `local_endpoint_not_loopback`). 검사 23종(smoke 33), 수정 전 코드에서 각 항목 검사가 실패하는 것도 확인.
+- **v0.4.1 닷 재감사 2건** — 완료(커밋 feat). ①옛 running 행 구제는 **기본 OFF**(`HARU_LEGACY_RESCUE=1`일 때만, 켜도 `attempt=0` 한정) — 기본은 전부 `failed` + `orphan_running_no_approval`(모델 미호출). 기존 검사 (a)는 env를 켠 상태로 유지하고, env 미설정 시 같은 행이 failed가 되는 검사를 추가했다. ②키 파일 권한을 0600으로 좁히지 못하면 경고(기본) / `HARU_HMAC_STRICT=1`이면 `EvidenceKeyError`(fail-closed) / 새로 만드는 키는 항상 fail-closed. 검사 6종(⑦(a0)·env 활성·P1-4b 3종 + 기본값 확인).
+- **v0.4.1 문서 보강** — `claim_conversation`이 먼저 만드는 빈 방 행이 요청 실패 시에도 남는 것은 의도된 trade-off로 DECISIONS 25에 명시(경쟁을 닫는 대신 빈 방, 방 목록에서 메시지 0인 방은 거를 것).
 
 - **v0.4.0 대화방 소유권 등록 경쟁·토큰 교체** — 완료(커밋 feat). `claim_conversation`이 `INSERT … ON CONFLICT(id) DO NOTHING`으로 방을 먼저 만들고(동시 첫 요청에서 한 쪽만 `new`), 진 쪽은 400 `conversation_owner_mismatch`. 토큰 교체는 `HARU_TOKEN_PREVIOUS`로 기동하면 `migrate_conversation_owners`가 옛 소유자를 새 토큰 값으로 옮긴다(멱등). 검사 8종(smoke 32).
 - **v0.4.0 옛 행 구제 조건 한정** — 완료(커밋 feat). `sweep_orphan_running`의 `approved_at → approval_consumed_at` 구제는 `attempt = 0`인 행만. `attempt > 0` + consumed NULL은 failed(`orphan_running_no_approval`). 검사 2종(smoke 29).
