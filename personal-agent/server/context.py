@@ -9,6 +9,7 @@
 import json
 
 import memory
+import oss_memory_rank
 import providers
 import tools
 
@@ -128,6 +129,7 @@ def build_context(con, message, conversation_id='', history=None, request_memori
     """
     persona = load_persona(con, persona_id)
     approved = memory.collect_items(con, request_memories)
+    approved = oss_memory_rank.rank(approved, message)
 
     if isinstance(history, list):
         # 클라이언트가 이력을 직접 보냈다면 그게 그 대화의 이력이다(빈 배열이면 이력 없음).
