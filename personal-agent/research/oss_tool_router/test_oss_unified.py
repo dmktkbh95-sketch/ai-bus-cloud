@@ -13,7 +13,7 @@ class UnifiedContracts(unittest.TestCase):
         counts=Counter(m for r in rows for m in r["modes"])
         self.assertEqual(dict(counts),{"router_fixture":10,"library_fixture":55,
             "local_service":6,"cli_fixture":6,"cli_discovery":13,
-            "gateway_contract":8,"host_service":3})
+            "gateway_contract":8,"host_service":3,"native_inspection":5})
         self.assertTrue(all(not r["production_enabled"] and
                             r["verification"]=="not_run" for r in rows))
     def test_no_unapproved_execution(self):
