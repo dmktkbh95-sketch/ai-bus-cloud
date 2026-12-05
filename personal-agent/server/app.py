@@ -59,6 +59,7 @@ DEFAULT_ORIGINS = ('capacitor://localhost', 'http://localhost')
 
 MEMORY_ID_PATH = re.compile(r'^/api/memories/(\d+)$')
 JOB_ID_PATH = re.compile(r'^/api/jobs/(\d+)$')
+JOB_PREVIEW_PATH = re.compile(r'^/api/jobs/(\d+)/approval-preview$')
 JOB_STATE_PATH = re.compile(r'^/api/jobs/(\d+)/state$')
 JOB_APPROVE_PATH = re.compile(r'^/api/jobs/(\d+)/approve$')
 JOB_RUN_PATH = re.compile(r'^/api/jobs/(\d+)/run$')
@@ -417,6 +418,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/schedules':
                 self._handle_local_schedule_list()
                 return
+            preview = JOB_PREVIEW_PATH.fullmatch(path)
+            if preview:
+                self._handle_approval_preview(int(preview.group(1)))
+                return
             job_id = JOB_ID_PATH.match(path)
             if job_id:
                 self._handle_job_get(int(job_id.group(1)))
@@ -658,6 +663,21 @@ class Handler(BaseHTTPRequestHandler):
             self._db_error(err, '작업 상태 변경')
             return
         self._json(200, {'ok': True, 'job': job})
+
+    def _handle_approval_preview(self, job_id):
+        if not auth_token():
+            self._error(403, '승인 내용을 보려면 서버 토큰이 필요합니다.')
+            return
+        try:
+            with connect() as con:
+                result = approvals.preview(con, job_id)
+        except jobs.JobError as err:
+            self._error(err.status, str(err))
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '승인 내용 조회')
+            return
+        self._json(200, result)
 
     def _handle_job_approve(self, job_id):
         # Local no-token mode has no stable actor to bind a one-use approval to.
