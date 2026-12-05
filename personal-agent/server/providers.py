@@ -66,6 +66,7 @@ DEFAULT_MODEL = {
     'openrouter': 'meta-llama/llama-3.3-70b-instruct:free',
 }
 
+LOCAL_OSS_PROVIDERS = {'llama_cpp', 'vllm', 'mlx_lm'}
 PROVIDER_ORDER = ['ollama', 'gemini', 'groq', 'openrouter', 'openai_compatible']
 API_PROVIDERS = ['gemini', 'groq', 'openrouter']
 
@@ -443,6 +444,26 @@ def _auto_ollama():
     return ('ollama', info['models'][0])
 
 
+def oss_local_config(provider, requested=''):
+    # One explicitly configured engine, numeric loopback only, no implicit fallback.
+    if os.environ.get('HARU_OSS_LOCAL_ENGINE') != provider or provider not in LOCAL_OSS_PROVIDERS:
+        raise ProviderError('로컬 OSS 엔진이 활성화되지 않았어요.', status=403)
+    if os.environ.get('HARU_OSS_LOCAL_EGRESS_BLOCKED') != '1':
+        raise ProviderError('로컬 엔진의 외부 연결 차단 확인이 필요해요.', status=403)
+    raw = os.environ.get('HARU_OSS_LOCAL_PORT', '')
+    try:
+        port = int(raw)
+        if not 1 <= port <= 65535: raise ValueError
+    except ValueError:
+        raise ProviderError('로컬 엔진 포트 설정 오류', status=400)
+    model = os.environ.get('HARU_OSS_LOCAL_MODEL', '').strip()
+    if not model or len(model)>120 or any(ch not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:/@-' for ch in model) or 'cloud' in model.lower():
+        raise ProviderError('명시적인 로컬 모델 설정이 필요해요.', status=400)
+    if requested and requested != model:
+        raise ProviderError('설정된 로컬 모델만 사용할 수 있어요.', status=400)
+    return 'http://127.0.0.1:%d' % port, model
+
+
 def choose(user_provider='', user_model=''):
     """지정한 제공자가 있으면 그걸, 없으면 로컬만 고른다.
 
@@ -452,6 +473,10 @@ def choose(user_provider='', user_model=''):
     """
     if user_provider == 'ollama':
         return 'ollama', ollama_model(user_model)
+
+    if user_provider in LOCAL_OSS_PROVIDERS:
+        _, selected = oss_local_config(user_provider, user_model)
+        return user_provider, selected
 
     if user_provider == RESEARCH_PROVIDER:
         # 명시적으로 골랐을 때만, 그리고 열려 있을 때만. 자동 후보에는 절대 없다.
@@ -523,6 +548,9 @@ def build_payload(provider, model, context):
             'stream': False,
             'options': {'temperature': 0.6, 'num_predict': 900},
         }
+    if provider in LOCAL_OSS_PROVIDERS:
+        return {'model': model, 'messages': wire, 'stream': False,
+                'temperature': 0.6, 'max_tokens': 900}
     if provider in ('groq', 'openrouter'):
         return {
             'model': model,
@@ -887,6 +915,24 @@ def stream_chat(context, provider='', model=''):
     yield ('done', {'usage': result.get('usage')})
 
 
+def _oss_local_chat(provider, model, payload):
+    url, _ = oss_local_config(provider, model)
+    data = _post_json(url + '/v1/chat/completions', payload, {}, timeout=180, local=True)
+    choices = data.get('choices') if isinstance(data, dict) else None
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        raise ProviderError('로컬 모델 응답 형식 오류', status=502)
+    choice = choices[0]
+    msg = choice.get('message')
+    if choice.get('finish_reason') != 'stop' or not isinstance(msg, dict) or msg.get('tool_calls'):
+        raise ProviderError('로컬 모델 응답이 완료되지 않았어요.', status=502, code=STREAM_INCOMPLETE_CODE)
+    text = msg.get('content')
+    if not isinstance(text, str) or not text.strip():
+        raise ProviderError('로컬 모델 응답이 비어 있어요.', status=502)
+    usage = data.get('usage')
+    usage = usage if isinstance(usage, dict) else {}
+    return {'reply': text, 'usage': {'input': usage.get('prompt_tokens'), 'output': usage.get('completion_tokens')}}
+
+
 def chat(context, provider='', model=''):
     """대화 1회. context는 context.py의 build_context 결과."""
     provider, model = choose(provider, model)
@@ -894,6 +940,8 @@ def chat(context, provider='', model=''):
 
     if provider == 'ollama':
         result = _ollama(model, payload)
+    elif provider in LOCAL_OSS_PROVIDERS:
+        result = _oss_local_chat(provider, model, payload)
     elif provider == 'gemini':
         result = _gemini(model, payload)
     elif provider == 'groq':
@@ -916,5 +964,5 @@ def chat(context, provider='', model=''):
     # 응답에 적히는 제공자·모델은 실제로 호출한 경로와 같아야 한다.
     result['provider'] = provider
     result['model'] = model
-    result['external'] = provider != 'ollama'
+    result['external'] = provider != 'ollama' and provider not in LOCAL_OSS_PROVIDERS
     return result
