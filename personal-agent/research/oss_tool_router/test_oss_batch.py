@@ -3,8 +3,7 @@ from unittest.mock import patch
 from types import SimpleNamespace
 import subprocess
 from oss_inventory import catalog
-from oss_extended_fixtures import FIXTURES
-from oss_batch import coverage, run, child
+from oss_batch import FIXTURES, coverage, run, child
 
 class BatchContract(unittest.TestCase):
     def test_coverage(self):
