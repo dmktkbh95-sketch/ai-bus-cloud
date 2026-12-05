@@ -60,9 +60,10 @@ export async function approveAndRun(base, job) {
     throw Error('검증된 승인 대상이 아닙니다. 최신 서버 계약이 필요합니다.');
   }
   const root='/api/jobs/'+job.id;
-  const result=await request(base,root+'/approve','POST',{expectedActionHash:job.actionHash});
-  if (result.actionHash !== job.actionHash || typeof result.approvalToken !== 'string' || !result.approvalToken || result.approvalToken.length > 2048) {
+  const expectedActionHash=job.actionHash;
+  const result=await request(base,root+'/approve','POST',{expectedActionHash});
+  if (result.actionHash !== expectedActionHash || job.actionHash !== expectedActionHash || typeof result.approvalToken !== 'string' || !result.approvalToken || result.approvalToken.length > 2048) {
     throw Error('승인 응답 검증 실패. 실행하지 않았습니다.');
   }
-  return request(base,root+'/run','POST',{approvalToken:result.approvalToken},20000);
+  return request(base,root+'/run','POST',{approvalToken:result.approvalToken,expectedActionHash:result.actionHash},20000);
 }
