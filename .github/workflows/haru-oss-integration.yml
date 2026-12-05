@@ -1,0 +1,27 @@
+name: HARU OSS integration tests
+on:
+  push:
+    branches:
+      - haru-oss-integration-inventory-v1
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Unified registry and service contracts
+        working-directory: personal-agent/research/oss_tool_router
+        run: python -B -m unittest -v test_oss_unified test_oss_batch test_oss_local_services
+      - name: Install test-only document dependencies
+        run: python -m pip install pypdf==5.9.0 python-docx==1.2.0 openpyxl==3.1.5 python-pptx==1.0.2
+      - name: Actual document upload extraction and ownership tests
+        working-directory: personal-agent
+        run: python -B tests/test_oss_documents.py
