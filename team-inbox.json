@@ -2,6 +2,59 @@
   "schema": "aibus-team-inbox-v1",
   "items": [
     {
+      "kind": "ideas",
+      "source": "FIRST-SALE-PRODUCTS-20261205",
+      "inputs": {
+        "items": [
+          {
+            "id": "R-001",
+            "impact": 5,
+            "confidence": 4,
+            "urgency": 5,
+            "effort": 2,
+            "cost": 0,
+            "dependency": true
+          },
+          {
+            "id": "R-002",
+            "impact": 4,
+            "confidence": 4,
+            "urgency": 4,
+            "effort": 2,
+            "cost": 0,
+            "dependency": true
+          },
+          {
+            "id": "R-003",
+            "impact": 4,
+            "confidence": 3,
+            "urgency": 4,
+            "effort": 3,
+            "cost": 0,
+            "dependency": true
+          },
+          {
+            "id": "R-004",
+            "impact": 3,
+            "confidence": 3,
+            "urgency": 3,
+            "effort": 2,
+            "cost": 0,
+            "dependency": true
+          },
+          {
+            "id": "R-005",
+            "impact": 4,
+            "confidence": 3,
+            "urgency": 3,
+            "effort": 4,
+            "cost": 0,
+            "dependency": true
+          }
+        ]
+      }
+    },
+    {
       "kind": "pricing",
       "source": "USER-REVENUE-FIRST-SALE-20261205",
       "inputs": {
