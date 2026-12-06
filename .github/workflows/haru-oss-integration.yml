@@ -86,3 +86,7 @@ jobs:
       - name: Queue fencing and artifact integrity
         working-directory: personal-agent
         run: python -B tests/test_haru_queue_hardening.py
+
+      - name: Durable chain effect and stream runtime guard
+        working-directory: personal-agent
+        run: python -B tests/test_chain_runtime_guard.py
