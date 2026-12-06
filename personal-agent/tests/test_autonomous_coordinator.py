@@ -88,4 +88,55 @@ class CoordinatorTests(unittest.TestCase):
             self.db.execute("UPDATE autonomous_candidate_jobs SET state='blocked'")
         self.assertEqual(self.go()["state"],"waiting_dependencies")
         self.assertEqual(self.calls,[])
+
+    def test_diagnose_read_only_and_no_model_calls(self):
+        entries=self.entries()
+        before=self.db.total_changes
+        result=c.diagnose(self.db,entries,c.policy_digest(entries))
+        self.assertEqual(result["readyUnadmitted"],1)
+        self.assertEqual(result["ledgerCompleted"],0)
+        self.assertFalse(result["productionVerified"])
+        self.assertEqual(result["findings"][0]["code"],"waiting_dependency")
+        self.assertEqual(self.db.total_changes,before)
+        self.assertEqual(self.calls,[])
+    def test_diagnose_policy_and_foreign_queue(self):
+        entries=self.entries()
+        result=c.diagnose(self.db,entries,"0"*64)
+        self.assertEqual(result["findings"][0]["code"],"policy_digest_mismatch")
+        t=self.task(4)
+        d.enqueue(self.db,t,approved_digest=d.digest(d.canonical(t.payload())))
+        result=c.diagnose(self.db,entries,c.policy_digest(entries))
+        self.assertEqual(result["state"],"blocked")
+        self.assertEqual(result["findings"][0]["code"],"foreign_active_task")
+        self.assertNotIn("task4",json.dumps(result))
+    def test_diagnose_unresolved_effect(self):
+        entries=self.entries()
+        t=self.task(1)
+        d.enqueue(self.db,t,approved_digest=d.digest(d.canonical(t.payload())))
+        with self.db:
+            self.db.execute("UPDATE autonomous_candidate_jobs SET state='tested'")
+        result=c.diagnose(self.db,entries,c.policy_digest(entries))
+        self.assertEqual(result["findings"][0]["code"],"unresolved_effect")
+        self.assertEqual(self.calls,[])
+    def test_diagnose_blocked_dependencies(self):
+        entries=self.entries()
+        t=self.task(1)
+        d.enqueue(self.db,t,approved_digest=d.digest(d.canonical(t.payload())))
+        with self.db:
+            self.db.execute("UPDATE autonomous_candidate_jobs SET state='blocked'")
+        result=c.diagnose(self.db,entries,c.policy_digest(entries))
+        self.assertEqual(result["readyUnadmitted"],0)
+        self.assertIn("blocked_dependency",[f["code"] for f in result["findings"]])
+    def test_diagnose_completion_evidence_and_corruption(self):
+        entries=self.entries()
+        self.assertEqual(self.go()["state"],"completed")
+        result=c.diagnose(self.db,entries,c.policy_digest(entries))
+        self.assertEqual(result["ledgerCompleted"],1)
+        self.assertEqual(result["readyUnadmitted"],1)
+        with self.db:
+            self.db.execute("UPDATE autonomous_candidate_jobs SET draft_receipt=test_receipt")
+        result=c.diagnose(self.db,entries,c.policy_digest(entries))
+        self.assertEqual(result["ledgerCompleted"],0)
+        self.assertEqual(result["readyUnadmitted"],0)
+        self.assertEqual(result["findings"][0]["code"],"completion_receipt_inconsistent")
 if __name__=="__main__":unittest.main()
