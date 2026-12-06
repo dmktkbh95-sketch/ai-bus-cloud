@@ -4,6 +4,7 @@ on:
     branches:
       - haru-oss-integration-inventory-v1
       - haru-self-diagnosis-v1
+      - haru-korean-command-profile-v1
   workflow_dispatch:
 permissions:
   contents: read
@@ -83,6 +84,10 @@ jobs:
       - name: Policy-bound unattended development coordinator
         working-directory: personal-agent
         run: python -B tests/test_autonomous_coordinator.py
+
+      - name: Korean command profile regression and context integration
+        working-directory: personal-agent
+        run: python -B tests/test_command_profile_kr.py
 
       - name: Queue fencing and artifact integrity
         working-directory: personal-agent
