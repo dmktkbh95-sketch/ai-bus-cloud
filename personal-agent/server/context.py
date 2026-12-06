@@ -7,6 +7,7 @@
 """
 
 import json
+import command_profile_kr
 
 import memory
 import oss_memory_rank
@@ -139,7 +140,7 @@ def build_context(con, message, conversation_id='', history=None, request_memori
 
     messages = past + [{'role': 'user', 'content': message}]
     items = [item for item in (attachments or []) if isinstance(item, dict)]
-    extra = []
+    extra = [command_profile_kr.prompt_block(message)]
     if use_tools:
         extra.append(tools.prompt_block())
     if items:
