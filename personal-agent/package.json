@@ -1,8 +1,8 @@
 {
   "name": "haru-personal-agent",
-  "version": "0.1.0",
+  "version": "0.5.0-alpha.1",
   "private": true,
-  "description": "폰에 설치해 쓰는 개인 AI 에이전트 v0.1 (웹 + Capacitor + 로컬 Python 서버)",
+  "description": "HARU personal AI Android alpha (client only)",
   "scripts": {
     "cap:sync": "cap sync android",
     "cap:android": "cap add android && cap sync android",
@@ -12,10 +12,10 @@
     "test": "python3 tests/smoke_test.py && python3 tests/verify_frontend.py"
   },
   "dependencies": {
-    "@capacitor/android": "^6.2.0",
-    "@capacitor/core": "^6.2.0"
+    "@capacitor/android": "6.2.0",
+    "@capacitor/core": "6.2.0"
   },
   "devDependencies": {
-    "@capacitor/cli": "^6.2.0"
+    "@capacitor/cli": "6.2.0"
   }
 }
