@@ -62,3 +62,7 @@ jobs:
       - name: DeepSeek S2 research helper regression gate
         working-directory: personal-agent
         run: python -B tests/test_deepseek_s2.py
+
+      - name: Development mailbox lease and review gate
+        working-directory: personal-agent
+        run: python -B tests/test_dev_mailbox.py
