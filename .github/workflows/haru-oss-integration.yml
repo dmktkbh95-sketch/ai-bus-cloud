@@ -50,3 +50,7 @@ jobs:
       - name: Gemini proposal-only runtime gates
         working-directory: personal-agent
         run: python -B tests/test_gemini_runtime.py
+
+      - name: DeepSeek S1 epistemic and labelled benchmark gates
+        working-directory: personal-agent
+        run: python -B tests/test_deepseek_s1.py
