@@ -78,3 +78,7 @@ jobs:
       - name: Autonomous candidate development loop
         working-directory: personal-agent
         run: python -B tests/test_autonomous_dev.py
+
+      - name: Policy-bound unattended development coordinator
+        working-directory: personal-agent
+        run: python -B tests/test_autonomous_coordinator.py
