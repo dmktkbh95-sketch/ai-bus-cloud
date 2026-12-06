@@ -1,0 +1,106 @@
+[
+  {
+    "repo": "assistant-ui/assistant-ui",
+    "license": "MIT",
+    "basis": "6a70f5b2521591a85ac6fb1f028c3bec76aaddb6",
+    "licenses": {
+      "LICENSE": "eafb05991a572efa34097474b31fef45b14a8879ed1d1a8fd77de62e6fa7d275"
+    },
+    "paths": [
+      "apps/docs/components/demo/elements/aui/thread.tsx",
+      "apps/docs/components/demo/elements/aui/thread-list.tsx",
+      "apps/docs/components/demo/elements/aui/markdown-text.tsx",
+      "packages/react-devtools/src/views/activity/EventLogRow.tsx",
+      "packages/react-devtools/src/views/activity/EventStreamPane.tsx"
+    ]
+  },
+  {
+    "repo": "huggingface/chat-ui",
+    "license": "Apache-2.0",
+    "basis": "e1e11fdd71c9fa260cd9c154789f904c1e0dffee",
+    "licenses": {
+      "LICENSE": "79a690466d619ec16e3b05dea75fc591c3f4b767394ffc24389927cf38717f65"
+    },
+    "paths": [
+      "src/lib/components/chat/ChatInput.svelte",
+      "src/lib/components/chat/ChatIntroduction.svelte",
+      "src/lib/components/chat/ChatMessage.svelte",
+      "src/lib/components/chat/ChatWindow.svelte",
+      "src/lib/components/chat/ArtifactCard.svelte",
+      "src/lib/components/chat/ArtifactPanel.svelte",
+      "src/lib/components/chat/HarnessEventChip.svelte",
+      "src/lib/components/chat/AskQuestion.svelte",
+      "src/lib/components/chat/PaneTabStrip.svelte",
+      "src/lib/components/chat/ElicitationForm.svelte"
+    ]
+  },
+  {
+    "repo": "home-assistant/frontend",
+    "license": "Apache-2.0",
+    "basis": "e0faca3b0075fdee4a5ef51bed6c09ec2c4b52d7",
+    "licenses": {
+      "LICENSE.md": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "paths": [
+      "src/components/ha-empty-state.ts",
+      "src/components/ha-log-viewer.ts",
+      "src/components/ha-assist-chat.ts",
+      "src/components/ha-sidebar.ts",
+      "src/components/ha-header-bar.ts",
+      "src/components/ha-dialog-header.ts",
+      "src/panels/config/dashboard/dashboard-card.ts",
+      "src/panels/config/apps/common/empty-state.ts"
+    ]
+  },
+  {
+    "repo": "louislam/uptime-kuma",
+    "license": "MIT",
+    "basis": "d8e08ffb17a8ce7bfffaf362e303fb4f60be2048",
+    "licenses": {
+      "LICENSE": "a0e4fe6bed45a817794411c8ddf2deffbe010ac3a2b2f47e5b8d2fe2f9486883"
+    },
+    "paths": [
+      "src/pages/Dashboard.vue",
+      "src/pages/DashboardHome.vue",
+      "src/pages/StatusPage.vue",
+      "src/pages/ManageStatusPage.vue",
+      "src/components/Status.vue",
+      "src/dashboard-progress.ts"
+    ]
+  },
+  {
+    "repo": "lissy93/dashy",
+    "license": "MIT",
+    "basis": "98fc80b765146445d00fd198e2cda0b239345a10",
+    "licenses": {
+      "LICENSE": "78f1376d78c6b01c82cb4cb57b5a15155c229093f0343e1f2f8052360b880bd7"
+    },
+    "paths": [
+      "src/components/MinimalView/MinimalHeading.vue",
+      "src/components/MinimalView/MinimalSearch.vue",
+      "src/components/MinimalView/MinimalSection.vue",
+      "src/views/Minimal.vue",
+      "src/components/LinkItems/StatusIndicator.vue",
+      "src/components/Widgets/UptimeKumaStatusPage.vue",
+      "src/components/Settings/ViewSwitcher.vue"
+    ]
+  },
+  {
+    "repo": "cosscom/ui",
+    "license": "MIT",
+    "basis": "30e2d2bc4fdfa71087dd9d14cb309323023e7fd2",
+    "licenses": {
+      "LICENSE": "c5fd4e7b2b9cc46c144299257369d50ad025fda76e7d731928c7301810c02227"
+    },
+    "paths": [
+      "packages/ui/src/chat/chat-bubble.tsx",
+      "packages/ui/src/chat/chat-conversation.tsx",
+      "packages/ui/src/chat/chat-date-pill.tsx",
+      "packages/ui/src/chat/chat-delivery-indicator.tsx",
+      "packages/ui/src/chat/chat-jump-to-latest-button.tsx",
+      "packages/ui/src/chat/chat-message-actions.tsx",
+      "packages/ui/src/chat/chat-message-layout.tsx",
+      "packages/ui/src/chat/chat-reply-preview.tsx"
+    ]
+  }
+]
