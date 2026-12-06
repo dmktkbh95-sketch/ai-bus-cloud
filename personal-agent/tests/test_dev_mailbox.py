@@ -45,6 +45,26 @@ class Mailbox(unittest.TestCase):
         self.assertFalse(m.submit(self.c,"c1",x["task"],x["lease_token"],"b"*64,actor="deepseek",now=20))
         self.assertIsNone(m.claim(self.c,actor="deepseek",now=20))
         self.assertEqual(m.status(self.c,"c1",actor="gpt",now=20)[0][2],"review_required")
+    def test_expired_slots_still_block_capacity(self):
+        for cycle in ("c1","c2","c3"):
+            d.seed(self.c,cycle)
+            m.offer(self.c,cycle,"review_candidate","deepseek","a"*64,actor="gpt")
+        first=m.claim(self.c,actor="deepseek",now=10,lease_seconds=5)
+        second=m.claim(self.c,actor="deepseek",now=10,lease_seconds=5)
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.c.close(); self.c=sqlite3.connect(self.path)
+        self.assertIsNone(m.claim(self.c,actor="deepseek",now=16))
+        self.assertEqual(m.status(self.c,"c1",actor="gpt",now=16)[0][2],"review_required")
+        self.assertFalse(m.submit(self.c,"c1","review_candidate",first["lease_token"],"b"*64,actor="deepseek",now=16))
+    def test_late_result_after_ledger_terminal(self):
+        self.offer()
+        x=m.claim(self.c,actor="deepseek",now=10)
+        d.complete(self.c,"c1","review_candidate","c"*64,verified=False)
+        self.assertFalse(m.heartbeat(self.c,"c1","review_candidate",x["lease_token"],actor="deepseek",now=11))
+        self.assertFalse(m.submit(self.c,"c1","review_candidate",x["lease_token"],"b"*64,actor="deepseek",now=12))
+        self.assertEqual(m.status(self.c,"c1",actor="gpt",now=12)[0][2],"review_required")
+        self.assertEqual(d.pending(self.c,"c1"),())
     def test_concurrent_claim(self):
         self.offer()
         def take(_):
