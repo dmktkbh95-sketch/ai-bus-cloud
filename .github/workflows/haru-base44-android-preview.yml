@@ -28,6 +28,7 @@ jobs:
         base64 -d haru-android-build/source.zip.b64 > /tmp/haru-ui.zip
         echo '80c8bdebadcfd6ab290a72c62ae06f068f30090727d87a3a763d061ac9933aee /tmp/haru-ui.zip' | sha256sum -c -
         unzip -q /tmp/haru-ui.zip -d /tmp/haru-ui
+        patch -d /tmp/haru-ui -p1 < "$GITHUB_WORKSPACE/haru-android-build/voice-review/voice.patch"
     - name: Test and build original frontend
       working-directory: /tmp/haru-ui
       run: |
@@ -45,6 +46,7 @@ jobs:
         cp -a /tmp/haru-ui/dist-spa www
         printf '%s\n' '{"appId":"com.haru.base44.integration","appName":"HARU","webDir":"www","server":{"androidScheme":"https"}}' > capacitor.config.json
         npx cap add android
+        python3 /tmp/haru-ui/native-android/install-voice.py /tmp/haru-native
         npx cap sync android
         python3 -c "from pathlib import Path; a=Path('www'); b=Path('android/app/src/main/assets/public'); assert all((b/p.relative_to(a)).read_bytes()==p.read_bytes() for p in a.rglob('*') if p.is_file())"
         cd android
