@@ -11,6 +11,9 @@ import sqlite3
 from dev_followup import NEXT
 
 AGENTS=frozenset(("gpt","gemini","deepseek","buddy","groq"))
+# An expired worker might still be running. Review-required slots are not freed
+# automatically; independent reconciliation is needed before resuming capacity.
+MAX_UNRESOLVED=2
 def _id(v):
     if not isinstance(v,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",v):
         raise ValueError("invalid_id")
@@ -58,7 +61,7 @@ def offer(con,cycle,task,recipient,candidate_digest,*,actor):
         con.rollback(); raise
 
 def _expire(con,now):
-    con.execute("UPDATE dev_mailbox SET state='review_required',lease_hash=NULL,lease_until=NULL WHERE state='leased' AND lease_until<=?",(now,))
+    con.execute("UPDATE dev_mailbox SET state='review_required',lease_hash=NULL,lease_until=NULL WHERE state='leased' AND (lease_until<=? OR NOT EXISTS (SELECT 1 FROM dev_proposals p WHERE p.cycle=dev_mailbox.cycle AND p.task=dev_mailbox.task AND p.state='proposed'))",(now,))
 
 def claim(con,*,actor,now,lease_seconds=300):
     _actor(actor); _time(now)
@@ -66,6 +69,9 @@ def claim(con,*,actor,now,lease_seconds=300):
     con.execute("BEGIN IMMEDIATE")
     try:
         _expire(con,now)
+        unresolved=con.execute("SELECT COUNT(*) FROM dev_mailbox WHERE state IN (\'leased\',\'review_required\')").fetchone()[0]
+        if unresolved>=MAX_UNRESOLVED:
+            con.commit(); return None
         row=con.execute("""SELECT m.cycle,m.task,m.candidate_digest FROM dev_mailbox m
           JOIN dev_proposals p ON p.cycle=m.cycle AND p.task=m.task
           WHERE m.recipient=? AND m.state='queued' AND p.state='proposed'
