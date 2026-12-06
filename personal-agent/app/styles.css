@@ -583,3 +583,88 @@ select.input { appearance: none; }
 
 .badge--pending_approval,.badge--approved { background: #f2ead4; color: #745b2c; }
 .badge--cancelled { background: #e9e9e9; color: #525252; }
+
+
+/* HARU electric editorial theme. Layout and API behavior remain unchanged.
+ * Reference: user-supplied Base44 visual; no Base44 proprietary code/assets.
+ * Original shadow tokens from https://v3.neobrutalism.dev/docs/styling
+ * Neobrutalism components, Copyright (c) 2023 Samuel Breznjak, MIT License.
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ * Freesentation by 이주임, SIL OFL: https://freesentation.blog/freesentation
+ * Local fonts only in the app to preserve the offline/privacy boundary.
+ */
+:root {
+  --border: #000;
+  --box-shadow-x: 4px;
+  --box-shadow-y: 4px;
+  --reverse-box-shadow-x: -4px;
+  --reverse-box-shadow-y: -4px;
+  --shadow: var(--box-shadow-x) var(--box-shadow-y) 0px 0px var(--border);
+}
+:root {
+  color-scheme: light;
+  --bg: #2337f4;
+  --surface: #ffffff;
+  --surface-2: #dce0ff;
+  --ink: #111218;
+  --muted: #454755;
+  --line: #111218;
+  --accent: #ff8b36;
+  --accent-ink: #111218;
+  --warn: #8f3900;
+  --ok: #345b20;
+  --radius: 14px;
+  --tabbar-h: 66px;
+}
+body {
+  font-family: "Freesentation", "Presentation", "프리젠테이션", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  background-color: var(--bg);
+  background-image: radial-gradient(circle, rgba(0,0,65,.21) .65px, transparent .9px);
+  background-size: 4px 4px;
+}
+.app { background: transparent; }
+.topbar { background: var(--bg); color: white; border-bottom: 0; }
+.brand-name { font-weight: 900; font-size: 30px; letter-spacing: -.055em; }
+.status { color: white; background: #111218; border-radius: 9px; min-height: 44px; padding: 8px 10px; }
+.status .dot[data-state="offline"], .status .dot[data-state="unknown"] { background: #ff8b36; }
+.status .dot[data-state="online"] { background: #d6ecad; }
+.topbar .tag { color: #fff; border-color: #fff; }
+.card, .row, .input, .btn { border: 2px solid var(--line); }
+.card, .row { box-shadow: var(--shadow); }
+.hero { background: #111218; color: white; border-radius: 18px; }
+.hero-kicker { color: #ff8b36; font-weight: 700; }
+.hero-title { font-size: clamp(25px, 7vw, 38px); font-weight: 900; letter-spacing: -.045em; }
+.hero-text, .brain { color: #e4e5ee; }
+.brain { border-color: #555769; }
+.section-head h2, .section-head .count, .screen > h2, .screen > h3 { color: white; }
+.btn { min-height: 44px; font-weight: 700; }
+.btn--primary { box-shadow: 2px 2px #111218; }
+.btn--danger { background: white; color: #a12b20; border-color: #a12b20; }
+.chip { background: white; color: #111218; min-height: 44px; }
+.chip.is-active { background: #ff8b36; font-weight: 800; }
+.input:focus-visible, button:focus-visible { outline: 3px solid #ff8b36; outline-offset: 3px; }
+.screen > .hint, .screen > .footnote, .screen > .empty, .screen > .label,
+.screen > .group > h3, .screen > .group > .label, .screen > .group > .hint,
+.screen > .group > .empty, .chat-head h2, .chat-head .hint, .msg-meta { color: white; }
+.tabbar { background: #111218; border: 0; color: white; }
+.tab { color: #e0e0ed; min-height: 44px; }
+.tab.is-active { color: #ff8b36; font-weight: 800; }
+.tab-icon { font-size: 21px; }
+.toast { background: #111218; color: white; }
+@media(prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
