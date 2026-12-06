@@ -58,3 +58,7 @@ jobs:
       - name: Durable development follow-up proposal tests
         working-directory: personal-agent
         run: python -B tests/test_dev_followup.py
+
+      - name: DeepSeek S2 research helper regression gate
+        working-directory: personal-agent
+        run: python -B tests/test_deepseek_s2.py
