@@ -104,3 +104,68 @@ def snapshot(con, entries):
         st=states.get(item["task"]["task_id"],"not_admitted")
         counts[st]=counts.get(st,0)+1
     return {"catalog_tasks":len(p),"states":counts}
+
+def diagnose(con, entries, trusted_policy_digest):
+    """Read-only, deterministic self-diagnosis of the reviewed candidate queue.
+
+    Findings are bounded reason codes, not model-generated judgments or approvals.
+    Completed rows are ledger claims, not proof of production operation.
+    No external call, new task, retry, state change or policy relaxation occurs.
+    """
+    payload = catalog_payload(entries)
+    if dev.digest(dev.canonical(payload)) != trusted_policy_digest:
+        return {"schemaVersion":1,"scope":"candidate_queue","state":"blocked",
+                "findings":[{"code":"policy_digest_mismatch","priority":0,"count":1,
+                             "next":"review_pinned_catalog"}]}
+    known = {e["task"]["task_id"]:e for e in payload}
+    rows = con.execute("SELECT task_id,task_digest,task_json,state,candidate,candidate_digest,"
+                       "review_digest,test_receipt,draft_receipt FROM autonomous_candidate_jobs").fetchall()
+    states = {}
+    counts = {}
+    active = {"queued","running","generated","reviewed","tested","review_required"}
+    uncertain = {"running","generated","reviewed","tested","review_required"}
+    def record(code, priority, action):
+        key = (priority,code,action)
+        counts[key] = counts.get(key,0)+1
+    def sha(value):
+        return isinstance(value,str) and len(value)==64 and all(c in "0123456789abcdef" for c in value)
+    for ident,stored,raw,st,code,h,review,test,draft in rows:
+        if ident not in known:
+            if st in active:
+                record("foreign_active_task",0,"review_catalog_binding")
+            continue
+        expected = dev.digest(dev.canonical(known[ident]["task"]))
+        if stored != expected or not isinstance(raw,str) or dev.digest(raw) != expected:
+            record("task_integrity_mismatch",0,"review_task_integrity")
+            continue
+        states[ident] = st
+        if st in uncertain:
+            record("unresolved_effect",0,"independent_reconciliation")
+        elif st == "blocked":
+            record("candidate_blocked",1,"review_rejection_evidence")
+        elif st == "completed":
+            if (not isinstance(code,str) or not sha(h) or dev.digest(code)!=h
+                or not all(sha(x) for x in (review,test,draft))
+                or len({h,test,draft})!=3):
+                record("completion_receipt_inconsistent",0,"independent_receipt_review")
+                states[ident] = "unverified_completion"
+    ready = 0
+    for ident,e in known.items():
+        deps=e["dependencies"]
+        if states.get(ident) in ("queued","completed") and any(states.get(d)!="completed" for d in deps):
+            record("dependency_state_inconsistent",0,"review_dependency_ledger")
+        if ident not in states:
+            if all(states.get(d)=="completed" for d in deps):
+                ready += 1
+            elif any(states.get(d) in ("blocked","unverified_completion") for d in deps):
+                record("blocked_dependency",1,"review_dependency_resolution")
+            else:
+                record("waiting_dependency",2,"observe_predecessor")
+    findings=[{"code":code,"priority":priority,"count":count,"next":action}
+              for (priority,code,action),count in sorted(counts.items())]
+    return {"schemaVersion":1,"scope":"candidate_queue",
+            "state":"blocked" if any(f["priority"]==0 for f in findings) else
+                    "attention" if findings else "no_known_issue",
+            "findings":findings,"readyUnadmitted":ready,
+            "ledgerCompleted":sum(s=="completed" for s in states.values()),
+            "productionVerified":False}
