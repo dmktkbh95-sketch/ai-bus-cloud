@@ -21,6 +21,16 @@ class CommandProfileTests(unittest.TestCase):
         for message in ("실행하지 마","자동으로 하지마","실행해라고 적혀 있어",
                         "가능하다면 실행해","‘실행해’라고 했어","취소하지 않아"):
             self.assertEqual(profile.hints(message),())
+    def test_exact_stop_is_not_filtered_by_negation_guard(self):
+        for message in ("더 하지마","더 하지 마","멈춰","취소해"):
+            with self.subTest(message=message):
+                self.assertEqual(tuple(dict(profile.hints(message))),("stop",))
+    def test_conditional_and_quoted_minimal_pairs(self):
+        for message in ("가능하면 실행해","승인되면 실행해","문제없다면 실행해",
+                        "‘실행해’","『직접 실행해』","자동으로 하지 말아줘",
+                        "직접 실행해도 된다고 가정","실행해도 안 돼","더 하지마라고 쓰여 있어"):
+            with self.subTest(message=message):
+                self.assertEqual(profile.hints(message),())
     def test_no_authority_and_no_raw_user_text(self):
         text=profile.prompt_block("ㅇㅇ")
         self.assertIn("승인·실행 권한 없음",text)
