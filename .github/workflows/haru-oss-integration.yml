@@ -82,3 +82,7 @@ jobs:
       - name: Policy-bound unattended development coordinator
         working-directory: personal-agent
         run: python -B tests/test_autonomous_coordinator.py
+
+      - name: Queue fencing and artifact integrity
+        working-directory: personal-agent
+        run: python -B tests/test_haru_queue_hardening.py
