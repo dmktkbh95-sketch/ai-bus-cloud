@@ -38,7 +38,22 @@ class Deployment(unittest.TestCase):
                             req=urllib.request.Request(url,headers={"Authorization":"Bearer "+token})
                             with opener.open(req,timeout=2) as r:
                                 self.assertEqual(r.status,200)
-                                self.assertIsInstance(json.load(r),dict)
+                                body = json.load(r)
+                                inventory = body["runtimeInventory"]
+                                self.assertEqual(inventory["scope"], "current_http_entrypoint")
+                                self.assertFalse(inventory["productionVerified"])
+                                parts = inventory["components"]
+                                self.assertEqual(parts["reasoning"]["wiring"], "wired")
+                                self.assertFalse(parts["reasoning"]["modelInferenceVerified"])
+                                self.assertEqual(parts["memory"]["wiring"], "wired")
+                                self.assertEqual(parts["toolExecution"]["wiring"], "partial")
+                                self.assertEqual(parts["approvalExecution"]["workerEnabled"], body["worker"]["enabled"])
+                                self.assertEqual(parts["approvalExecution"]["workerRunning"], body["worker"]["running"])
+                                for name in ("collaboration", "autonomousDevelopment", "candidateVerificationRecovery"):
+                                    self.assertEqual(parts[name]["wiring"], "candidate_not_bound")
+                                self.assertFalse(parts["android"]["deviceVerified"])
+                                self.assertFalse(parts["aws"]["deploymentVerified"])
+                                self.assertNotIn(token, json.dumps(inventory))
                             break
                         except (OSError,urllib.error.URLError):
                             time.sleep(.1)
