@@ -1,6 +1,6 @@
 {
   "name": "haru-personal-agent",
-  "version": "0.5.0-alpha.1",
+  "version": "0.5.0-alpha.2",
   "private": true,
   "description": "HARU personal AI Android alpha (client only)",
   "scripts": {
