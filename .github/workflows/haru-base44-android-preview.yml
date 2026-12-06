@@ -62,3 +62,65 @@ jobs:
       with:
         name: HARU-Base44-AWS-preview-apk
         path: output/
+
+  ui-regression:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: HARU-Base44-AWS-preview-apk
+          path: apk
+      - name: Verify exact APK from this build
+        run: |
+          cd apk
+          python3 -c "import hashlib,pathlib; p=pathlib.Path(\x27HARU-Base44-AWS-preview.apk\x27); expected=pathlib.Path(\x27SHA256SUMS.txt\x27).read_text().split()[0]; assert hashlib.sha256(p.read_bytes()).hexdigest()==expected"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools emulator'
+      - name: Boot isolated Android emulator with bounded SDK retry
+        run: |
+          set -eu
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          ready=0
+          for attempt in 1 2 3; do
+            if timeout 180 sdkmanager --install "$image"; then ready=1; break; fi
+            echo "::warning::Android SDK download failed, attempt $attempt/3"
+            sleep 5
+          done
+          test "$ready" = 1
+          echo no | avdmanager create avd -n haru_qa -k "$image" --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd haru_qa -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -accel on > /tmp/haru-emulator.log 2>&1 &
+          timeout 180 adb wait-for-device
+          timeout 240 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb shell input keyevent 82
+      - name: Exercise installed app with actual taps and text input
+        run: python3 haru-android-build/qa/android_ui_smoke.py apk/HARU-Base44-AWS-preview.apk --out evidence
+      - name: Collect failure evidence without credentials
+        if: always()
+        run: |
+          mkdir -p evidence
+          if [ -f /tmp/haru-emulator.log ]; then cp /tmp/haru-emulator.log evidence/emulator.log; fi
+          if command -v adb >/dev/null; then timeout 10 adb logcat -d -s AndroidRuntime > evidence/android-crash.log 2>/dev/null || true; fi
+          if [ ! -f evidence/report.json ]; then printf '%s\n' '{"status":"blocked","reason":"Emulator or build setup failed before UI execution"}' > evidence/report.json; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HARU-Android-QA-evidence
+          path: evidence/
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: HARU-offline-device-QA-passed-APK
+          path: apk/*.apk
+          retention-days: 7
