@@ -137,9 +137,21 @@ class IntegratedDevHost:
         ledger=None
         try:
             ledger=EffectLedger(_state_path(self.root,"candidate-effects.db"))
-            return coordinator.advance(con,self.entries,self.pin,
+            diagnosis=coordinator.diagnose(con,self.entries,self.pin)
+            if any(f["code"] in ("completion_receipt_inconsistent","dependency_state_inconsistent")
+                   for f in diagnosis["findings"]):
+                return {"state":"policy_blocked","calls":0,"diagnosis":diagnosis}
+            result=coordinator.advance(con,self.entries,self.pin,
                 lambda name,messages:self._invoke(con,ledger,name,messages),
                 self.sandbox_verify,self.publish_draft,enabled=True)
+            # A diagnostic failure must never turn a completed effect into a retry.
+            try:
+                result["diagnosis"]=coordinator.diagnose(con,self.entries,self.pin)
+            except (sqlite3.Error,ValueError):
+                result["diagnosis"]={"schemaVersion":1,"scope":"candidate_queue",
+                    "state":"unknown","findings":[{"code":"diagnostic_unavailable",
+                    "priority":0,"count":1,"next":"inspect_private_ledger"}]}
+            return result
         finally:
             if ledger is not None:ledger.close()
             con.close()
@@ -150,7 +162,8 @@ class IntegratedDevHost:
         try:
             out=coordinator.snapshot(con,self.entries)
             return {"schemaVersion":1,"observedAt":time.time(),"scope":"candidate_dev",
-                    "catalogTasks":out["catalog_tasks"],"states":out["states"]}
+                    "catalogTasks":out["catalog_tasks"],"states":out["states"],
+                    "diagnosis":coordinator.diagnose(con,self.entries,self.pin)}
         finally:con.close()
 
 def authorized_status(host, authorization, token):
