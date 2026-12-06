@@ -1274,12 +1274,42 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {'ok': True, 'persona': {'body': saved_body, 'theme': saved_theme,
                                                 'version': version}})
 
+    def _runtime_inventory(self, worker_info):
+        """Describe the current HTTP entrypoint, not a deployment or model smoke test.
+        No extra provider call, job admission, worker launch or database write.
+        Candidate modules are intentionally not marked as connected merely because
+        their source files exist in this branch.
+        """
+        return {
+            'schemaVersion': 1,
+            'scope': 'current_http_entrypoint',
+            'productionVerified': False,
+            'components': {
+                'reasoning': {'wiring': 'wired', 'modelInferenceVerified': False,
+                              'entrypoint': '/api/chat'},
+                'memory': {'wiring': 'wired', 'entrypoint': '/api/memories'},
+                'toolExecution': {'wiring': 'partial', 'entrypoint': '/api/health',
+                                  'note': 'inspect per-tool status and approval requirements'},
+                'approvalExecution': {
+                    'wiring': 'wired', 'entrypoint': '/api/jobs',
+                    'workerEnabled': worker_info.get('enabled') is True,
+                    'workerRunning': worker_info.get('running') is True,
+                },
+                'collaboration': {'wiring': 'candidate_not_bound'},
+                'autonomousDevelopment': {'wiring': 'candidate_not_bound'},
+                'candidateVerificationRecovery': {'wiring': 'candidate_not_bound'},
+                'android': {'wiring': 'client_contract_only', 'deviceVerified': False},
+                'aws': {'wiring': 'deployment_candidate', 'deploymentVerified': False},
+            },
+        }
+
     def _handle_health(self):
         try:
             db = db_summary()
         except sqlite3.Error as err:
             self._db_error(err, '상태 확인')
             return
+        worker_info = worker.status()
         self._json(200, {
             'ok': True,
             'app': 'haru',
@@ -1295,7 +1325,8 @@ class Handler(BaseHTTPRequestHandler):
                 'localEndpointOk': providers.local_endpoint_ok(),
                 'localEndpointIssues': providers.local_endpoint_report()['localEndpointIssues'],
             },
-            'worker': worker.status(),
+            'worker': worker_info,
+            'runtimeInventory': self._runtime_inventory(worker_info),
             # 도구 스펙(v0.4.3): 로컬 모델이 부를 수 있는 것과, 그중 스텁인 것을 이름으로 보여 준다.
             'tools': tools.health_list(),
             'db': db,
