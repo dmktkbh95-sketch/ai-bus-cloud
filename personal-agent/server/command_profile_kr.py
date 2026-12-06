@@ -32,8 +32,14 @@ def hints(message):
     if not isinstance(message,str) or len(message)>2000:
         return ()
     value=unicodedata.normalize("NFC",message).strip()
-    # Quoted/conditional content is not an action; never attempt semantic dispatch.
-    if any(mark in value for mark in ('"', "'", '“', '”', '「', '」', '이면', '한다면', '라고', '하지 마', '하지마', '않아', '않는', '금지')):
+    # An exact stop request is distinct from a negated command. Still advisory.
+    stop = next(rule for rule in RULES if rule[0] == "stop")
+    if re.fullmatch(stop[1], value):
+        return ((stop[0], stop[2]),)
+    # Uncertain, quoted or conditional phrases receive only general guidance.
+    if any(mark in value for mark in ('"', "'", '“', '”', '‘', '’', '「', '」', '『', '』',
+            '이면', '라면', '다면', '으면', '되면', '라고', '하라고', '가정', '다고', '않', '금지', '하지 마', '하지마',
+            '하지 말', '하지말', '하지 못', '못 해', '안 해', '안해', '안 되', '안되', '안 돼', '안돼')):
         return ()
     return tuple((name,note) for name,pattern,note in RULES if re.search(pattern,value))
 
