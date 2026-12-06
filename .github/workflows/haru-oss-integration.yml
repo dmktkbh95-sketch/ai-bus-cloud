@@ -54,3 +54,7 @@ jobs:
       - name: DeepSeek S1 epistemic and labelled benchmark gates
         working-directory: personal-agent
         run: python -B tests/test_deepseek_s1.py
+
+      - name: Durable development follow-up proposal tests
+        working-directory: personal-agent
+        run: python -B tests/test_dev_followup.py
