@@ -583,3 +583,66 @@ select.input { appearance: none; }
 
 .badge--pending_approval,.badge--approved { background: #f2ead4; color: #745b2c; }
 .badge--cancelled { background: #e9e9e9; color: #525252; }
+
+/* HARU Alpha — mobile product design layer. Existing API and DOM contracts retained. */
+:root{--bg:#f7f7f2;--surface:#fff;--surface-2:#e9eee7;--ink:#1d2924;--muted:#58665f;--line:#dce2d9;--accent:#285c49;--accent-ink:#fff;--warn:#825a1a;--ok:#285c49;--radius:18px;--pad:20px;--tabbar-h:76px}
+@media(prefers-color-scheme:dark){:root{--bg:#151917;--surface:#202823;--surface-2:#29372e;--ink:#eff5ed;--muted:#b0bdb3;--line:#38463e;--accent:#a2d4b5;--accent-ink:#14281c;--warn:#e8bb75;--ok:#a2d4b5}}
+body{font-family:system-ui,"Noto Sans KR",sans-serif;font-size:15px;letter-spacing:-.025em}
+.app{max-width:560px}
+.topbar{padding-top:calc(env(safe-area-inset-top,0px) + 13px);padding-bottom:13px;backdrop-filter:blur(14px);background:var(--bg)}
+.brand{align-items:center;gap:8px;min-width:0}
+.mark{display:flex;align-items:center;transform:none}
+.brand-name{font-size:22px;letter-spacing:-.06em;font-weight:780}
+.tag{font-size:9px;letter-spacing:.1em;border-radius:6px;padding:3px 5px}
+.status{min-height:44px;gap:6px;border:1px solid var(--line);border-radius:24px;padding:0 10px;white-space:nowrap;font-size:11px}
+#main{padding-top:22px}
+.hero{background:var(--surface-2);border:0;padding:26px 22px 22px;min-height:275px}
+.agent-figure{width:72px;height:72px;margin:0 0 22px;color:var(--accent)}
+.hero-kicker{font-size:10px;font-weight:750;letter-spacing:.14em;margin-bottom:8px}
+.hero-title{font-size:27px;letter-spacing:-.06em;line-height:1.28;font-weight:750;overflow-wrap:anywhere}
+.hero-text{font-size:14px;line-height:1.7}
+.brain{border-top:1px solid var(--line);font-size:12px;margin-top:18px;padding-top:12px}
+.connect-cta{width:100%;margin-top:16px}
+.connect-cta[hidden]{display:none}
+.section-head{margin:28px 0 12px}
+h2{font-size:18px;letter-spacing:-.045em}
+h3{font-size:14px;letter-spacing:-.02em;color:var(--ink);text-transform:none}
+.row{border-radius:16px;min-height:64px;gap:8px;align-items:center;padding:13px 12px}
+.row-title{font-weight:620;line-height:1.45}
+.row-meta{font-size:12px;line-height:1.5;overflow-wrap:anywhere;margin-top:4px}
+.row .btn{font-size:12px;padding:9px 10px;max-width:44%;white-space:normal}
+.badge{font-size:11px;padding:3px 8px;border-radius:12px}
+.chips{gap:6px}
+.chip{border-radius:22px;min-height:44px;padding:6px 12px;font-weight:550}
+.chip.is-active{background:var(--surface-2);border-color:var(--accent);color:var(--accent)}
+.input{min-height:48px;border-radius:15px;font-size:16px;padding:11px 13px}
+.input:focus-visible,.btn:focus-visible,.tab:focus-visible,.status:focus-visible,.chip:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.btn{min-height:46px;border-radius:14px;font-weight:650;padding:10px 14px}
+.btn:disabled{opacity:.5}
+.btn--primary{background:var(--accent);color:var(--accent-ink)}
+.chat-head{padding-bottom:16px}
+#screen-chat.is-active{min-height:calc(100dvh - 190px);display:flex;flex-direction:column}
+.messages{flex:1;padding-top:22px;min-height:160px;gap:18px}
+.messages:empty::before{content:"대화가 아직 없어요. 개인 서버를 연결한 뒤 하루에게 말을 걸어 보세요.";display:block;color:var(--muted);font-size:14px;line-height:1.8;padding:22px 10px}
+.msg{max-width:92%}
+.msg-text{border-radius:20px;font-size:15px;line-height:1.7;padding:12px 15px}
+.msg--assistant .msg-text{border:0;background:transparent;padding-left:0}
+.msg--user .msg-text{background:var(--surface-2);border:0;color:var(--ink);border-bottom-right-radius:5px}
+.msg-meta{font-size:11px}
+.composer{position:sticky;bottom:calc(var(--tabbar-h) + env(safe-area-inset-bottom,0px) + 10px);background:var(--bg);padding:10px 0 0;z-index:3}
+.group{padding:20px 0}
+.group .input:not(.input--area){max-width:100%}
+.group>input,.group textarea{width:100%}
+.label{font-size:13px;margin:12px 0 6px}
+.memory-item{border-radius:15px;min-height:54px;flex-wrap:wrap;overflow-wrap:anywhere}
+.memory-item>span{flex:1;min-width:120px}
+.memory-item .remove{min-height:44px;padding:0 10px}
+.empty{border:1px dashed var(--line);border-radius:16px;padding:20px 14px;text-align:center}
+.tabbar{max-width:560px;padding-top:4px;background:var(--surface);box-shadow:0 -4px 26px #182d1810}
+.tab{gap:3px;font-size:11px;font-weight:600;min-width:0}
+.tab-icon{width:48px;height:32px;border-radius:18px;display:grid;place-items:center}
+.tab-icon svg{width:22px;height:22px}
+.tab.is-active .tab-icon{background:var(--surface-2)}
+.toast{border-radius:14px;padding:12px 16px;box-shadow:0 4px 20px #0002}
+@media(max-width:360px){:root{--pad:14px}.brand{gap:5px}.brand-name{font-size:20px}.hero{padding:22px 18px}.hero-title{font-size:24px}.tag{font-size:8px}.status{font-size:10px;padding:0 7px}.row .btn{padding:8px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
