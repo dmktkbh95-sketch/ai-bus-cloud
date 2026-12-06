@@ -65,12 +65,12 @@ jobs:
           tree.write(p,encoding='utf-8',xml_declaration=True)
           drawable=p.parent/'res/drawable/haru_icon.xml'
           drawable.parent.mkdir(parents=True,exist_ok=True)
-          drawable.write_text('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#3043D9" android:pathData="M0,0H108V108H0Z"/><path android:fillColor="#F5F2E8" android:pathData="M54,17C54,38 38,54 17,54C38,54 54,70 54,91C54,70 70,54 91,54C70,54 54,38 54,17Z"/></vector>')
+          drawable.write_text('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#3043D9" android:pathData="M0,0H108V108H0Z"/><path android:fillColor="#FFFFFF" android:pathData="M54,17C54,38 38,54 17,54C38,54 54,70 54,91C54,70 70,54 91,54C70,54 54,38 54,17Z"/></vector>')
           gradle=Path('android/app/build.gradle')
           s=gradle.read_text()
-          s,n=re.subn(r'versionName\s+"[^"]+"','versionName "0.5.0-alpha.2"',s)
+          s,n=re.subn(r'versionName\s+"[^"]+"','versionName "0.5.0-alpha.3"',s)
           assert n==1
-          s,n=re.subn(r'versionCode\s+\d+','versionCode 2',s)
+          s,n=re.subn(r'versionCode\s+\d+','versionCode 3',s)
           assert n==1
           gradle.write_text(s)
           PY
@@ -81,13 +81,13 @@ jobs:
           ./gradlew --no-daemon assembleDebug
           cd ..
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/HARU-0.5.0-alpha.2.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/HARU-0.5.0-alpha.2.apk
-          (cd dist && sha256sum HARU-0.5.0-alpha.2.apk > SHA256SUMS.txt)
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/HARU-0.5.0-alpha.3.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/HARU-0.5.0-alpha.3.apk
+          (cd dist && sha256sum HARU-0.5.0-alpha.3.apk > SHA256SUMS.txt)
           printf '%s\n' "$GITHUB_SHA" > dist/SOURCE_COMMIT.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: HARU-0.5.0-alpha.2-android
+          name: HARU-0.5.0-alpha.3-android
           path: personal-agent/dist/
           if-no-files-found: error
           retention-days: 7
