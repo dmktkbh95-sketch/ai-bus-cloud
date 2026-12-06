@@ -111,3 +111,33 @@ def status(con,cycle,*,actor,now):
     with con:
         _expire(con,now)
         return tuple(con.execute("SELECT task,recipient,state,result_digest FROM dev_mailbox WHERE cycle=? ORDER BY task",(cycle,)))
+
+def review_submission(con,cycle,task,result_digest,receipt,*,actor,verified):
+    """Trusted independent coordinator only. Bind review to the submitted artifact
+    and advance the development ledger atomically. This is not execution or an
+    operational approval. Caller must verify the receipt independently.
+    """
+    if _actor(actor)!="gpt": raise PermissionError("coordinator_required")
+    _id(cycle); _digest(result_digest); _digest(receipt)
+    if task not in NEXT or type(verified) is not bool: raise ValueError("invalid_review")
+    if receipt==result_digest: raise ValueError("independent_receipt_required")
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        row=con.execute("SELECT state,result_digest,recipient FROM dev_mailbox WHERE cycle=? AND task=?",(cycle,task)).fetchone()
+        if row is None or row[:2]!=("submitted",result_digest) or row[2]==actor:
+            raise ValueError("independent_submission_required")
+        prior=con.execute("SELECT state,receipt FROM dev_proposals WHERE cycle=? AND task=?",(cycle,task)).fetchone()
+        target="verified" if verified else "blocked"
+        if prior==(target,receipt):
+            con.commit(); return ()
+        if prior!=("proposed",None): raise ValueError("conflicting_review")
+        con.execute("UPDATE dev_proposals SET state=?,receipt=? WHERE cycle=? AND task=?",(target,receipt,cycle,task))
+        added=[]
+        if verified:
+            for nxt in NEXT[task]:
+                cur=con.execute("INSERT OR IGNORE INTO dev_proposals VALUES(?,?,'proposed',NULL)",(cycle,nxt))
+                if cur.rowcount: added.append(nxt)
+        con.commit()
+        return tuple(added)
+    except BaseException:
+        con.rollback(); raise
