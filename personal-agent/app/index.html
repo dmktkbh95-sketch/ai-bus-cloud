@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#F7F7F2" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#151917" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#F5F2E8" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#181819" media="(prefers-color-scheme: dark)" />
   <meta name="description" content="개인 AI 하루 · Alpha" />
   <title>HARU · 하루</title>
   <link rel="stylesheet" href="./styles.css" />
@@ -16,7 +16,7 @@
       <div class="brand">
         <span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32" width="28" height="28"><path d="M16 3.5c0 7-5.5 12.5-12.5 12.5C10.5 16 16 21.5 16 28.5c0-7 5.5-12.5 12.5-12.5C21.5 16 16 10.5 16 3.5Z" fill="currentColor"/></svg></span>
         <span class="brand-name">HARU</span>
-        <span class="tag">ALPHA</span>
+        <span class="tag">02 / ALPHA</span>
       </div>
       <button class="status" id="statusBtn" type="button" aria-label="서버 연결 상태 확인">
         <span class="dot" id="statusDot" data-state="unknown"></span>
@@ -29,21 +29,21 @@
       <!-- 홈 -->
       <section class="screen is-active" data-screen="home" id="screen-home">
         <div class="hero card">
-          <svg class="agent-figure" viewBox="0 0 120 120" role="img" aria-label="하루 심볼"><circle cx="60" cy="60" r="55" fill="none" stroke="currentColor" opacity=".2"/><circle cx="60" cy="60" r="40" fill="none" stroke="currentColor" opacity=".35"/><path d="M60 20c0 22-18 40-40 40 22 0 40 18 40 40 0-22 18-40 40-40-22 0-40-18-40-40Z" fill="currentColor"/></svg>
-          <p class="hero-kicker">YOUR PERSONAL AI</p>
-          <h1 class="hero-title" id="heroTitle">하루와 함께 시작해요</h1>
+          <div class="hero-art" aria-hidden="true"><div class="art-orange"><span>01 / PLAN</span><svg viewBox="0 0 100 55"><path d="M0 48L25 28 43 37 68 10 100 20" fill="none" stroke="currentColor" stroke-width="2"/><path d="M0 55L25 43 50 47 72 30 100 35" fill="none" stroke="currentColor" opacity=".5" stroke-width="2"/></svg></div><div class="art-center"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="48" fill="none" stroke="currentColor" opacity=".45"/><path d="M60 8C60 37 37 60 8 60C37 60 60 83 60 112C60 83 83 60 112 60C83 60 60 37 60 8Z" fill="currentColor"/></svg><span>HARU / INTELLIGENCE</span></div><div class="art-sage"><span>02 / THINK</span><svg viewBox="0 0 100 74"><g fill="currentColor"><circle cx="12" cy="12" r="6"/><circle cx="36" cy="12" r="6"/><circle cx="60" cy="12" r="6"/><circle cx="84" cy="12" r="6"/><circle cx="12" cy="36" r="6" opacity=".35"/><circle cx="36" cy="36" r="6"/><circle cx="60" cy="36" r="6"/><circle cx="84" cy="36" r="6" opacity=".35"/><circle cx="12" cy="60" r="6" opacity=".35"/><circle cx="36" cy="60" r="6" opacity=".35"/><circle cx="60" cy="60" r="6"/><circle cx="84" cy="60" r="6"/></g></svg></div></div><svg class="agent-figure" viewBox="0 0 120 120" role="img" aria-label="하루 심볼"><circle cx="60" cy="60" r="55" fill="none" stroke="currentColor" opacity=".2"/><circle cx="60" cy="60" r="40" fill="none" stroke="currentColor" opacity=".35"/><path d="M60 20c0 22-18 40-40 40 22 0 40 18 40 40 0-22 18-40 40-40-22 0-40-18-40-40Z" fill="currentColor"/></svg>
+          <p class="hero-kicker">HARU PERSONAL INTELLIGENCE / 02</p>
+          <h1 class="hero-title">오늘,<br>무엇을<br>만들까요?</h1><p class="hero-state" id="heroTitle">연결 확인 전</p>
           <p class="hero-text" id="heroText">개인 서버를 연결하면 대화와 업무를 시작할 수 있어요.</p>
-          <p class="brain" id="brainLine">서버 연결 확인 전</p><button class="btn btn--primary connect-cta" id="connectShortcut" type="button">개인 서버 연결</button>
+          <p class="brain" id="brainLine">서버 연결 확인 전</p><button class="btn btn--primary connect-cta" id="connectShortcut" type="button">↗ 개인 서버 연결</button>
         </div>
 
         <div class="section-head">
-          <h2>오늘 할 일</h2>
+          <h2>오늘의 업무 <small> / 01</small></h2>
           <span class="count" id="homeTaskCount">0</span>
         </div>
         <ul class="list" id="homeTaskList"></ul>
 
         <div class="section-head">
-          <h2>바로 말하기</h2>
+          <h2>하루에게 말하기 <small> / 02</small></h2>
         </div>
         <form class="quick" id="homeQuickForm">
           <label class="sr-only" for="homeQuickInput">메시지</label>
@@ -139,7 +139,7 @@
           <button class="btn btn--danger" id="resetData" type="button">연결 설정 초기화</button>
         </div>
 
-        <p class="footnote">HARU · 개인용 알파 테스트 · 서버와 앱 버전은 별도입니다.</p>
+        <p class="footnote">HARU 0.5.0-alpha.2 · 개인용 알파 테스트 · 서버와 앱 버전은 별도입니다.</p>
       </section>
 
     </main>
