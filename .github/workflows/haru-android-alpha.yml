@@ -1,0 +1,85 @@
+name: HARU Android alpha APK
+on:
+  push:
+    branches: [haru-mobile-alpha-design-v05]
+    paths:
+      - '.github/workflows/haru-android-alpha.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: haru-personal-android-alpha
+  cancel-in-progress: true
+jobs:
+  alpha:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: personal-agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify UI references and existing approval contract
+        run: |
+          python -B tests/verify_frontend.py
+          for f in app/js/*.js; do node --input-type=module --check < "$f"; done
+          python -m pip install playwright==1.62.0
+          CHROMIUM_EXECUTABLE=/usr/bin/google-chrome python -B tests/mobile_approval_browser.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+      - name: Generate Capacitor Android client from pinned dependencies
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund
+          npx --no-install cap add android
+          npx --no-install cap sync android
+      - name: Configure private alpha branding and backups
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          import re
+          ns='http://schemas.android.com/apk/res/android'
+          ET.register_namespace('android',ns)
+          p=Path('android/app/src/main/AndroidManifest.xml')
+          tree=ET.parse(p); app=tree.find('application')
+          for k,v in {'allowBackup':'false','usesCleartextTraffic':'false','icon':'@drawable/haru_icon','roundIcon':'@drawable/haru_icon'}.items():
+              app.set('{'+ns+'}'+k,v)
+          tree.write(p,encoding='utf-8',xml_declaration=True)
+          drawable=p.parent/'res/drawable/haru_icon.xml'
+          drawable.parent.mkdir(parents=True,exist_ok=True)
+          drawable.write_text('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#285C49" android:pathData="M0,0H108V108H0Z"/><path android:fillColor="#F7F7F2" android:pathData="M54,17C54,38 38,54 17,54C38,54 54,70 54,91C54,70 70,54 91,54C70,54 54,38 54,17Z"/></vector>')
+          gradle=Path('android/app/build.gradle')
+          s=gradle.read_text()
+          s,n=re.subn(r'versionName\s+"[^"]+"','versionName "0.5.0-alpha.1"',s)
+          assert n==1
+          gradle.write_text(s)
+          PY
+      - name: Build and verify test-signed APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+          cd ..
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/HARU-0.5.0-alpha.1.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/HARU-0.5.0-alpha.1.apk
+          (cd dist && sha256sum HARU-0.5.0-alpha.1.apk > SHA256SUMS.txt)
+          printf '%s\n' "$GITHUB_SHA" > dist/SOURCE_COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HARU-0.5.0-alpha.1-android
+          path: personal-agent/dist/
+          if-no-files-found: error
+          retention-days: 7
