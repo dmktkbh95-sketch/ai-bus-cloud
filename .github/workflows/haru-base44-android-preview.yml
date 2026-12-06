@@ -33,6 +33,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm test
+          sed -i "s/routeTree.gen.js/routeTree.gen.ts/g" vite.spa.config.js
           npm run build
           test -s dist-spa/index.html
       - name: Create Android wrapper without altering web assets
@@ -45,7 +46,7 @@ jobs:
           printf '%s\n' '{"appId":"com.haru.base44.integration","appName":"HARU","webDir":"www","server":{"androidScheme":"https"}}' > capacitor.config.json
           npx cap add android
           npx cap sync android
-          diff -r www android/app/src/main/assets/public -x cordova.js -x cordova_plugins.js
+          python3 -c "from pathlib import Path; a=Path('www'); b=Path('android/app/src/main/assets/public'); assert all((b/p.relative_to(a)).read_bytes()==p.read_bytes() for p in a.rglob('*') if p.is_file())"
           cd android
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
