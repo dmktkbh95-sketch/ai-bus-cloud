@@ -21,12 +21,16 @@ jobs:
       - name: Verify exact APK
         run: |
           echo '601300b18f92826e4c73b59b1e0e02cae7b86663c48d1ffc3742cd70241ca32f  apk/HARU-Base44-AWS-preview.apk' | sha256sum -c -
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools emulator'
       - name: Prepare Android API 35 emulator
         run: |
           set -eu
           test -e /dev/kvm
           sudo chmod a+rw /dev/kvm
-          sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          sdkmanager --install 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           echo no | avdmanager create avd -n haru_test -k 'system-images;android-35;google_apis;x86_64' --force
           nohup emulator -avd haru_test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -accel on > /tmp/haru-emulator.log 2>&1 &
           timeout 300 adb wait-for-device
