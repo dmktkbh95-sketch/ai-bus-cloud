@@ -126,4 +126,27 @@ class HostTest(unittest.TestCase):
         self.assertEqual(h.run_once(enabled=True)["state"],"review_required")
         self.assertEqual(self.published,["task1"])
         self.assertEqual(h.run_once(enabled=True)["state"],"reconciliation_required")
+
+    def test_diagnostic_on_worker_tick_and_status(self):
+        h=self.host()
+        result=h.run_once(enabled=True)
+        self.assertEqual(result["diagnosis"]["ledgerCompleted"],1)
+        self.assertFalse(result["diagnosis"]["productionVerified"])
+        self.assertEqual(h.status()["diagnosis"]["readyUnadmitted"],1)
+        self.assertEqual(len(self.provider.calls),2)
+    def test_corrupt_completion_blocks_child_without_model_calls(self):
+        h=self.host()
+        self.assertEqual(h.run_once(enabled=True)["state"],"completed")
+        con=h._open_jobs()
+        try:
+            with con:
+                con.execute("UPDATE autonomous_candidate_jobs SET draft_receipt=test_receipt")
+        finally:
+            con.close()
+        result=h.run_once(enabled=True)
+        self.assertEqual(result["state"],"policy_blocked")
+        self.assertEqual(result["calls"],0)
+        self.assertEqual(result["diagnosis"]["findings"][0]["code"],"completion_receipt_inconsistent")
+        self.assertEqual(len(self.provider.calls),2)
+        self.assertEqual(self.published,["task1"])
 if __name__=="__main__":unittest.main()
