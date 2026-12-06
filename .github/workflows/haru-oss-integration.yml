@@ -5,6 +5,7 @@ on:
       - haru-oss-integration-inventory-v1
       - haru-self-diagnosis-v1
       - haru-korean-command-profile-v1
+      - haru-v06-runtime-inventory
   workflow_dispatch:
 permissions:
   contents: read
