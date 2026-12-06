@@ -94,3 +94,7 @@ jobs:
       - name: Integrated candidate host and authenticated status
         working-directory: personal-agent
         run: python -B tests/test_integrated_dev_host.py
+
+      - name: Fixed pure-function candidate verification
+        working-directory: personal-agent
+        run: python -B tests/test_fixed_candidate_verifier.py
