@@ -46,3 +46,7 @@ jobs:
           systemd-analyze verify deploy/haru.service 2>&1 | tee /tmp/haru-unit-check.log || true
           # The actual unit executable is intentionally absent in CI.
           python -B tests/test_oss_deploy.py
+
+      - name: Gemini proposal-only runtime gates
+        working-directory: personal-agent
+        run: python -B tests/test_gemini_runtime.py
