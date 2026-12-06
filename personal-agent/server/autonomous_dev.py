@@ -115,7 +115,7 @@ def _stage(con, task_id, old, new, **values):
         if con.execute("UPDATE autonomous_candidate_jobs SET "+clause+" WHERE task_id=? AND state=?",args).rowcount!=1:
             raise RuntimeError("lost_stage")
 
-def tick(con, model, sandbox_verify, publish_draft, *, enabled=False):
+def tick(con, model, sandbox_verify, publish_draft, *, enabled=False, expected_task_digest=None):
     """One real candidate task. Host binds identities and enforces quota.
 
     model(provider, messages) -> str (actual model response; no tool permissions)
@@ -125,9 +125,12 @@ def tick(con, model, sandbox_verify, publish_draft, *, enabled=False):
     publish_draft(task, candidate, digest, test_receipt) -> trusted receipt:
       ok, candidate_digest, receipt_digest, draft_only=True, operational=False.
     No callback runs unless explicitly enabled. Never call untrusted callbacks.
+    expected_task_digest optionally binds the atomic claim to a catalog entry.
     """
     if enabled is not True:
         return {"state":"disabled","calls":0}
+    if expected_task_digest is not None and (not isinstance(expected_task_digest,str) or not _SHA.fullmatch(expected_task_digest)):
+        raise ValueError("invalid_expected_task_digest")
     con.execute("BEGIN IMMEDIATE")
     try:
         # One slot, including uncertain previous effects; no silent replay.
@@ -135,11 +138,14 @@ def tick(con, model, sandbox_verify, publish_draft, *, enabled=False):
         if unresolved:
             con.commit()
             return {"state":"reconciliation_required","task_id":unresolved[0],"calls":0}
-        row=con.execute("SELECT task_id,task_json FROM autonomous_candidate_jobs WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
+        row=con.execute("SELECT task_id,task_json,task_digest FROM autonomous_candidate_jobs WHERE state='queued' ORDER BY rowid LIMIT 1").fetchone()
         if not row:
             con.commit()
             return {"state":"idle","calls":0}
-        task_id,raw=row
+        task_id,raw,stored_digest=row
+        if digest(raw)!=stored_digest or (expected_task_digest is not None and expected_task_digest!=stored_digest):
+            con.commit()
+            return {"state":"policy_blocked","calls":0}
         con.execute("UPDATE autonomous_candidate_jobs SET state='running' WHERE task_id=?",(task_id,))
         con.commit()
     except BaseException:
