@@ -107,4 +107,23 @@ class HostTest(unittest.TestCase):
             with self.assertRaises(PermissionError):h.run_once(enabled=True)
         finally:os.chmod(self.root,0o700)
         self.assertEqual(self.provider.calls,[])
+    def test_actual_fixed_verifier_blocks_wrong_code(self):
+        from fixed_candidate_verifier import FixedCandidateVerifier, Case, Suite, catalog_digest
+        suites=tuple(Suite(d.digest(d.canonical(e.task.payload())),"helper",1,
+            (Case((0,),1),Case((2,),3),Case((-3,),-2))) for e in self.entries)
+        verifier=FixedCandidateVerifier(suites,trusted_digest=catalog_digest(suites))
+        h=IntegratedDevHost(self.root,self.entries,c.policy_digest(self.entries),
+            {"ollama":Route("ollama","test-local"),"groq":Route("groq","test-free")},
+            quota_reserve=self.reserve,sandbox_verify=verifier,publish_draft=self.publish,
+            provider_module=self.provider)
+        self.assertEqual(h.run_once(enabled=True)["state"],"completed")
+        original=self.provider.chat
+        def incorrect(context,provider,model):
+            result=original(context,provider,model)
+            if provider=="ollama":result["reply"]="def helper(x): return x"
+            return result
+        self.provider.chat=incorrect
+        self.assertEqual(h.run_once(enabled=True)["state"],"review_required")
+        self.assertEqual(self.published,["task1"])
+        self.assertEqual(h.run_once(enabled=True)["state"],"reconciliation_required")
 if __name__=="__main__":unittest.main()
