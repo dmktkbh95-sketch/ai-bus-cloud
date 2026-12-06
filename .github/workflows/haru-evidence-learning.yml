@@ -1,0 +1,22 @@
+name: HARU evidence learning offline pilot
+on:
+  push:
+    branches: [haru-evidence-learning-pilot-v1]
+  pull_request:
+    branches: [haru-oss-integration-inventory-v1]
+    paths:
+      - personal-agent/server/evidence_learning_pilot.py
+      - personal-agent/tests/test_evidence_learning_pilot.py
+      - .github/workflows/haru-evidence-learning.yml
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -B personal-agent/tests/test_evidence_learning_pilot.py
