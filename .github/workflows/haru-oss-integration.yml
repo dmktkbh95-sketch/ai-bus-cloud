@@ -90,3 +90,7 @@ jobs:
       - name: Durable chain effect and stream runtime guard
         working-directory: personal-agent
         run: python -B tests/test_chain_runtime_guard.py
+
+      - name: Integrated candidate host and authenticated status
+        working-directory: personal-agent
+        run: python -B tests/test_integrated_dev_host.py
