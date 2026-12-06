@@ -7,6 +7,8 @@ import os
 import sqlite3
 import argparse
 import json
+import stat
+from pathlib import Path
 from collaboration_pilot import init, run_cycle, TASK
 
 class ProviderBridge:
@@ -36,6 +38,24 @@ class ProviderBridge:
             raise ValueError("unexpected provider")
         return result["reply"]
 
+def private_journal(path):
+    """Require dedicated private directory and fixed journal filename; reject symlinks."""
+    p=Path(path)
+    if p.name!="collaboration-pilot.db" or not p.is_absolute():
+        raise ValueError("dedicated absolute journal path required")
+    parent=p.parent
+    if parent.resolve()!=parent or parent.is_symlink():
+        raise ValueError("noncanonical journal directory")
+    info=parent.stat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode & 0o077:
+        raise PermissionError("private owned journal directory required")
+    if p.is_symlink(): raise PermissionError("journal symlink")
+    if p.exists():
+        info=p.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode & 0o077 or info.st_nlink!=1:
+            raise PermissionError("unsafe journal file")
+    return str(p)
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--db",required=True)
@@ -48,7 +68,9 @@ def main():
     import providers
     # Refuse an existing DB if it is not a dedicated private development journal.
     os.umask(0o077)
-    with sqlite3.connect(args.db) as con:
+    with sqlite3.connect(private_journal(args.db)) as con:
+        tables={r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if tables-{"collaboration_pilot"}: raise PermissionError("non-pilot database")
         init(con)
         result=run_cycle(con,args.cycle,ProviderBridge(providers),enabled=True)
     print(json.dumps(result,ensure_ascii=False))
