@@ -66,3 +66,7 @@ jobs:
       - name: Development mailbox lease and review gate
         working-directory: personal-agent
         run: python -B tests/test_dev_mailbox.py
+
+      - name: Bounded collaboration pilot
+        working-directory: personal-agent
+        run: python -B tests/test_collaboration_pilot.py
