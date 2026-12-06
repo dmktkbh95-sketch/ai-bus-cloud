@@ -7,7 +7,7 @@ from pathlib import Path
 from budget_ledger import Ledger,BudgetError,DAILY,MONTHLY,LIMITS
 
 NOW=dt.datetime(2026,12,4,12,tzinfo=dt.timezone.utc)
-ZERO={"openai":0,"claude":0,"gemini":0}
+ZERO={p:0 for p in LIMITS}
 class TestLedger(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
@@ -25,11 +25,16 @@ class TestLedger(unittest.TestCase):
         self.assertEqual(other.status(NOW)["day_charged_or_reserved_krw"],100)
         with self.assertRaisesRegex(BudgetError,"duplicate"): other.reserve("a","openai",10,NOW)
     def test_daily(self):
-        baseline={"openai":5500,"claude":3500,"gemini":0}
+        baseline={**ZERO,"openai":550,"claude":450}
         self.seed(baseline,baseline)
         with self.assertRaisesRegex(BudgetError,"budget_exceeded"): self.l.reserve("a","openai",1001,NOW)
         self.l.reserve("a","openai",1000,NOW)
-        self.assertEqual(self.l.status(NOW)["day_charged_or_reserved_krw"],10000)
+        self.assertEqual(self.l.status(NOW)["day_charged_or_reserved_krw"],2000)
+    def test_combined_provider_cap(self):
+        self.seed(day={**ZERO,"openai":1000,"claude":500})
+        with self.assertRaisesRegex(BudgetError,"budget_exceeded"): self.l.reserve("a","deepseek",501,NOW)
+        self.l.reserve("a","deepseek",500,NOW)
+        self.assertEqual(self.l.status(NOW)["day_charged_or_reserved_krw"],2000)
     def test_above_old_daily_cap_is_allowed(self):
         self.seed()
         self.assertEqual(self.l.reserve("new-cap","openai",1001,NOW)["reserved_krw"],1001)
@@ -37,15 +42,15 @@ class TestLedger(unittest.TestCase):
         root=Path(__file__).resolve().parent
         policy=json.loads((root/"API_BUDGET_POLICY.json").read_text())
         queue=json.loads((root/"EXECUTIVE_QUEUE.json").read_text())["policy"]["approved_api_budget"]
-        self.assertEqual((policy["daily_limit"],queue["daily_krw"],DAILY),(10000,10000,10000))
+        self.assertEqual((policy["daily_limit"],queue["daily_krw"],DAILY),(2000,2000,2000))
         self.assertEqual((policy["monthly_limit"],queue["monthly_krw"],MONTHLY),(30000,30000,30000))
         self.assertEqual({p:policy["monthly_provider_limits"][p] for p in LIMITS},LIMITS)
         self.assertIs(queue["paid_execution_enabled"],False)
     def test_provider(self):
-        self.seed(month={"openai":14990,"claude":0,"gemini":0})
+        self.seed(month={**ZERO,"openai":14990})
         with self.assertRaisesRegex(BudgetError,"budget_exceeded"): self.l.reserve("a","openai",11,NOW)
     def test_total_month(self):
-        self.seed(month={"openai":15000,"claude":10000,"gemini":4999})
+        self.seed(month={**ZERO,"openai":15000,"claude":10000,"gemini":4999})
         with self.assertRaisesRegex(BudgetError,"budget_exceeded"): self.l.reserve("a","gemini",2,NOW)
     def test_uncertain_blocks_other_provider(self):
         self.seed(); self.l.reserve("a","openai",50,NOW); self.l.uncertain("a")

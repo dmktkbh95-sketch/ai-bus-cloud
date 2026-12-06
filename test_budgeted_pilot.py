@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from budget_ledger import Ledger, BudgetError, periods
+from budget_ledger import Ledger, BudgetError, periods, LIMITS
 from budgeted_pilot import execute_pilot
 
 class PilotTests(unittest.TestCase):
@@ -15,13 +15,23 @@ class PilotTests(unittest.TestCase):
                      activation_verified=True,env=self.env,transport=self.fake)
     def tearDown(self): self.tmp.cleanup()
     def seed(self):
-        z={"openai":0,"claude":0,"gemini":0}
+        z={p:0 for p in LIMITS}
         for p in (self.day,self.month): self.l.seed(p,z,"synthetic test only")
     def fake(self,*args):
         self.calls.append(args)
         self.assertEqual(self.l.status()["unreconciled_or_overrun"],1)
         return {"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}],
                 "usage":{"prompt_tokens":8,"completion_tokens":1}}
+    def test_deepseek_reserved_path(self):
+        self.seed()
+        env={"DEEPSEEK_API_KEY":"fake","DEEPSEEK_MODEL":"deepseek-flash"}
+        r=execute_pilot(self.l,"ds","synthetic",**dict(self.kw,provider="deepseek",env=env,approved_model="deepseek-flash"))
+        self.assertTrue(r["result"]["ok"])
+        self.assertFalse(r["billing_reconciled"])
+        self.assertEqual(self.l.status()["day_charged_or_reserved_krw"],100)
+        self.assertEqual(len(self.calls),1)
+        with self.assertRaises(BudgetError):
+            execute_pilot(self.l,"other","test",**self.kw)
     def test_missing_activation(self):
         self.seed()
         with self.assertRaisesRegex(BudgetError,"activation_not_verified"):

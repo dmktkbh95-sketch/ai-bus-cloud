@@ -32,6 +32,8 @@ import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
+import oss_documents
+
 ROOT = Path(__file__).resolve().parent
 
 TEXT_EXTENSIONS = ('.txt', '.md', '.csv', '.json', '.log', '.py', '.js', '.html')
@@ -59,6 +61,9 @@ DEFAULT_MIME = {
     '.json': 'application/json', '.log': 'text/plain', '.py': 'text/x-python',
     '.js': 'text/javascript', '.html': 'text/html',
     '.pdf': 'application/pdf',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
     '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
     '.heic': 'image/heic', '.tiff': 'image/tiff',
@@ -113,7 +118,7 @@ def clean_filename(name):
 
 def extension_of(filename):
     ext = Path(filename).suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
+    if ext not in ALLOWED_EXTENSIONS and not (oss_documents.enabled() and ext in oss_documents.EXTENSIONS):
         raise AttachmentError(
             '지원하지 않는 파일 형식이에요: %s (텍스트 %s · PDF · 이미지 %s)'
             % (ext or '(확장자 없음)', ' '.join(TEXT_EXTENSIONS), ' '.join(IMAGE_EXTENSIONS)),
@@ -294,6 +299,9 @@ def extract(filename, data):
         if text is None:
             return '', 'unsupported', 'text_decode_failed'
         return text, 'ok', None
+    if oss_documents.enabled() and ext in oss_documents.EXTENSIONS:
+        text, code = oss_documents.extract_isolated(ext, data)
+        return text, ('ok' if text else 'unsupported'), code
     if ext in PDF_EXTENSIONS:
         text, code = extract_pdf_text(data)
         return text, ('ok' if text else 'unsupported'), code

@@ -9,8 +9,8 @@ from zoneinfo import ZoneInfo
 from contextlib import contextmanager
 from uuid import uuid4
 
-LIMITS = {"openai":15000,"claude":10000,"gemini":5000}
-DAILY = 10000
+LIMITS = {"openai":15000,"claude":10000,"gemini":5000,"deepseek":30000}
+DAILY = 2000
 MONTHLY = 30000
 KST = ZoneInfo("Asia/Seoul")
 

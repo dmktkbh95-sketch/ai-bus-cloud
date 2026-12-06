@@ -2,7 +2,7 @@
   "schema_version": 1,
   "policy": {
     "incremental_spend_krw": 0,
-    "external_generation": "Free verified calls only until shared hard budget guard and usage reconciliation verified; user authorizes AI-BUS paid API usage within API_BUDGET_POLICY.json after gates pass. No automatic top-up.",
+    "external_generation": "Paid AI-BUS use authorized within API_BUDGET_POLICY.json after canonical executor, actual billing and auto-recharge settings verified; live execution remains disabled until verified. No auto top-up.",
     "max_new_work_per_cycle": 3,
     "max_concurrent_projects": 3,
     "company_data": "excluded",
@@ -12,8 +12,10 @@
     "approved_api_budget": {
       "path": "API_BUDGET_POLICY.json",
       "monthly_krw": 30000,
-      "daily_krw": 10000,
-      "paid_execution_enabled": false
+      "daily_krw": 2000,
+      "paid_execution_enabled": false,
+      "user_authorized_paid_execution": true,
+      "auto_top_up_allowed": false
     }
   },
   "source_of_truth": "Existing private Drive task queue for local worker; this file is the separate executive backlog, not an executable command queue.",

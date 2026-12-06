@@ -8,6 +8,7 @@ class BusTests(unittest.TestCase):
     def setUp(self):
         self.env = {prefix + suffix: val for prefix, _ in ai_bus.PROVIDERS.values()
                     for suffix, val in [("_API_KEY", prefix + "-fake-key"), ("_MODEL", "test-model")]}
+        self.env["DEEPSEEK_MODEL"] = "deepseek-flash"
         self.calls = []
 
     def transport(self, url, headers, body, timeout):
@@ -18,15 +19,29 @@ class BusTests(unittest.TestCase):
         if "googleapis" in url:
             return {"candidates": [{"content": {"parts": [{"text": "Gemini"}]}}],
                     "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 3}}
-        return {"choices": [{"message": {"content": "Compatible"}}],
+        return {"choices": [{"message": {"content": "Compatible"}, "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 10, "completion_tokens": 3}}
 
     def test_all_adapters(self):
         report = ai_bus.run("test", list(ai_bus.PROVIDERS), env=self.env, transport=self.transport)
-        self.assertEqual(len(self.calls), 5)
+        self.assertEqual(len(self.calls), len(ai_bus.PROVIDERS))
         self.assertTrue(all(x["ok"] for x in report["results"]))
         self.assertTrue(all(x["usage"]["output_tokens"] == 3 for x in report["results"]))
         self.assertNotIn("fake-key", json.dumps(report))
+
+    def test_deepseek_contract(self):
+        r = ai_bus.call("deepseek", "synthetic", cap=32, env=self.env, transport=self.transport)
+        self.assertTrue(r["ok"])
+        url, headers, body = self.calls[0]
+        self.assertEqual(url, "https://api.deepseek.com/chat/completions")
+        self.assertEqual(body["max_tokens"], 32)
+        self.assertNotIn("max_completion_tokens", body)
+        self.assertFalse(body["stream"])
+        self.assertEqual(body["thinking"], {"type": "disabled"})
+        self.assertEqual(ai_bus.call("deepseek","test",env=self.env)["error"],"direct_live_disabled_use_budgeted_pilot")
+        def incomplete(*args):
+            return {"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}
+        self.assertFalse(ai_bus.call("deepseek","test",env=self.env,transport=incomplete)["ok"])
 
     def test_missing_key_never_calls(self):
         result = ai_bus.call("claude", "test", env={}, transport=self.transport)

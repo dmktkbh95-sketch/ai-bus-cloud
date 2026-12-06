@@ -15,6 +15,7 @@ import uuid
 PROVIDERS = {
     "claude": ("ANTHROPIC", "https://api.anthropic.com/v1/messages"),
     "gemini": ("GEMINI", "https://generativelanguage.googleapis.com/v1beta/models/"),
+    "deepseek": ("DEEPSEEK", "https://api.deepseek.com/chat/completions"),
     "groq": ("GROQ", "https://api.groq.com/openai/v1/chat/completions"),
     "openrouter": ("OPENROUTER", "https://openrouter.ai/api/v1/chat/completions"),
     "openai": ("OPENAI", "https://api.openai.com/v1/chat/completions"),
@@ -32,6 +33,8 @@ def config(provider, env=os.environ):
     model = env.get(prefix + "_MODEL", "").strip()
     if provider == "gemini":
         model = model.removeprefix("models/")
+    if provider == "deepseek" and model not in {"deepseek-flash", "deepseek-v4-pro"}:
+        return "", ""
     if model and not re.fullmatch(r"[A-Za-z0-9_.:/@-]{1,200}", model):
         return "", ""
     return key, model
@@ -53,6 +56,10 @@ def request_parts(provider, key, model, prompt, cap):
         headers["x-goog-api-key"] = key
         body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
                 "generationConfig": {"maxOutputTokens": cap, "candidateCount": 1}}
+    elif provider == "deepseek":
+        headers["Authorization"] = "Bearer " + key
+        body = {"model": model, "max_tokens": cap, "thinking": {"type": "disabled"},
+                "messages": [{"role": "user", "content": prompt}], "stream": False}
     else:
         headers["Authorization"] = "Bearer " + key
         body = {"model": model, "max_completion_tokens": cap,
@@ -83,6 +90,8 @@ def parse(provider, data):
         usage = {"input_tokens": u.get("prompt_tokens"), "output_tokens": u.get("completion_tokens"),
                  "total_tokens": u.get("total_tokens")}
         stop = choice.get("finish_reason")
+    if provider == "deepseek" and stop != "stop":
+        raise ValueError("incomplete_deepseek_response")
     if not isinstance(text, str) or not text.strip():
         raise ValueError("empty_text")
     return text, usage, stop
@@ -134,7 +143,7 @@ def run(prompt, providers, cap=512, timeout=40, judge=None, env=os.environ, tran
         raise ValueError("unknown or empty provider list")
     if not 1 <= cap <= 2048 or not 1 <= timeout <= 90:
         raise ValueError("cap or timeout out of bounds")
-    # At most five independent requests; no retry or implicit fallback billing.
+    # Bounded by the explicit provider allowlist; no retry or implicit fallback billing.
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(providers)) as pool:
         results = list(pool.map(lambda p: call(p, prompt, cap, timeout, env, transport), providers))
     report = {"schema_version": 1, "run_id": str(uuid.uuid4()),

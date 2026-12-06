@@ -5,20 +5,22 @@
   "currency": "KRW",
   "timezone": "Asia/Seoul",
   "monthly_limit": 30000,
-  "daily_limit": 10000,
-  "daily_limit_updated_at": "2026-12-05",
+  "daily_limit": 2000,
+  "daily_limit_updated_at": "2026-12-06",
   "monthly_provider_limits": {
     "openai": 15000,
     "claude": 10000,
     "gemini": 5000,
     "groq": 0,
     "openrouter": 0,
-    "local": 0
+    "local": 0,
+    "deepseek": 30000
   },
-  "funding": "existing balances only; no automatic top-ups or purchases",
-  "activation": "policy approved; paid execution remains disabled until shared persistent atomic budget reservation and authoritative usage reconciliation verified on all execution paths",
+  "funding": "existing balances and approved metered usage only; automatic top-ups disabled by policy; provider setting not verified",
+  "activation": "User authorizes paid AI-BUS API calls within these limits; live activation requires shared persistent atomic budget guard, verified billing baseline and no automatic recharge. Deployment not verified.",
   "accounting": "all AI-BUS paid and reserved calls across Mac, GitHub, other workers; include existing month/day usage, tax and conservative exchange rate; unknown usage or prices fail closed; no unverified fallback; keep reservations until usage reconciled",
   "first_pilot": "after budget guard verified, one bounded real call at a time, no retries on 429 or ambiguous charge; record provider model tokens actual cost and output verification",
   "other_automations": "unchanged; no company data or company spend",
-  "rollover": false
+  "rollover": false,
+  "auto_top_up_allowed": false
 }

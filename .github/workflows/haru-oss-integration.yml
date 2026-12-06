@@ -1,0 +1,120 @@
+name: HARU OSS integration tests
+on:
+  push:
+    branches:
+      - haru-oss-integration-inventory-v1
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Unified registry and service contracts
+        working-directory: personal-agent/research/oss_tool_router
+        run: python -B -m unittest -v test_oss_unified test_oss_batch test_oss_local_services test_oss_native_agents
+      - name: Install test-only document dependencies
+        run: python -m pip install pypdf==5.9.0 python-docx==1.2.0 openpyxl==3.1.5 python-pptx==1.0.2 rapidfuzz==3.14.1
+      - name: Actual document upload extraction and ownership tests
+        working-directory: personal-agent
+        run: python -B tests/test_oss_documents.py
+
+      - name: Local runtime routing and approved memory tests
+        working-directory: personal-agent
+        run: python -B tests/test_oss_runtime.py
+
+      - name: Install real orchestration and vector-store dependencies
+        run: python -m pip install qdrant-client==1.15.1 langgraph==0.6.7
+      - name: Run real LangGraph and Qdrant with synthetic local data
+        working-directory: personal-agent
+        env:
+          LANGSMITH_TRACING: 'false'
+          LANGCHAIN_TRACING_V2: 'false'
+        run: python -B tests/test_oss_real_packages.py
+
+      - name: Verify private EC2 startup contract
+        working-directory: personal-agent
+        run: |
+          bash -n deploy/install-ec2.sh
+          systemd-analyze verify deploy/haru.service 2>&1 | tee /tmp/haru-unit-check.log || true
+          # The actual unit executable is intentionally absent in CI.
+          python -B tests/test_oss_deploy.py
+
+      - name: Gemini proposal-only runtime gates
+        working-directory: personal-agent
+        run: python -B tests/test_gemini_runtime.py
+
+      - name: DeepSeek S1 epistemic and labelled benchmark gates
+        working-directory: personal-agent
+        run: python -B tests/test_deepseek_s1.py
+
+      - name: Durable development follow-up proposal tests
+        working-directory: personal-agent
+        run: python -B tests/test_dev_followup.py
+
+      - name: DeepSeek S2 research helper regression gate
+        working-directory: personal-agent
+        run: python -B tests/test_deepseek_s2.py
+
+      - name: Development mailbox lease and review gate
+        working-directory: personal-agent
+        run: python -B tests/test_dev_mailbox.py
+
+      - name: Bounded collaboration pilot
+        working-directory: personal-agent
+        run: python -B tests/test_collaboration_pilot.py
+
+      - name: Collaboration host opt-in and journal tests
+        working-directory: personal-agent
+        run: python -B tests/test_collaboration_host.py
+
+      - name: Autonomous candidate development loop
+        working-directory: personal-agent
+        run: python -B tests/test_autonomous_dev.py
+
+      - name: Policy-bound unattended development coordinator
+        working-directory: personal-agent
+        run: python -B tests/test_autonomous_coordinator.py
+
+      - name: Queue fencing and artifact integrity
+        working-directory: personal-agent
+        run: python -B tests/test_haru_queue_hardening.py
+
+      - name: Durable chain effect and stream runtime guard
+        working-directory: personal-agent
+        run: python -B tests/test_chain_runtime_guard.py
+
+      - name: Integrated candidate host and authenticated status
+        working-directory: personal-agent
+        run: python -B tests/test_integrated_dev_host.py
+
+      - name: Fixed pure-function candidate verification
+        working-directory: personal-agent
+        run: python -B tests/test_fixed_candidate_verifier.py
+
+
+  mobile-approval-integration:
+    name: Mobile approval against consolidated backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned browser test dependency
+        run: python -m pip install playwright==1.62.0
+      - name: Verify isolated mobile approval against PR 16 backend
+        working-directory: personal-agent
+        env:
+          CHROMIUM_EXECUTABLE: /usr/bin/google-chrome
+        run: python -B tests/mobile_approval_browser.py
