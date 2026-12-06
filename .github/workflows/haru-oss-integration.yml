@@ -70,3 +70,7 @@ jobs:
       - name: Bounded collaboration pilot
         working-directory: personal-agent
         run: python -B tests/test_collaboration_pilot.py
+
+      - name: Collaboration host opt-in and journal tests
+        working-directory: personal-agent
+        run: python -B tests/test_collaboration_host.py
