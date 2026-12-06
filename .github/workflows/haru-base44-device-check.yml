@@ -1,0 +1,102 @@
+name: HARU APK installation and AWS preflight
+on:
+  push:
+    branches: [build/haru-base44-android-20261207]
+    paths: ['.github/workflows/haru-base44-device-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: HARU-Base44-AWS-preview
+          run-id: 47691737001
+          github-token: ${{ github.token }}
+          path: apk
+      - name: Verify exact APK
+        run: |
+          echo '601300b18f92826e4c73b59b1e0e02cae7b86663c48d1ffc3742cd70241ca32f  apk/HARU-Base44-AWS-preview.apk' | sha256sum -c -
+      - name: Prepare Android API 35 emulator
+        run: |
+          set -eu
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          echo no | avdmanager create avd -n haru_test -k 'system-images;android-35;google_apis;x86_64' --force
+          nohup emulator -avd haru_test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -accel on > /tmp/haru-emulator.log 2>&1 &
+          timeout 300 adb wait-for-device
+          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 3; done'
+          adb shell input keyevent 82
+      - name: Install, launch and check login screen
+        run: |
+          set -eu
+          mkdir -p evidence
+          adb install apk/HARU-Base44-AWS-preview.apk
+          adb shell am start -W -n com.haru.base44.integration/.MainActivity
+          for attempt in $(seq 1 20); do
+            adb shell uiautomator dump /sdcard/haru-window.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/haru-window.xml evidence/window.xml >/dev/null 2>&1 || true
+            if grep -q 'HARU 서버 주소' evidence/window.xml 2>/dev/null; then break; fi
+            sleep 3
+          done
+          adb exec-out screencap -p > evidence/login.png
+          adb shell pidof com.haru.base44.integration
+          grep -q 'HARU 서버 주소' evidence/window.xml
+          grep -q '서버 토큰' evidence/window.xml
+          echo 'PASS: APK installed, launched, and server login fields rendered in emulator.'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HARU-install-evidence
+          path: evidence/
+          if-no-files-found: ignore
+  aws-read-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      HARU_URL: ${{ secrets.HARU_AWS_HTTPS_ORIGIN }}
+      HARU_TOKEN: ${{ secrets.HARU_AWS_DEVICE_TEST_TOKEN }}
+    steps:
+      - name: Validate authenticated production API and WebView CORS (no mutations)
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, sys, urllib.request, urllib.parse, json
+          origin = os.environ.get("HARU_URL", "")
+          token = os.environ.get("HARU_TOKEN", "")
+          if not origin or not token:
+              sys.exit("BLOCKED: scoped HTTPS origin / device test token not configured; AWS connection not verified.")
+          u = urllib.parse.urlsplit(origin)
+          if u.scheme != "https" or not u.hostname or u.username or u.password or u.path not in ("", "/") or u.query or u.fragment:
+              sys.exit("BLOCKED: invalid HTTPS origin.")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):
+                  return None
+          opener=urllib.request.build_opener(NoRedirect)
+          webview="https://localhost"
+          try:
+              req=urllib.request.Request(origin.rstrip("/")+"/api/health",method="OPTIONS",headers={"Origin":webview,"Access-Control-Request-Method":"GET","Access-Control-Request-Headers":"x-haru-token"})
+              with opener.open(req,timeout=15) as r:
+                  assert r.headers.get("Access-Control-Allow-Origin") in (webview,"*"), "CORS origin"
+                  allowed=r.headers.get("Access-Control-Allow-Headers","").lower()
+                  assert "x-haru-token" in allowed or "*" in allowed, "CORS token header"
+              for path,key in [("/api/health",None),("/api/jobs","jobs"),("/api/memories","memories")]:
+                  req=urllib.request.Request(origin.rstrip("/")+path,headers={"Accept":"application/json","X-Haru-Token":token,"Origin":webview})
+                  with opener.open(req,timeout=15) as r:
+                      assert r.headers.get("Access-Control-Allow-Origin") in (webview,"*"), "CORS response"
+                      body=json.load(r)
+                      assert body.get("ok") is True, "API envelope"
+                      if key:
+                          assert isinstance(body.get(key),list), "API schema"
+                      else:
+                          assert body.get("policy",{}).get("externalAllowed") is False, "execution policy"
+                  print("PASS:",path)
+          except Exception as exc:
+              sys.exit("BLOCKED: "+type(exc).__name__+"; inspect server configuration without exposing credentials or response data.")
+          print("PASS: authenticated read-only API and CORS checks. Device chat and physical phone verification still required.")
+          PY
