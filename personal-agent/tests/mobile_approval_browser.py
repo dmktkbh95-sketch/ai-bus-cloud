@@ -38,10 +38,16 @@ def exercise(page, origin):
     page.goto(origin)
     assert page.evaluate('innerWidth') == 390
     assert page.evaluate('innerHeight') == 844
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == 'rgb(255, 255, 255)'
+    expect(page.locator('#chatSend')).to_be_disabled()
     page.locator('[data-tab="settings"]').click()
+    expect(page.locator('#localModel')).to_be_disabled()
     page.locator('#serverToken').fill('browser-fixture')
     page.locator('#testServer').click()
     expect(page.locator('#testResult')).to_have_text('서버 연결 확인')
+    # Fixture has no Ollama daemon: never invent an available model.
+    expect(page.locator('#localModel')).to_be_disabled()
+    expect(page.locator('#chatSend')).to_be_disabled()
     page.locator('[data-tab="tasks"]').click()
     initial = page.locator('#taskList li').filter(has_text='기존 작업')
     expect(initial.get_by_role('button', name='승인하고 실행')).to_be_enabled(timeout=2000)
@@ -102,7 +108,7 @@ def main():
                 browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_EXECUTABLE'))
                 try:
                     page = browser.new_page(viewport={'width': 390, 'height': 844},
-                                            is_mobile=True, has_touch=True)
+                                            is_mobile=True, has_touch=True, color_scheme='light')
                     exercise(page, f'http://127.0.0.1:{server.server_port}')
                     print(f'PASS Chromium {browser.version}: connect, create, dismiss, approve once')
                 finally:
