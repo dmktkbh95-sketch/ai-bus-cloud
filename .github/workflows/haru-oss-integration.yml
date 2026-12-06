@@ -38,3 +38,11 @@ jobs:
           LANGSMITH_TRACING: 'false'
           LANGCHAIN_TRACING_V2: 'false'
         run: python -B tests/test_oss_real_packages.py
+
+      - name: Verify private EC2 startup contract
+        working-directory: personal-agent
+        run: |
+          bash -n deploy/install-ec2.sh
+          systemd-analyze verify deploy/haru.service 2>&1 | tee /tmp/haru-unit-check.log || true
+          # The actual unit executable is intentionally absent in CI.
+          python -B tests/test_oss_deploy.py
