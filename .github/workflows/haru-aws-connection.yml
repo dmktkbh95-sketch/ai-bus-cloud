@@ -1,0 +1,42 @@
+name: HARU AWS direct read access check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/haru-aws-connection.yml
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  check-personal-aws:
+    if: github.repository == 'dmktkbh95-sketch/ai-bus-cloud' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      AWS_REGION: ap-southeast-2
+      AWS_DEFAULT_REGION: ap-southeast-2
+    steps:
+      - name: Require the personal read role
+        env:
+          ROLE_ARN: ${{ vars.HARU_AWS_READ_ROLE_ARN }}
+        run: |
+          if [ -z "$ROLE_ARN" ]; then
+            echo "::error::Set repository variable HARU_AWS_READ_ROLE_ARN to the personal AWS read role ARN."
+            exit 1
+          fi
+      - name: Obtain short-lived AWS credentials through GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.HARU_AWS_READ_ROLE_ARN }}
+          aws-region: ap-southeast-2
+          role-session-name: haru-read-check
+          allowed-account-ids: ${{ vars.HARU_AWS_ACCOUNT_ID }}
+      - name: Verify identity and the single HARU instance
+        run: |
+          set -euo pipefail
+          aws sts get-caller-identity --query '{Account:Account,Arn:Arn}' --output json
+          aws ec2 describe-instances --instance-ids i-08ebaf92142bd7abc \
+            --query 'Reservations[0].Instances[0].{Id:InstanceId,State:State.Name}' --output json
+          aws ssm describe-instance-information --filters Key=InstanceIds,Values=i-08ebaf92142bd7abc \
+            --query 'InstanceInformationList[0].{PingStatus:PingStatus,AgentVersion:AgentVersion}' --output json
