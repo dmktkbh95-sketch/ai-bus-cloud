@@ -54,9 +54,12 @@ export async function approveMemory(base, item) {
 }
 
 // Approval contract: exact server-supplied action hash, no automatic retry.
+export function canApproveJob(job) {
+  return job?.state === 'pending_approval' && Number.isSafeInteger(job.id) && job.id > 0 &&
+    /^[a-f0-9]{64}$/.test(job.actionHash || '') && typeof job.summary === 'string' && job.summary.trim().length > 0;
+}
 export async function approveAndRun(base, job) {
-  if (job?.state !== 'pending_approval' || !Number.isSafeInteger(job.id) || job.id < 1 ||
-      !/^[a-f0-9]{64}$/.test(job.actionHash || '') || typeof job.summary !== 'string' || !job.summary.trim()) {
+  if (!canApproveJob(job)) {
     throw Error('검증된 승인 대상이 아닙니다. 최신 서버 계약이 필요합니다.');
   }
   const root='/api/jobs/'+job.id;
