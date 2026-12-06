@@ -138,7 +138,11 @@ class IntegratedDevHost:
         # draft effects. Never remove the lock file; inode identity matters.
         # Kernel releases the lock on process exit. Uncertain ledger effects
         # still require independent reconciliation on the next tick.
-        lock_path=_state_path(self.root,"candidate-tick.lock")
+        try:
+            lock_path=_state_path(self.root,"candidate-tick.lock")
+        except FileExistsError:
+            # Another process won the initial exclusive creation race.
+            lock_path=_state_path(self.root,"candidate-tick.lock")
         fd=os.open(lock_path,os.O_RDWR|os.O_NOFOLLOW)
         try:
             info=os.fstat(fd)
