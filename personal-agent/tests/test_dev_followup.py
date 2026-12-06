@@ -34,4 +34,41 @@ class Loop(unittest.TestCase):
         self.assertEqual(d.pending(c,"cycle2"),())
         c.close()
 
+
+class Successor(unittest.TestCase):
+    def finish(self,c,cycle):
+        for i,task in enumerate(d.NEXT):
+            d.complete(c,cycle,task,str(i+1)*64,verified=True)
+    def test_successor_restart_and_duplicate(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/"dev.db"
+            with sqlite3.connect(p) as c:
+                d.init(c); d.seed(c,"first")
+                self.finish(c,"first")
+                self.assertTrue(d.admit_next_cycle(c,"first","second","a"*64,reviewed=True))
+            c.close()
+            with sqlite3.connect(p) as c:
+                self.assertEqual(d.pending(c,"second"),("review_candidate",))
+                self.assertFalse(d.admit_next_cycle(c,"first","second","a"*64,reviewed=True))
+                with self.assertRaises(ValueError):
+                    d.admit_next_cycle(c,"first","third","b"*64,reviewed=True)
+                self.finish(c,"second")
+                with self.assertRaises(ValueError):
+                    d.admit_next_cycle(c,"second","third","a"*64,reviewed=True)
+                self.assertTrue(d.admit_next_cycle(c,"second","third","b"*64,reviewed=True))
+            c.close()
+    def test_incomplete_blocked_or_unreviewed(self):
+        with sqlite3.connect(":memory:") as c:
+            d.init(c); d.seed(c,"first")
+            with self.assertRaises(ValueError):
+                d.admit_next_cycle(c,"first","second","a"*64,reviewed=True)
+            d.complete(c,"first","review_candidate","a"*64,verified=False)
+            with self.assertRaises(ValueError):
+                d.admit_next_cycle(c,"first","second","a"*64,reviewed=True)
+            d.seed(c,"ready"); self.finish(c,"ready")
+            for target,digest,reviewed in [("ready","a"*64,True),("next","x",True),("next","a"*64,False),("first","a"*64,True)]:
+                with self.assertRaises(ValueError):
+                    d.admit_next_cycle(c,"ready",target,digest,reviewed=reviewed)
+            self.assertEqual(d.pending(c,"next"),())
+
 if __name__=="__main__": unittest.main()
