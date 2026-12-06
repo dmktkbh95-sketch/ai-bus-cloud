@@ -73,4 +73,20 @@ class Mailbox(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=4) as pool:
             self.assertEqual(sum(x is not None for x in pool.map(take,range(4))),1)
 
+
+    def test_review_binds_submission_and_is_idempotent(self):
+        self.offer()
+        with self.assertRaises(ValueError):
+            m.review_submission(self.c,"c1","review_candidate","b"*64,"c"*64,actor="gpt",verified=True)
+        x=m.claim(self.c,actor="deepseek",now=10)
+        self.assertTrue(m.submit(self.c,"c1",x["task"],x["lease_token"],"b"*64,actor="deepseek",now=11))
+        for digest,receipt in (("a"*64,"c"*64),("b"*64,"b"*64)):
+            with self.assertRaises(ValueError):
+                m.review_submission(self.c,"c1",x["task"],digest,receipt,actor="gpt",verified=True)
+        with self.assertRaises(PermissionError):
+            m.review_submission(self.c,"c1",x["task"],"b"*64,"c"*64,actor="deepseek",verified=True)
+        self.assertEqual(m.review_submission(self.c,"c1",x["task"],"b"*64,"c"*64,actor="gpt",verified=True),("regression_gate",))
+        self.assertEqual(m.review_submission(self.c,"c1",x["task"],"b"*64,"c"*64,actor="gpt",verified=True),())
+        self.assertEqual(d.pending(self.c,"c1"),("regression_gate",))
+
 if __name__=="__main__": unittest.main()
