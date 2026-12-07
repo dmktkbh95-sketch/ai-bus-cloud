@@ -5,6 +5,7 @@ writes. The authenticated host calls run_once from its existing isolated worker.
 Quota reservation, sandbox and draft publisher are independently trusted host adapters.
 No automatic fallback, no synthetic success, no replay of uncertain model calls.
 """
+import fcntl
 import hashlib
 import hmac
 import json
@@ -133,6 +134,30 @@ class IntegratedDevHost:
     def run_once(self,*,enabled=False):
         if enabled is not True:
             return {"state":"disabled","calls":0}
+        # One process owns the full candidate tick, including provider and
+        # draft effects. Never remove the lock file; inode identity matters.
+        # Kernel releases the lock on process exit. Uncertain ledger effects
+        # still require independent reconciliation on the next tick.
+        try:
+            lock_path=_state_path(self.root,"candidate-tick.lock")
+        except FileExistsError:
+            # Another process won the initial exclusive creation race.
+            lock_path=_state_path(self.root,"candidate-tick.lock")
+        fd=os.open(lock_path,os.O_RDWR|os.O_NOFOLLOW)
+        try:
+            info=os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid()
+                    or info.st_mode&0o077 or info.st_nlink!=1):
+                raise PermissionError("unsafe_tick_lock")
+            try:
+                fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                return {"state":"worker_busy","calls":0}
+            return self._run_locked_tick()
+        finally:
+            os.close(fd)
+
+    def _run_locked_tick(self):
         con=self._open_jobs()
         ledger=None
         try:
