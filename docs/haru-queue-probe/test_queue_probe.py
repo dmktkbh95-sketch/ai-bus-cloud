@@ -41,6 +41,39 @@ class TestProbe(unittest.TestCase):
         self.assertEqual(hashlib.sha256(self.db.read_bytes()).digest(),before)
         self.assertNotIn("private",json.dumps(o))
 
+    def test_malformed_active_lease_is_not_reported_as_zero(self):
+        for malformed in (None, "not-a-timestamp", 1.25):
+            with self.subTest(malformed=malformed):
+                self.make()
+                try:
+                    with sqlite3.connect(self.db) as db:
+                        db.execute("INSERT INTO dev_mailbox VALUES ('c','t','leased',?,NULL)",
+                                   (malformed,))
+                    o = m.probe(self.db, NOW)
+                    self.assertEqual((o["probe_status"], o["pending"], o["running"]),
+                                     ("unavailable", None, None))
+                finally:
+                    self.db.unlink()
+
+    def test_wal_excludes_uncommitted_rows_and_expired_leases(self):
+        self.make()
+        db = sqlite3.connect(self.db)
+        try:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+            db.execute("INSERT INTO dev_mailbox VALUES ('c','dummy','queued',NULL,NULL)")
+            db.commit()
+            db.executemany("INSERT INTO dev_mailbox VALUES ('c','dummy','leased',?,NULL)",
+                           [(NOW + 30,), (NOW,)])
+            before = m.probe(self.db, NOW)
+            self.assertEqual((before["probe_status"], before["pending"], before["running"]),
+                             ("mailbox_counts", 1, 0))
+            db.commit()
+            after = m.probe(self.db, NOW)
+            self.assertEqual((after["probe_status"], after["pending"], after["running"]),
+                             ("mailbox_counts", 1, 1))
+        finally:
+            db.close()
+
     def test_missing_never_creates_database(self):
         self.assertEqual(m.probe(self.db,NOW)["probe_status"],"unavailable")
         self.assertFalse(self.db.exists())

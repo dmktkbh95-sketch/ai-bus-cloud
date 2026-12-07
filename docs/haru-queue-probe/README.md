@@ -3,7 +3,7 @@
 This probe is limited to the personal HARU collaboration mailbox. The 2026-12-06 host report identified the isolated worker account and mailbox path; the current deployed schema has not been independently checked. No other database, task body, provider log, credentials, or production service is accessed. The SSM document has no custom parameters.
 
 - `pending` counts queued mailbox rows. `running` counts unexpired leases, not proof that a model is generating.
-- Missing DB, unrecognized schema/rows or read failure returns nulls, not zero.
+- Missing DB, unrecognized schema/rows or read failure returns nulls, not zero. A leased row whose lease deadline is missing or malformed also returns null counts; valid expired leases are excluded.
 - The reviewed mailbox schema does not track job timestamps. The probe does not fabricate them from lease expiry or file mtime. If valid integer start stamps are available they are surfaced; a mailbox submission never proves verified completion, so completion time remains null without a verified source.
 - Local suite: `python3 -B docs/haru-queue-probe/test_queue_probe.py -v`. It tests immutable input contents, no task output, schema failure, lease boundaries and exact SSM embedding.
 
