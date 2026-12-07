@@ -1,4 +1,6 @@
+import fcntl
 import json
+import subprocess
 import os
 from pathlib import Path
 import sys
@@ -148,5 +150,41 @@ class HostTest(unittest.TestCase):
         self.assertEqual(result["calls"],0)
         self.assertEqual(result["diagnosis"]["findings"][0]["code"],"completion_receipt_inconsistent")
         self.assertEqual(len(self.provider.calls),2)
+        self.assertEqual(self.published,["task1"])
+    def test_other_process_lock_blocks_tick_and_exit_releases(self):
+        h=self.host()
+        lock=self.root/"candidate-tick.lock"
+        fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_RDWR,0o600)
+        os.close(fd)
+        program=("import fcntl,sys; "
+                 "f=open(sys.argv[1],'r+'); "
+                 "fcntl.flock(f,fcntl.LOCK_EX); "
+                 "print('locked',flush=True); sys.stdin.read()")
+        p=subprocess.Popen([sys.executable,"-c",program,str(lock)],
+                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+        try:
+            self.assertEqual(p.stdout.readline().strip(),"locked")
+            self.assertEqual(h.run_once(enabled=True),{"state":"worker_busy","calls":0})
+            self.assertEqual(self.provider.calls,[])
+            self.assertEqual(self.reservations,[])
+            self.assertEqual(self.published,[])
+        finally:
+            p.kill()
+            p.communicate(timeout=5)
+        # A fresh host sees the same durable queue after the owner dies.
+        self.assertEqual(self.host().run_once(enabled=True)["task_id"],"task1")
+        self.assertEqual(self.host().run_once(enabled=True)["task_id"],"task2")
+        self.assertEqual(self.published,["task1","task2"])
+
+    def test_exception_releases_lock_without_replaying_effect(self):
+        h=self.host()
+        original=h._run_locked_tick
+        def fail():
+            raise RuntimeError("pre-tick failure")
+        h._run_locked_tick=fail
+        with self.assertRaises(RuntimeError):
+            h.run_once(enabled=True)
+        h._run_locked_tick=original
+        self.assertEqual(self.host().run_once(enabled=True)["task_id"],"task1")
         self.assertEqual(self.published,["task1"])
 if __name__=="__main__":unittest.main()
