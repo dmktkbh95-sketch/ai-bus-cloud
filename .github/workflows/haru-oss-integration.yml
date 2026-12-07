@@ -6,6 +6,7 @@ on:
       - haru-self-diagnosis-v1
       - haru-korean-command-profile-v1
       - haru-v06-runtime-inventory
+      - haru-p0-integrated-20261207
   workflow_dispatch:
 permissions:
   contents: read
