@@ -152,6 +152,15 @@ def list_recent(con, limit=LIST_DEFAULT, only_approved=False):
     return [_row(r) for r in rows]
 
 
+def list_for_backup(con):
+    """Complete memory export; does not change limits on interactive memory reads."""
+    rows = con.execute(
+        'SELECT id, body, scope, source, consent, created_at, updated_at '
+        'FROM memories ORDER BY id DESC'
+    )
+    return [_row(row) for row in rows]
+
+
 def delete(con, memory_id):
     try:
         memory_id = int(memory_id)

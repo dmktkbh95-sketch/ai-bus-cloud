@@ -191,7 +191,15 @@ def validate(name, arguments):
         else:
             if value is None or value == '':
                 return None, 'missing_%s' % key
-    # 스펙에 없는 인자는 버리되, 값이 dict/list인 것은 문자열로 만들지 않고 그대로 두지 않는다.
+    for key, rule in properties.items():
+        if key in required or key not in normalized:
+            continue
+        if rule.get('type') == 'string':
+            value = normalized[key]
+            if not isinstance(value, str):
+                return None, 'invalid_%s' % key
+            normalized[key] = value.strip()[:MAX_TEXT if key == 'text' else MAX_TIME]
+    # 스펙에 없는 인자는 버린다.
     return normalized, None
 
 

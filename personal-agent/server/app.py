@@ -863,7 +863,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_header('Access-Control-Allow-Origin', origin)
         self.send_header('Vary', 'Origin')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
         self.send_header('Access-Control-Allow-Headers',
                          'authorization, content-type, accept, x-haru-token, x-haru-conversation')
         # 브라우저 클라이언트가 응답 헤더의 대화방 id를 읽을 수 있게 노출한다(CORS 기본은 단순 헤더만 보인다).

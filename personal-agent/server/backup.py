@@ -100,7 +100,7 @@ def build(con, owner, version=''):
                        'theme': persona['theme'] or 'system',
                        'createdAt': persona['created_at'], 'updatedAt': persona['updated_at']}
 
-    memories = memory.list_recent(con, limit=200)
+    memories = memory.list_for_backup(con)
     jobs = [_job(row) for row in con.execute(
         'SELECT %s FROM jobs ORDER BY id' % JOB_COLUMNS).fetchall()]
 

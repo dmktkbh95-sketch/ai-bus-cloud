@@ -1,0 +1,100 @@
+"""Loopback-only checks for the HARU consolidation review findings."""
+from contextlib import closing
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from threading import Thread
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
+import app
+import memory
+import tools
+
+
+class ReviewRegressions(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        db = patch.object(app, 'DB_PATH', Path(self.temp.name) / 'isolated.db')
+        db.start()
+        self.addCleanup(db.stop)
+        env = patch.dict(os.environ, {
+            'HARU_TOKEN': 'fixture-only-token',
+            'HARU_HMAC_KEY_PATH': str(Path(self.temp.name) / 'fixture.hmac'),
+        }, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        app.init_db()
+        self.http = ThreadingHTTPServer(('127.0.0.1', 0), app.Handler)
+        thread = Thread(target=self.http.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.http.server_close)
+        self.addCleanup(self.http.shutdown)
+
+    def request(self, verb, path, headers=None, body=None):
+        with closing(HTTPConnection('127.0.0.1', self.http.server_port, timeout=4)) as c:
+            c.request(verb, path, body=body, headers=headers or {})
+            x = c.getresponse()
+            return x.status, dict(x.getheaders()), x.read()
+
+    def test_allowed_mobile_preflight_can_save_persona(self):
+        origin = {'Origin': 'capacitor://localhost'}
+        s, h, _ = self.request('OPTIONS', '/api/persona', {
+            **origin, 'Access-Control-Request-Method': 'PUT',
+            'Access-Control-Request-Headers': 'x-haru-token,content-type',
+        })
+        self.assertEqual(s, 204)
+        self.assertEqual(h.get('Access-Control-Allow-Origin'), origin['Origin'])
+        self.assertIn('PUT', h.get('Access-Control-Allow-Methods', '').replace(' ', '').split(','))
+        s, _, b = self.request('PUT', '/api/persona', {
+            **origin, 'Content-Type': 'application/json', 'X-Haru-Token': 'fixture-only-token',
+        }, json.dumps({'theme': 'dark'}))
+        self.assertEqual(s, 200, b)
+
+    def test_preflight_does_not_allow_untrusted_origins(self):
+        s, headers, _ = self.request('OPTIONS', '/api/persona', {
+            'Origin': 'https://unrelated.example', 'Access-Control-Request-Method': 'PUT',
+        })
+        self.assertEqual(s, 403)
+        self.assertNotIn('Access-Control-Allow-Origin', headers)
+
+    def test_export_includes_all_memories_without_widening_interactive_list(self):
+        with closing(app.connect()) as db, db:
+            for i in range(201):
+                memory.add(db, 'fixture memory %03d' % i)
+            self.assertEqual(len(memory.list_recent(db, limit=500)), 200)
+        self.assertEqual(self.request('GET', '/api/export')[0], 401)
+        s, _, b = self.request('GET', '/api/export', {'X-Haru-Token': 'fixture-only-token'})
+        self.assertEqual(s, 200, b)
+        exported = json.loads(b)
+        self.assertEqual(len(exported['memories']), 201)
+        expected = {'fixture memory %03d' % i for i in range(201)}
+        self.assertEqual({row['body'] for row in exported['memories']}, expected)
+
+    def test_tool_optional_date_accepts_valid_text_or_absence_only(self):
+        for value in (123, None, {'weekday': 'Monday'}, ['Monday']):
+            with self.subTest(value=value):
+                mock_reply = json.dumps({'tool': 'create_task', 'arguments': {
+                    'text': 'synthetic task', 'due_at': value,
+                }})
+                parsed = tools.parse(mock_reply)
+                self.assertEqual(parsed['calls'], [])
+                self.assertEqual(parsed['cleaned'], mock_reply)
+                self.assertEqual(parsed['ignored'][0]['reason'], 'invalid_due_at')
+        for args in ({'text': 'synthetic task'},
+                     {'text': 'synthetic task', 'due_at': ' 2026-12-10T09:00:00+09:00 '}):
+            valid, problem = tools.validate('create_task', args)
+            self.assertIsNone(problem)
+            if 'due_at' in args:
+                self.assertEqual(valid['due_at'], args['due_at'].strip())
+
+
+if __name__ == '__main__':
+    unittest.main()
