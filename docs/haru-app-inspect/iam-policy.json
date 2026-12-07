@@ -1,0 +1,26 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "RunOnlyPinnedHaruProbeOnPersonalInstance",
+      "Effect": "Allow",
+      "Action": "ssm:SendCommand",
+      "Resource": [
+        "arn:aws:ssm:ap-southeast-2:848649751138:document/HaruAppReadProbe",
+        "arn:aws:ec2:ap-southeast-2:848649751138:instance/i-08ebaf92142bd7abc"
+      ]
+    },
+    {
+      "Sid": "ReadOnlyReviewedProbeDocument",
+      "Effect": "Allow",
+      "Action": "ssm:GetDocument",
+      "Resource": "arn:aws:ssm:ap-southeast-2:848649751138:document/HaruAppReadProbe"
+    },
+    {
+      "Sid": "ReadCommandResult",
+      "Effect": "Allow",
+      "Action": "ssm:GetCommandInvocation",
+      "Resource": "*"
+    }
+  ]
+}
