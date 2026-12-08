@@ -5,8 +5,8 @@
   "currency": "KRW",
   "timezone": "Asia/Seoul",
   "monthly_limit": 30000,
-  "daily_limit": 10000,
-  "daily_limit_updated_at": "2026-12-05",
+  "daily_limit": 2000,
+  "daily_limit_updated_at": "2026-12-06",
   "monthly_provider_limits": {
     "openai": 15000,
     "claude": 10000,
@@ -22,3 +22,4 @@
   "other_automations": "unchanged; no company data or company spend",
   "rollover": false
 }
+
