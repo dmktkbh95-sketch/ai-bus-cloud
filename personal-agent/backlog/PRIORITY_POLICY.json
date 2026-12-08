@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "priority_catalogs": [
+    "HARU_USER_WORKFLOWS.json",
+    "HARU_BACKLOG_300.json"
+  ],
+  "policy": "Admit dependency-ready approved user workflow tasks first. Generic tasks only when required as dependencies or no eligible user workflow remains. Preserve security, budget and independent review gates.",
+  "max_initial_workers": 2,
+  "automatic_email": false,
+  "automatic_deployment": false,
+  "automatic_merge": false
+}
