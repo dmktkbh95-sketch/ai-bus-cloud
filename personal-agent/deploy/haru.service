@@ -1,0 +1,31 @@
+[Unit]
+Description=HARU private personal agent
+After=network.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=haru
+Group=haru
+WorkingDirectory=/opt/haru/current/personal-agent
+EnvironmentFile=/etc/haru/haru.env
+ExecStart=/opt/haru/venv/bin/python -B server/app.py
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/haru
+MemoryHigh=700M
+MemoryMax=1100M
+TasksMax=64
+CPUQuota=150%
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

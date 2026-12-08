@@ -1,0 +1,30 @@
+name: HARU integration regression
+on:
+  push:
+    branches: [staging/haru-p0-main-reconciled-20261207]
+  pull_request:
+    paths:
+      - 'personal-agent/server/**'
+      - 'personal-agent/tests/**'
+      - '.github/workflows/haru-pr35-regression.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Execute explicit regression modules
+        working-directory: personal-agent/server
+        run: python -m unittest -v test_pr35_regression test_pr35_http_approval
+      - name: Execute full HARU loopback suites
+        working-directory: personal-agent
+        run: |
+          python -B tests/test_pr35_review_regressions.py
+          python -B tests/smoke_test.py
+          python -B tests/acceptance_loopback.py
+          python -B tests/e2e_demo.py

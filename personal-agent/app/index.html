@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#2337f4" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#2337f4" media="(prefers-color-scheme: dark)" />
+  <meta name="description" content="폰에 설치해 쓰는 개인 AI 에이전트 v0.2" />
+  <title>하루 v0.2</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app">
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">◗</span>
+        <span class="brand-name">하루</span>
+        <span class="tag">v0.2</span>
+      </div>
+      <button class="status" id="statusBtn" type="button" aria-label="서버 연결 상태 확인">
+        <span class="dot" id="statusDot" data-state="unknown"></span>
+        <span id="statusText">확인 전</span>
+      </button>
+    </header>
+
+    <main id="main">
+
+      <!-- 홈 -->
+      <section class="screen is-active" data-screen="home" id="screen-home">
+        <div class="hero card">
+          <svg class="agent-figure" viewBox="0 0 120 120" role="img" aria-label="에이전트 캐릭터">
+            <ellipse class="agent-shadow" cx="60" cy="108" rx="26" ry="4" />
+            <path class="agent-body" d="M36 62 h48 a10 10 0 0 1 10 10 v20 a10 10 0 0 1 -10 10 h-48 a10 10 0 0 1 -10 -10 v-20 a10 10 0 0 1 10 -10 z" />
+            <circle class="agent-head" cx="60" cy="42" r="24" />
+            <circle class="agent-eye" cx="50" cy="42" r="3.4" />
+            <circle class="agent-eye" cx="70" cy="42" r="3.4" />
+            <path class="agent-mouth" d="M53 52 q7 5 14 0" />
+            <circle class="agent-pin" cx="60" cy="18" r="3" />
+          </svg>
+          <p class="hero-kicker">개인 에이전트</p>
+          <h1 class="hero-title" id="heroTitle">오늘은 조용한 날이에요</h1>
+          <p class="hero-text" id="heroText">할 일을 정리해 두고 있어요. 편하게 말 걸어 주세요.</p>
+          <p class="brain" id="brainLine">지금 두뇌: 확인 중</p>
+        </div>
+
+        <div class="section-head">
+          <h2>오늘 할 일</h2>
+          <span class="count" id="homeTaskCount">0</span>
+        </div>
+        <ul class="list" id="homeTaskList"></ul>
+
+        <div class="section-head">
+          <h2>바로 말하기</h2>
+        </div>
+        <form class="quick" id="homeQuickForm">
+          <label class="sr-only" for="homeQuickInput">메시지</label>
+          <input class="input" id="homeQuickInput" type="text" autocomplete="off"
+                 placeholder="예: 오늘 뭐부터 하면 좋을까?" maxlength="2000" />
+          <button class="btn btn--primary" type="submit" aria-label="대화로 보내기">보내기</button>
+        </form>
+        <p class="hint" id="homeModeHint">서버 연결 전에는 답변하지 않아요.</p>
+      </section>
+
+      <!-- 대화 -->
+      <section class="screen" data-screen="chat" id="screen-chat">
+        <div class="chat-head">
+          <h2>대화</h2>
+          <span class="badge badge--muted" id="chatModeBadge">연결 필요</span>
+        </div>
+        <div class="messages" id="messages" aria-live="polite"></div>
+        <form class="composer" id="chatForm">
+          <label class="sr-only" for="chatInput">메시지</label>
+          <textarea class="input input--area" id="chatInput" rows="1"
+                    placeholder="무엇이든 물어보세요" maxlength="2000"></textarea>
+          <button class="btn btn--primary" id="chatSend" type="submit">전송</button>
+        </form>
+      </section>
+
+      <!-- 하는 일 -->
+      <section class="screen" data-screen="tasks" id="screen-tasks">
+        <div class="chat-head">
+          <h2>하는 일</h2>
+          <span class="count" id="taskSummary">0개</span>
+        </div>
+        <div class="chips" id="taskFilters">
+          <button class="chip is-active" type="button" data-filter="all">전체</button>
+          <button class="chip" type="button" data-filter="running">실행 중</button>
+          <button class="chip" type="button" data-filter="queued">대기</button>
+          <button class="chip" type="button" data-filter="pending_approval">승인 대기</button>
+          <button class="chip" type="button" data-filter="done">완료</button>
+          <button class="chip" type="button" data-filter="failed">실패</button>
+        </div>
+        <form class="quick" id="jobForm"><input class="input" id="jobInput" placeholder="작업 등록" maxlength="2000" required /><button class="btn" id="jobSubmit" type="submit">등록</button></form><ul class="list" id="taskList"></ul>
+        <p class="hint">작업은 서버에 저장됩니다. 현재 실행 워커는 미연동 상태입니다.</p>
+      </section>
+
+      <!-- 설정 -->
+      <section class="screen" data-screen="settings" id="screen-settings">
+        <div class="chat-head">
+          <h2>설정</h2>
+        </div>
+
+        <div class="group">
+          <h3>서버</h3>
+          <label class="label" for="serverUrl">서버 주소</label>
+          <input class="input" id="serverUrl" type="url" inputmode="url" autocomplete="off"
+                 placeholder="https://개인서버" />
+          <p class="hint">원격 서버는 HTTPS만 허용합니다. 로컬 웹에서는 주소를 비워도 됩니다.</p>
+          <label class="label" for="serverToken">서버 접근 토큰 (이번 세션만)</label><input class="input" id="serverToken" type="password" autocomplete="off" /><div class="row-actions">
+            <button class="btn" id="testServer" type="button">연결 확인</button>
+            <span class="hint" id="testResult"></span>
+          </div>
+        </div>
+
+        <div class="group">
+          <h3>모델 소스</h3>
+          <p class="hint">Ollama 로컬 모델 전용 · 외부 API 폴백 없음</p>
+          <label class="label" for="localModel">로컬 모델명</label>
+          <input class="input" id="localModel" type="text" autocomplete="off" maxlength="120" />
+        </div>
+
+        <div class="group">
+          <h3>기억</h3>
+          <p class="hint">에이전트가 대화에서 참고할 짧은 메모예요. 개인 서버에 저장됩니다. 미승인 기억은 직접 승인하기 전까지 대화에 사용되지 않아요.</p>
+          <form class="quick" id="memoryForm">
+            <label class="sr-only" for="memoryInput">기억할 내용</label>
+            <input class="input" id="memoryInput" type="text" autocomplete="off"
+                   placeholder="예: 커피는 아메리카노" maxlength="200" />
+            <button class="btn" type="submit">추가</button>
+          </form>
+          <ul class="list list--tight" id="memoryList"></ul>
+        </div>
+
+        <div class="group">
+          <h3>하루의 인격</h3>
+          <p class="hint" id="personaStatus">서버 연결 후 확인</p>
+          <form id="personaForm">
+            <label class="label" for="personaInput">하루의 성격과 대화 방식</label>
+            <textarea class="input input--area" id="personaInput" maxlength="4000" rows="5" disabled></textarea>
+            <button class="btn" id="personaSave" type="submit" disabled>인격 저장</button>
+          </form>
+        </div>
+        <div class="group">
+          <h3>데이터</h3>
+          <p class="hint" id="dataSummary">저장된 항목이 없어요.</p>
+          <button class="btn btn--danger" id="resetData" type="button">연결 설정 초기화</button>
+        </div>
+
+        <p class="footnote">하루 v0.2 · 개인용으로만 쓰는 앱입니다.</p>
+      </section>
+
+    </main>
+
+    <nav class="tabbar" aria-label="화면 이동">
+      <button class="tab is-active" type="button" data-tab="home">
+        <span class="tab-icon" aria-hidden="true">◧</span><span>홈</span>
+      </button>
+      <button class="tab" type="button" data-tab="chat">
+        <span class="tab-icon" aria-hidden="true">▤</span><span>대화</span>
+      </button>
+      <button class="tab" type="button" data-tab="tasks">
+        <span class="tab-icon" aria-hidden="true">◔</span><span>하는 일</span>
+      </button>
+      <button class="tab" type="button" data-tab="settings">
+        <span class="tab-icon" aria-hidden="true">◍</span><span>설정</span>
+      </button>
+    </nav>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
