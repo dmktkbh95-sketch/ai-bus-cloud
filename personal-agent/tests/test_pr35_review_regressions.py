@@ -78,6 +78,24 @@ class ReviewRegressions(unittest.TestCase):
         expected = {'fixture memory %03d' % i for i in range(201)}
         self.assertEqual({row['body'] for row in exported['memories']}, expected)
 
+    def test_conversation_history_returns_newest_window_chronologically(self):
+        for i in range(101):
+            app.save_exchange('review-window', 'question-%03d' % i,
+                              'reply-%03d' % i, 'fixture', 'fixture')
+        auth = {'X-Haru-Token': 'fixture-only-token'}
+        s, _, b = self.request('GET', '/api/conversations/review-window/messages', auth)
+        self.assertEqual(s, 200, b)
+        messages = json.loads(b)['messages']
+        self.assertEqual(len(messages), 200)
+        self.assertEqual(messages[0]['content'], 'question-001')
+        self.assertEqual(messages[-1]['content'], 'reply-100')
+        self.assertEqual([m['id'] for m in messages],
+                         sorted(m['id'] for m in messages))
+        s, _, b = self.request('GET', '/api/conversations/review-window/messages?limit=3', auth)
+        self.assertEqual(s, 200, b)
+        self.assertEqual([m['content'] for m in json.loads(b)['messages']],
+                         ['reply-099', 'question-100', 'reply-100'])
+
     def test_tool_optional_date_accepts_valid_text_or_absence_only(self):
         for value in (123, None, {'weekday': 'Monday'}, ['Monday']):
             with self.subTest(value=value):
