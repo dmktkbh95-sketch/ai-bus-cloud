@@ -23,6 +23,7 @@ jobs:
           python -m unittest discover -s personal-agent/tests -p test_budgeted_model_patch.py -v
           python -m unittest discover -s personal-agent/tests -p test_collab_code_integration.py -v
           python -m unittest discover -s personal-agent/tests -p test_ux_memory.py -v
+          python -m unittest discover -s personal-agent/tests -p test_haru_dev_service.py -v
       - run: python ai_bus.py --status
       - name: Diagnose incomplete execution and select one safe recovery
         run: python recovery_engine.py

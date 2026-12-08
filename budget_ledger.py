@@ -6,7 +6,7 @@ import sqlite3
 import datetime as dt
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from uuid import uuid4
 
 LIMITS = {"openai":15000,"claude":10000,"gemini":5000}
@@ -115,10 +115,22 @@ class Ledger:
             state="overrun" if v>row[0] else "settled"
             db.execute("UPDATE calls SET actual=?,state=?,evidence=? WHERE id=?",(v,state,evidence,call_id))
         return state
-    def status(self, now=None):
+    @staticmethod
+    def _status(db, now):
         day,month=periods(now)
-        with self.transaction() as db:
-            d=self.totals(db,day,"day"); m=self.totals(db,month,"month")
-            holds=db.execute("SELECT COUNT(*) FROM calls WHERE state IN ('reserved','uncertain','overrun')").fetchone()[0]
+        d=Ledger.totals(db,day,"day"); m=Ledger.totals(db,month,"month")
+        holds=db.execute("SELECT COUNT(*) FROM calls WHERE state IN ('reserved','uncertain','overrun')").fetchone()[0]
         return {"day":day,"month":month,"day_charged_or_reserved_krw":sum(d.values()),"month_charged_or_reserved_krw":sum(m.values()),"provider_month_krw":m,"unreconciled_or_overrun":holds}
+
+    def status(self, now=None):
+        with self.transaction() as db:
+            return self._status(db, now)
+
+    @staticmethod
+    def read_status(path, now=None):
+        """Read the shared ledger without creating a DB or taking a write lock."""
+        uri = Path(path).resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as db:
+            db.execute("BEGIN")
+            return Ledger._status(db, now)
 

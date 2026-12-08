@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Read-only single-instance HARU development worker preflight.",
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "probeHaruDev",
+      "inputs": {
+        "timeoutSeconds": "25",
+        "runCommand": [
+          "set -eu",
+          "if systemctl is-active --quiet haru-dev.service; then echo service=active; else echo service=inactive; fi",
+          "if id haru-dev >/dev/null 2>&1 && test -x /usr/bin/bwrap; then if timeout 8 runuser -u haru-dev -- /usr/bin/bwrap --unshare-all --die-with-parent --clearenv --ro-bind /usr /usr --ro-bind /lib64 /lib64 /usr/bin/true >/dev/null 2>&1; then echo bwrap=usable; else echo bwrap=blocked; fi; else echo bwrap=missing_binary_or_account; fi",
+          "status=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 2 http://127.0.0.1:8790/api/status || true)",
+          "printf 'dashboard_http=%s\n' \"$status\""
+        ]
+      }
+    }
+  ]
+}
