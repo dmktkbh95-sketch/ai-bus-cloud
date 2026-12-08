@@ -1,4 +1,8 @@
-"""Durable approved-task admission and fenced leases. No external side effects."""
+"""Durable approved-task admission and fenced leases. No external side effects.
+
+Expired leases have unknown effects and require review before another attempt.
+"""
+import json
 import sqlite3
 from contextlib import closing
 
@@ -6,7 +10,21 @@ class DurableQueue:
     def __init__(self, path):
         self.path = path
         with closing(sqlite3.connect(path)) as c, c:
-            c.execute("CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, state TEXT NOT NULL, token INTEGER NOT NULL DEFAULT 0, worker TEXT, expires INTEGER)")
+            c.execute("""CREATE TABLE IF NOT EXISTS tasks(
+                id TEXT PRIMARY KEY, state TEXT NOT NULL, token INTEGER NOT NULL DEFAULT 0,
+                worker TEXT, expires INTEGER, payload TEXT NOT NULL DEFAULT '{}',
+                paths TEXT NOT NULL DEFAULT '[]', attempts INTEGER NOT NULL DEFAULT 0,
+                receipt TEXT, failure TEXT)""")
+            columns = {row[1] for row in c.execute("PRAGMA table_info(tasks)")}
+            for name, definition in (("payload", "TEXT NOT NULL DEFAULT '{}'"),
+                                     ("paths", "TEXT NOT NULL DEFAULT '[]'"),
+                                     ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+                                     ("receipt", "TEXT"), ("failure", "TEXT")):
+                if name not in columns:
+                    c.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
+            c.execute("""CREATE TABLE IF NOT EXISTS events(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
+                kind TEXT NOT NULL, detail TEXT NOT NULL)""")
     def admit(self, tasks, approved_ids, completed_ids, limit=50):
         approved, completed = set(approved_ids), set(completed_ids)
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
@@ -21,25 +39,106 @@ class DurableQueue:
                     continue
                 if task.get("status", task.get("state")) not in ("Pending", "Ready", "candidate"):
                     continue
-                if c.execute("INSERT OR IGNORE INTO tasks(id,state) VALUES(?,'ready')", (tid,)).rowcount:
+                paths = task.get("paths", [])
+                if not isinstance(paths, list) or any(
+                    not isinstance(p, str) or not p or p.startswith("/") or
+                    any(part in ("", ".", "..") for part in p.split("/")) for p in paths
+                ):
+                    raise ValueError("invalid_reserved_paths")
+                raw = json.dumps(task, sort_keys=True, ensure_ascii=False)
+                old = c.execute("SELECT payload FROM tasks WHERE id=?", (tid,)).fetchone()
+                if old and old[0] != raw:
+                    raise ValueError("task_definition_changed:" + tid)
+                if c.execute("INSERT OR IGNORE INTO tasks(id,state,payload,paths) VALUES(?,'ready',?,?)",
+                             (tid, raw, json.dumps(sorted(set(paths))))).rowcount:
                     added.append(tid)
                     ready += 1
+                    c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'admitted','{}')", (tid,))
             return added
     def claim(self, worker, now, ttl=300, max_workers=2):
         if not worker or ttl <= 0 or max_workers <= 0:
             raise ValueError("invalid lease parameters")
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
-            c.execute("UPDATE tasks SET state='ready',worker=NULL,expires=NULL WHERE state='leased' AND expires<=?", (now,))
-            if c.execute("SELECT count(*) FROM tasks WHERE state='leased'").fetchone()[0] >= max_workers:
+            expired = c.execute("SELECT id FROM tasks WHERE state='leased' AND expires<=?", (now,)).fetchall()
+            for (tid,) in expired:
+                c.execute("UPDATE tasks SET state='review_required',failure='lease_expired_unknown_effect' WHERE id=?", (tid,))
+                c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'lease_expired','{}')", (tid,))
+            active = c.execute("SELECT paths FROM tasks WHERE state='leased'").fetchall()
+            if len(active) >= max_workers:
                 return None
-            row = c.execute("SELECT id,token FROM tasks WHERE state='ready' ORDER BY rowid LIMIT 1").fetchone()
+            occupied = set().union(*(set(json.loads(r[0])) for r in active))
+            active_empty = any(not json.loads(r[0]) for r in active)
+            row = None
+            for candidate in c.execute("SELECT id,token,paths FROM tasks WHERE state='ready' ORDER BY rowid"):
+                paths = set(json.loads(candidate[2]))
+                if active and (not paths or active_empty or paths & occupied):
+                    continue
+                row = candidate[:2]
+                break
             if not row:
                 return None
             tid, token = row
-            c.execute("UPDATE tasks SET state='leased',token=?,worker=?,expires=? WHERE id=?", (token+1,worker,now+ttl,tid))
+            c.execute("UPDATE tasks SET state='leased',token=?,worker=?,expires=?,attempts=attempts+1 WHERE id=?",
+                      (token+1,worker,now+ttl,tid))
+            c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'claimed',?)",
+                      (tid, json.dumps({"worker":worker,"token":token+1})))
             return tid, token+1
-    def finish(self, tid, worker, token, now):
+    def task(self, tid):
+        with closing(sqlite3.connect(self.path, timeout=10)) as c:
+            row = c.execute("SELECT payload FROM tasks WHERE id=?", (tid,)).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def record_event(self, tid, kind, detail):
+        with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
+            c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,?,?)",
+                      (tid,kind,json.dumps(detail,sort_keys=True)))
+
+    def completed_ids(self):
+        with closing(sqlite3.connect(self.path, timeout=10)) as c:
+            return {row[0] for row in c.execute("SELECT id FROM tasks WHERE state='completed'")}
+
+    def heartbeat(self, tid, worker, token, now, ttl=300):
+        with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
+            return c.execute("""UPDATE tasks SET expires=? WHERE id=? AND state='leased'
+                AND worker=? AND token=? AND expires>?""",
+                (now+ttl,tid,worker,token,now)).rowcount == 1
+
+    def finish(self, tid, worker, token, now, receipt=None):
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
-            return c.execute("UPDATE tasks SET state='awaiting_review',worker=NULL,expires=NULL WHERE id=? AND state='leased' AND worker=? AND token=? AND expires>?", (tid,worker,token,now)).rowcount == 1
+            ok = c.execute("""UPDATE tasks SET state='awaiting_review',worker=NULL,
+                expires=NULL,receipt=? WHERE id=? AND state='leased' AND worker=?
+                AND token=? AND expires>?""", (json.dumps(receipt,sort_keys=True) if receipt is not None else None,
+                 tid,worker,token,now)).rowcount == 1
+            if ok:
+                c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'awaiting_review',?)",
+                          (tid, json.dumps(receipt or {}, sort_keys=True)))
+            return ok
+
+    def fail(self, tid, worker, token, now, reason, retryable=False, max_attempts=2):
+        with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT attempts FROM tasks WHERE id=? AND state='leased' AND worker=? AND token=? AND expires>?",
+                            (tid,worker,token,now)).fetchone()
+            if not row:
+                return False
+            state = 'ready' if retryable and row[0] < max_attempts else 'review_required'
+            c.execute("UPDATE tasks SET state=?,worker=NULL,expires=NULL,failure=? WHERE id=?",
+                      (state,str(reason)[:300],tid))
+            c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'failed',?)",
+                      (tid,json.dumps({'reason':str(reason)[:300],'retryable':state=='ready'})))
+            return True
+
+    def review(self, tid, approved, evidence):
+        if not isinstance(evidence,str) or not evidence:
+            raise ValueError('review_evidence_required')
+        with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute("SELECT receipt FROM tasks WHERE id=? AND state='awaiting_review'",(tid,)).fetchone()
+            if not row or not row[0]:
+                return False
+            c.execute("UPDATE tasks SET state=? WHERE id=?",('completed' if approved is True else 'review_required',tid))
+            c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'independent_review',?)",
+                      (tid,json.dumps({'approved':approved is True,'evidence':evidence})))
+            return True
