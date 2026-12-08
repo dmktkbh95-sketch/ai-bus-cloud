@@ -439,10 +439,10 @@ def conversation_messages(conversation_id, limit=200):
         ).fetchone()
         rows = con.execute(
             'SELECT id, role, content, provider, model, created_at FROM messages '
-            'WHERE conversation_id = ? ORDER BY id LIMIT ?',
+            'WHERE conversation_id = ? ORDER BY id DESC LIMIT ?',
             (conversation_id, limit),
         ).fetchall()
-    return (dict(conversation) if conversation else None), [dict(r) for r in rows]
+    return (dict(conversation) if conversation else None), [dict(r) for r in reversed(rows)]
 
 
 def db_summary():
