@@ -5,10 +5,11 @@ tax/FX, single executor isolation, and all other paid paths before activation.
 """
 import ai_bus
 from budget_ledger import Ledger, BudgetError
-from pathlib import Path
+
+PAID_PROVIDERS = frozenset(("openai", "claude", "gemini"))
 
 def execute_pilot(ledger, call_id, prompt, *, cap, bound_krw, approved_model,
-                  activation_verified=False, env=None, transport=None):
+                  activation_verified=False, env=None, transport=None, provider="openai"):
     # The activation flag is an integration contract, not proof of verification.
     # Until a trusted canonical service supplies it, the function cannot call.
     if activation_verified is not True or transport is None:
@@ -17,16 +18,18 @@ def execute_pilot(ledger, call_id, prompt, *, cap, bound_krw, approved_model,
         raise BudgetError("invalid_pilot_request")
     if type(cap) is not int or not 1<=cap<=256:
         raise BudgetError("pilot_output_cap")
+    if not isinstance(provider, str) or provider not in PAID_PROVIDERS:
+        raise BudgetError("provider_not_approved_for_paid_pilot")
     env = env if env is not None else {}
-    key, model = ai_bus.config("openai", env)
+    key, model = ai_bus.config(provider, env)
     if not key or not model or model != approved_model:
         raise BudgetError("model_or_credential_not_verified")
     # Atomic reservation before any external transport; no automatic retry.
-    hold = ledger.reserve(call_id,"openai",bound_krw)
+    hold = ledger.reserve(call_id,provider,bound_krw)
     def reserved_transport(url, headers, body, timeout):
         return transport(url, headers, body, timeout)
     try:
-        result = ai_bus.call("openai",prompt,cap=cap,timeout=30,env=env,transport=reserved_transport)
+        result = ai_bus.call(provider,prompt,cap=cap,timeout=30,env=env,transport=reserved_transport)
         # Even successful token usage is not authoritative monetary billing.
         # Keep the reservation outstanding until actual provider reconciliation.
         ledger.uncertain(call_id)
