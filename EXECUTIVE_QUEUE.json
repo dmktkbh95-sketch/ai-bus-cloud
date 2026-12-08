@@ -12,7 +12,7 @@
     "approved_api_budget": {
       "path": "API_BUDGET_POLICY.json",
       "monthly_krw": 30000,
-      "daily_krw": 10000,
+      "daily_krw": 2000,
       "paid_execution_enabled": false
     }
   },
@@ -125,3 +125,4 @@
     }
   ]
 }
+

@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from uuid import uuid4
 
 LIMITS = {"openai":15000,"claude":10000,"gemini":5000}
-DAILY = 10000
+DAILY = 2000
 MONTHLY = 30000
 KST = ZoneInfo("Asia/Seoul")
 
@@ -121,3 +121,4 @@ class Ledger:
             d=self.totals(db,day,"day"); m=self.totals(db,month,"month")
             holds=db.execute("SELECT COUNT(*) FROM calls WHERE state IN ('reserved','uncertain','overrun')").fetchone()[0]
         return {"day":day,"month":month,"day_charged_or_reserved_krw":sum(d.values()),"month_charged_or_reserved_krw":sum(m.values()),"provider_month_krw":m,"unreconciled_or_overrun":holds}
+
