@@ -1,0 +1,71 @@
+"""Offline contract checks for read-only pull request preflight."""
+
+import importlib.util
+import pathlib
+import unittest
+
+
+spec = importlib.util.spec_from_file_location("preflight", pathlib.Path(__file__).with_name("preflight.py"))
+preflight = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preflight)
+
+
+def pr(number, head, base="main", sha="sha", draft=False):
+    repo = {"full_name": "dmktkbh95-sketch/ai-bus-cloud"}
+    return {"number": number, "head": {"ref": head, "sha": sha, "repo": repo},
+            "base": {"ref": base, "repo": repo}, "draft": draft,
+            "mergeable": True, "state": "open", "user": {"login": "author"}}
+
+
+class PreflightTest(unittest.TestCase):
+    def test_branch_ancestry_and_independent_roots(self):
+        found = preflight.graph([pr(35, "staging"), pr(36, "recover", "staging"),
+                                 pr(37, "verify", "staging"), pr(41, "budget")])
+        self.assertEqual(found["edges"], [(35, 36), (35, 37)])
+        self.assertEqual(found["roots"], [(35, "main"), (41, "main")])
+
+    def test_overlap_of_sibling_prs_is_reported(self):
+        found = preflight.overlaps({35: ["app.py"], 36: ["app.py", "README"],
+                                    37: ["app.py", "README"]}, [(35, 36), (35, 37)])
+        self.assertEqual(found, [{"prs": [36, 37], "files": ["README", "app.py"]}])
+
+    def test_exact_head_and_independent_review_required(self):
+        item = pr(35, "staging", sha="abc")
+        runs = [{"name": "HARU integration regression", "head_sha": "abc",
+                 "status": "completed", "conclusion": "success"}]
+        reviews = [{"state": "COMMENTED", "author": {"login": "reviewer"},
+                    "commit": {"oid": "abc"}}]
+        self.assertEqual(preflight.blockers(item, "abc", runs, [], reviews,
+                                             ["HARU integration regression"]), [])
+        self.assertIn("head_changed", preflight.blockers(item, "older", runs, [], reviews,
+                                                          ["HARU integration regression"]))
+        self.assertIn("independent_review_missing_at_head",
+                      preflight.blockers(item, "abc", runs, [], reviews[:0], []))
+
+    def test_draft_review_and_failed_ci_block(self):
+        item = pr(35, "staging", sha="abc", draft=True)
+        item["mergeable"] = None
+        problems = preflight.blockers(item, "abc", [{"name": "ci", "head_sha": "abc",
+                                                     "status": "completed", "conclusion": "failure"}],
+                                      [{"isResolved": False, "isOutdated": False}], [], ["ci"])
+        self.assertEqual(problems, ["draft", "independent_review_missing_at_head",
+                                    "mergeability_not_verified", "unresolved_review_thread",
+                                    "workflow_not_green:ci"])
+
+    def test_old_reviews_and_ci_do_not_approve_new_head(self):
+        item = pr(35, "staging", sha="new")
+        problems = preflight.blockers(item, "new", [{"name": "ci", "head_sha": "old",
+                                                     "status": "completed", "conclusion": "success"}],
+                                      [], [{"state": "APPROVED", "author": {"login": "reviewer"},
+                                            "commit": {"oid": "old"}}], ["ci"])
+        self.assertEqual(problems, ["independent_review_missing_at_head", "workflow_not_green:ci"])
+
+    def test_outdated_but_unresolved_thread_still_blocks(self):
+        item = pr(35, "staging", sha="new")
+        result = preflight.blockers(item, "new", [],
+                                    [{"isResolved": False, "isOutdated": True}], [], [])
+        self.assertIn("unresolved_review_thread", result)
+
+
+if __name__ == "__main__":
+    unittest.main()
