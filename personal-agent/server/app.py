@@ -266,8 +266,24 @@ def configured_origins():
     return out
 
 
+def local_host_header(host_header):
+    """토큰 없는 루프백 서버에는 명시적인 로컬 Host 헤더만 허용한다."""
+    host_header = (host_header or '').strip()
+    if not host_header:
+        return False
+    try:
+        parts = urlsplit('http://' + host_header)
+        _ = parts.port  # malformed ports fail closed
+        return (parts.hostname or '').lower() in LOOPBACK_HOSTS and (
+            parts.username is None and parts.password is None and
+            not parts.path and not parts.query and not parts.fragment
+        )
+    except ValueError:
+        return False
+
+
 def origin_allowed(origin, host_header=''):
-    """허용목록 + 요청 자신의 출처(동일 출처)만 통과."""
+    """허용목록 + 안전한 요청 자신의 출처(동일 출처)만 통과."""
     origin = (origin or '').strip().rstrip('/')
     if not origin:
         return False
@@ -277,9 +293,13 @@ def origin_allowed(origin, host_header=''):
         parts = urlsplit(origin)
     except ValueError:
         return False
-    if parts.scheme not in ('http', 'https') or not parts.netloc:
+    if (parts.scheme not in ('http', 'https') or not parts.netloc or
+            parts.username is not None or parts.password is not None or
+            parts.path or parts.query or parts.fragment):
         return False
-    return bool(host_header) and parts.netloc.lower() == host_header.strip().lower()
+    return (bool(host_header) and
+            (auth_token() or local_host_header(host_header)) and
+            parts.netloc.lower() == host_header.strip().lower())
 
 
 def token_matches(headers):
@@ -849,6 +869,23 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
     # -- 공통 ----------------------------------------------------
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        host = self.headers.get('host') or ''
+        # Browser DNS rebinding can give a loopback connection an attacker Host.
+        # Check every method before serving either static files or tokenless APIs.
+        if not auth_token() and not local_host_header(host):
+            self.send_error(403, 'Invalid Host header')
+            return False
+        origin = (self.headers.get('origin') or '').strip()
+        path = urlparse(self.path).path
+        if origin and (path.startswith('/api/') or path.startswith('/v1/')):
+            if not origin_allowed(origin, host):
+                self.send_error(403, 'Invalid Origin header')
+                return False
+        return True
 
     def _allowed_origin(self):
         origin = (self.headers.get('origin') or '').strip()

@@ -65,6 +65,61 @@ class ReviewRegressions(unittest.TestCase):
         self.assertEqual(s, 403)
         self.assertNotIn('Access-Control-Allow-Origin', headers)
 
+    def test_tokenless_host_and_origin_reject_dns_rebinding(self):
+        port = self.http.server_port
+        with patch.dict(os.environ, {'HARU_TOKEN': ''}):
+            hostile = {'Host': 'attacker.example:%d' % port,
+                       'Origin': 'http://attacker.example:%d' % port}
+            for verb in ('GET', 'OPTIONS'):
+                with self.subTest(verb=verb):
+                    status, headers, _ = self.request(verb, '/api/health', hostile)
+                    self.assertEqual(status, 403)
+                    self.assertNotIn('Access-Control-Allow-Origin', headers)
+            status, headers, _ = self.request('POST', '/api/jobs', {
+                **hostile, 'Content-Type': 'application/json',
+            }, json.dumps({'title': 'should never be created'}))
+            self.assertEqual(status, 403)
+            self.assertNotIn('Access-Control-Allow-Origin', headers)
+            self.assertEqual(app.db_summary()['jobs'], 0)
+
+            localhost = {'Host': '127.0.0.1:%d' % port,
+                         'Origin': 'http://127.0.0.1:%d' % port}
+            status, headers, _ = self.request('GET', '/api/health', localhost)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get('Access-Control-Allow-Origin'), localhost['Origin'])
+            status, headers, _ = self.request('GET', '/api/health', {
+                **localhost, 'Origin': 'http://attacker.example:%d' % port,
+            })
+            self.assertEqual(status, 403)
+            self.assertNotIn('Access-Control-Allow-Origin', headers)
+            for host in ('localhost.attacker.example:%d' % port,
+                         'localhost:bad', 'attacker@localhost:%d' % port):
+                with self.subTest(host=host):
+                    status, _, _ = self.request('GET', '/api/health', {'Host': host})
+                    self.assertEqual(status, 403)
+
+    def test_explicit_origin_and_authenticated_external_host(self):
+        port = self.http.server_port
+        with patch.dict(os.environ, {
+            'HARU_TOKEN': '',
+            'HARU_ORIGINS': 'https://dashboard.example',
+        }):
+            status, headers, _ = self.request('GET', '/api/health', {
+                'Host': 'localhost:%d' % port, 'Origin': 'https://dashboard.example',
+            })
+            self.assertEqual(status, 200)
+            self.assertEqual(headers.get('Access-Control-Allow-Origin'),
+                             'https://dashboard.example')
+        status, headers, _ = self.request('GET', '/api/health', {
+            'Host': 'dashboard.example:%d' % port,
+            'Origin': 'http://dashboard.example:%d' % port,
+            'X-Haru-Token': 'fixture-only-token',
+        })
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get('Access-Control-Allow-Origin'),
+                         'http://dashboard.example:%d' % port)
+        self.assertTrue(app.local_host_header('[::1]:%d' % port))
+
     def test_export_includes_all_memories_without_widening_interactive_list(self):
         with closing(app.connect()) as db, db:
             for i in range(201):
