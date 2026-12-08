@@ -68,6 +68,36 @@ jobs:
                   print(json.dumps({"job_id": job_id, "state": state, "reason": reason,
                                     "checks": json.loads(checks) if checks else None,
                                     "changed_files": changes, "paid_calls": paid}, sort_keys=True))
+                  if reason == "E_SANDBOX_UNAVAILABLE":
+                      # A repeat of the harmless version probe only, never a non-isolated fallback.
+                      import re
+                      import subprocess
+                      node = Path("/usr/bin/node")
+                      sandbox = Path("/usr/bin/bwrap")
+                      if not node.is_file() or not sandbox.is_file():
+                          category = "missing_binary"
+                      else:
+                          with tempfile.TemporaryDirectory() as empty:
+                              try:
+                                  probe = v._spawn([*v._sandbox(Path(empty), node), "--version"], timeout=8)
+                                  err = probe.stderr.lower()
+                                  if (b"loopback" in err or b"netlink_route" in err) and (b"not permitted" in err or b"permission denied" in err):
+                                      category = "network_namespace_loopback_permission"
+                                  elif b"namespace" in err and any(x in err for x in (b"not permitted", b"permission denied", b"no permissions")):
+                                      category = "namespace_permission"
+                                  elif b"mount" in err or b"bind" in err:
+                                      category = "filesystem_mount"
+                                  elif b"shared libraries" in err or b"library not found" in err:
+                                      category = "runtime_dependency"
+                                  elif probe.returncode == 0:
+                                      category = "version_or_runtime_mismatch" if not re.fullmatch(rb"v(?:1[89]|[2-9][0-9])\.\d+\.\d+\n?", probe.stdout) else "not_reproduced"
+                                  else:
+                                      category = "startup_failed"
+                              except subprocess.TimeoutExpired:
+                                  category = "startup_timeout"
+                              except OSError:
+                                  category = "startup_error"
+                      print(json.dumps({"sandbox_diagnostic": category}))
                   assert (state, reason, changes, paid) == ("review_required", "OK", 0, 0)
                   assert json.loads(checks) == dict.fromkeys(v.MARKERS, True)
           PY
