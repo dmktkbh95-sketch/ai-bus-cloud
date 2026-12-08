@@ -14,11 +14,25 @@ import tempfile
 import time
 from pathlib import Path
 
+from budgeted_model_patch import ModelPatchResult
 from durable_worker_adapter import run_once
 
 REPO = "dmktkbh95-sketch/ai-bus-cloud"
 SAFE_FILE = re.compile(r"personal-agent/(server|tests)/[A-Za-z0-9_./-]+\.(py|json)\Z")
 SAFE_TASK = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
+TEST_PATTERN = re.compile(r"test_[A-Za-z0-9_]+\.py\Z")
+SAFE_BASE = re.compile(r"haru/[A-Za-z0-9_-]+\Z")
+COMMIT_SHA = re.compile(r"[a-f0-9]{40}\Z")
+TEST_HARNESS = """
+import sys
+import unittest
+
+suite = unittest.defaultTestLoader.discover(sys.argv[2], pattern=sys.argv[4])
+result = unittest.TextTestRunner().run(suite)
+executed = result.testsRun - len(result.skipped)
+print(f"HARU_TESTS_EXECUTED={executed}", file=sys.stderr)
+sys.exit(0 if result.wasSuccessful() and executed > 0 else 1)
+"""
 
 
 def command(args, cwd=None, timeout=120):
@@ -34,7 +48,7 @@ def safe_path(name):
 
 def test_command(worktree, pattern):
     """Bwrap must supply an offline, read-only filesystem; fail closed."""
-    if not re.fullmatch(r"test_[A-Za-z0-9_]+\.py", pattern):
+    if not isinstance(pattern, str) or not TEST_PATTERN.fullmatch(pattern):
         raise ValueError("invalid_test_pattern")
     if not shutil.which("bwrap"):
         raise RuntimeError("sandbox_unavailable")
@@ -46,7 +60,7 @@ def test_command(worktree, pattern):
              "--ro-bind", str(worktree), "/work", "--chdir", "/work",
              "--setenv", "HOME", "/tmp", "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
              "--setenv", "PATH", "/usr/bin:/bin",
-             "/usr/bin/python3", "-m", "unittest", "discover",
+             "/usr/bin/python3", "-c", TEST_HARNESS,
              "-s", "personal-agent/tests", "-p", pattern]
     return args
 
@@ -54,6 +68,8 @@ def test_command(worktree, pattern):
 class CodeRunner:
     def __init__(self, queue, repo_root, work_root, evidence_root, model_patch,
                  clock=time.time, base="haru/backlog-300"):
+        if not isinstance(base, str) or not SAFE_BASE.fullmatch(base):
+            raise ValueError("isolated_base_required")
         self.queue, self.repo_root = queue, Path(repo_root).resolve()
         self.work_root, self.evidence_root = Path(work_root).resolve(), Path(evidence_root).resolve()
         self.model_patch, self.clock, self.base = model_patch, clock, base
@@ -69,7 +85,37 @@ class CodeRunner:
         os.replace(file.name, target)
         self.queue.record_event(task_id, "evidence", data)
 
-    def execute(self, task_id, token):
+    def _reviewed_base(self, task):
+        base_ref = f"refs/remotes/origin/{self.base}"
+        predecessors = []
+        for task_id in task.get("depends_on", []):
+            receipt = self.queue.reviewed_receipt(task_id)
+            if not isinstance(receipt, dict):
+                raise ValueError("reviewed_predecessor_required")
+            sha, branch = receipt.get("commit_sha", ""), receipt.get("branch", "")
+            if (not isinstance(sha, str) or not COMMIT_SHA.fullmatch(sha)
+                    or not isinstance(branch, str) or not SAFE_BASE.fullmatch(branch)):
+                raise ValueError("invalid_predecessor_receipt")
+            predecessors.append((sha, branch))
+        if len(predecessors) == 1:
+            sha, branch = predecessors[0]
+            tracking_ref = f"refs/remotes/origin/{branch}"
+            command(["git", "fetch", "--no-tags", "origin",
+                     f"refs/heads/{branch}:{tracking_ref}"], cwd=self.repo_root)
+            current = command(["git", "rev-parse", "--verify", tracking_ref],
+                              cwd=self.repo_root).stdout.strip()
+            if current != sha:
+                raise ValueError("reviewed_predecessor_changed")
+            return sha, branch
+        for sha, _ in predecessors:
+            command(["git", "merge-base", "--is-ancestor", sha, base_ref], cwd=self.repo_root)
+        return base_ref, self.base
+
+    def execute(self, task_id, token, worker):
+        def ensure_lease():
+            if not self.queue.heartbeat(task_id, worker, token, int(self.clock())):
+                raise RuntimeError("execution_lease_expired")
+
         task = self.queue.task(task_id)
         if task is None or not SAFE_TASK.fullmatch(task_id):
             raise ValueError("task_missing")
@@ -82,26 +128,45 @@ class CodeRunner:
         # This check precedes patch generation, calls and Git side effects.
         probe = test_command(self.repo_root, patterns[0])
         command(probe[:probe.index("/usr/bin/python3")] + ["/usr/bin/true"], timeout=10)
-        remote = command(["git", "remote", "get-url", "origin"], cwd=self.repo_root).stdout.strip()
-        if remote not in ("https://github.com/" + REPO + ".git",
-                          "https://github.com/" + REPO,
-                          "git@github.com:" + REPO + ".git"):
-            raise RuntimeError("unexpected_git_remote")
+        for options in ([], ["--push"]):
+            remote = command(["git", "remote", "get-url", *options, "origin"],
+                             cwd=self.repo_root).stdout.strip()
+            if remote not in ("https://github.com/" + REPO + ".git",
+                              "https://github.com/" + REPO,
+                              "git@github.com:" + REPO + ".git"):
+                raise RuntimeError("unexpected_git_remote")
         branch = f"haru/dev-{task_id.lower()}-{token}"
         dest = self.work_root / branch
         self.work_root.mkdir(parents=True, exist_ok=True)
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists():
             raise RuntimeError("worktree_already_exists")
-        command(["git", "worktree", "add", "-b", branch, str(dest), self.base], cwd=self.repo_root)
+        ensure_lease()
+        base_ref, draft_base = self._reviewed_base(task)
+        ensure_lease()
+        command(["git", "worktree", "add", "-b", branch, str(dest), base_ref],
+                cwd=self.repo_root)
         evidence = {"task_id": task_id, "lease_token": token, "branch": branch,
-                    "status": "worktree_created", "started_at": int(self.clock())}
+                    "base": draft_base, "status": "worktree_created",
+                    "started_at": int(self.clock())}
         self._evidence(task_id, evidence)
         try:
-            source = {p: (dest / p).read_text() if (dest / p).is_file() else None for p in paths}
+            source = {}
+            for name in paths:
+                target = dest / name
+                if target.is_symlink() or not target.resolve().is_relative_to(dest):
+                    raise ValueError("unsafe_target")
+                source[name] = target.read_text() if target.is_file() else None
             # The scheduler must enforce its own free-model preference and budget
             # reservation; no provider or API key is accepted from task payload.
+            ensure_lease()
             patch = self.model_patch(task, source)
+            if isinstance(patch, ModelPatchResult):
+                evidence["model"] = patch.evidence
+                evidence["status"] = "model_returned"
+                self._evidence(task_id, evidence)
+                patch = patch.files
+            ensure_lease()
             if not isinstance(patch, dict) or set(patch) != set(paths):
                 raise ValueError("patch_paths_mismatch")
             for name, contents in patch.items():
@@ -119,46 +184,58 @@ class CodeRunner:
             evidence["status"] = "patch_applied"
             self._evidence(task_id, evidence)
             for pattern in patterns:
+                ensure_lease()
                 try:
                     result = command(test_command(dest, pattern), timeout=180)
-                    output, code = result.stdout + result.stderr, 0
+                    stdout, stderr, code = result.stdout, result.stderr, 0
                 except subprocess.CalledProcessError as exc:
-                    output, code = (exc.stdout or "") + (exc.stderr or ""), exc.returncode
+                    stdout, stderr, code = exc.stdout or "", exc.stderr or "", exc.returncode
+                output = stdout + stderr
+                counts = re.findall(r"^HARU_TESTS_EXECUTED=(\d+)$", stderr, re.MULTILINE)
+                tests_run = int(counts[-1]) if counts else 0
                 evidence.setdefault("tests", []).append({
-                    "pattern": pattern, "exit_code": code,
+                    "pattern": pattern, "exit_code": code, "tests_run": tests_run,
                     "log_sha256": hashlib.sha256(output.encode()).hexdigest(),
                     "output_tail": output[-8000:]})
                 self._evidence(task_id, evidence)
                 if code:
                     raise RuntimeError("tests_failed")
+                if not tests_run:
+                    raise RuntimeError("no_tests_executed")
+            ensure_lease()
             command(["git", "add", "--", *sorted(paths)], cwd=dest)
             command(["git", "commit", "-m", f"HARU: implement {task_id}"], cwd=dest)
             sha = command(["git", "rev-parse", "HEAD"], cwd=dest).stdout.strip()
             evidence.update(status="committed", commit_sha=sha)
             self._evidence(task_id, evidence)
+            ensure_lease()
             command(["git", "push", "-u", "origin", branch], cwd=dest)
             evidence["status"] = "pushed"
             self._evidence(task_id, evidence)
+            ensure_lease()
             pr = command(["gh", "pr", "create", "--draft", "--repo", REPO,
-                          "--base", self.base, "--head", branch, "--title",
+                          "--base", draft_base, "--head", branch, "--title",
                           f"HARU: {task_id}", "--body",
                           f"Approved task {task_id}; tests executed offline. Independent review required."],
                          cwd=dest).stdout.strip()
             if not re.fullmatch(r"https://github.com/" + re.escape(REPO) + r"/pull/\d+", pr):
                 raise RuntimeError("pr_receipt_missing")
-            evidence.update(status="awaiting_review", pr_url=pr, finished_at=int(self.clock()))
+            evidence.update(status="awaiting_review", pr_url=pr,
+                            pr_number=int(pr.rsplit("/", 1)[1]), finished_at=int(self.clock()))
             self._evidence(task_id, evidence)
             return evidence
         finally:
             # An uncertain GitHub side effect is preserved in the evidence file.
             command(["git", "worktree", "remove", "--force", str(dest)], cwd=self.repo_root)
 
-    def run_once(self, worker):
+    def run_once(self, worker, *, require_review=False, approved_tasks=None):
         def valid(tid, token, receipt):
             return (isinstance(receipt, dict) and receipt.get("task_id") == tid
                     and receipt.get("lease_token") == token
                     and receipt.get("status") == "awaiting_review"
-                    and bool(re.fullmatch(r"[a-f0-9]{40}", receipt.get("commit_sha", "")))
+                    and bool(COMMIT_SHA.fullmatch(receipt.get("commit_sha", "")))
                     and bool(re.fullmatch(r"https://github.com/" + re.escape(REPO) +
                                           r"/pull/\d+", receipt.get("pr_url", ""))))
-        return run_once(self.queue, worker, self.clock, self.execute, valid)
+        return run_once(self.queue, worker, self.clock,
+                        lambda task_id, token: self.execute(task_id, token, worker), valid,
+                        require_review=require_review, approved_tasks=approved_tasks)

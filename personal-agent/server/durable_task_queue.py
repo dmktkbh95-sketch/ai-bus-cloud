@@ -55,22 +55,34 @@ class DurableQueue:
                     ready += 1
                     c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'admitted','{}')", (tid,))
             return added
-    def claim(self, worker, now, ttl=300, max_workers=2):
+    def claim(self, worker, now, ttl=300, max_workers=2, *,
+              require_review=False, approved_tasks=None):
+        """Claim a task, optionally waiting for review before starting another."""
         if not worker or ttl <= 0 or max_workers <= 0:
             raise ValueError("invalid lease parameters")
+        approved = None if approved_tasks is None else {
+            task["id"]: json.dumps(task, sort_keys=True, ensure_ascii=False)
+            for task in approved_tasks
+        }
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
             expired = c.execute("SELECT id FROM tasks WHERE state='leased' AND expires<=?", (now,)).fetchall()
             for (tid,) in expired:
                 c.execute("UPDATE tasks SET state='review_required',failure='lease_expired_unknown_effect' WHERE id=?", (tid,))
                 c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'lease_expired','{}')", (tid,))
+            if require_review and c.execute("""SELECT 1 FROM tasks
+                WHERE state IN ('leased', 'awaiting_review', 'review_required') LIMIT 1""").fetchone():
+                return None
             active = c.execute("SELECT paths FROM tasks WHERE state='leased'").fetchall()
             if len(active) >= max_workers:
                 return None
             occupied = set().union(*(set(json.loads(r[0])) for r in active))
             active_empty = any(not json.loads(r[0]) for r in active)
             row = None
-            for candidate in c.execute("SELECT id,token,paths FROM tasks WHERE state='ready' ORDER BY rowid"):
+            for candidate in c.execute("""SELECT id,token,paths,payload FROM tasks
+                WHERE state='ready' ORDER BY rowid"""):
+                if approved is not None and approved.get(candidate[0]) != candidate[3]:
+                    continue
                 paths = set(json.loads(candidate[2]))
                 if active and (not paths or active_empty or paths & occupied):
                     continue
@@ -97,6 +109,16 @@ class DurableQueue:
     def completed_ids(self):
         with closing(sqlite3.connect(self.path, timeout=10)) as c:
             return {row[0] for row in c.execute("SELECT id FROM tasks WHERE state='completed'")}
+
+    def reviewed_receipt(self, tid):
+        with closing(sqlite3.connect(self.path, timeout=10)) as c:
+            row = c.execute("SELECT receipt FROM tasks WHERE id=? AND state='completed'", (tid,)).fetchone()
+            return json.loads(row[0]) if row and row[0] is not None else None
+
+    def lease_is_current(self, tid, worker, token, now):
+        with closing(sqlite3.connect(self.path, timeout=10)) as c:
+            return c.execute("""SELECT 1 FROM tasks WHERE id=? AND state='leased'
+                AND worker=? AND token=? AND expires>?""", (tid, worker, token, now)).fetchone() is not None
 
     def heartbeat(self, tid, worker, token, now, ttl=300):
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
@@ -130,15 +152,33 @@ class DurableQueue:
                       (tid,json.dumps({'reason':str(reason)[:300],'retryable':state=='ready'})))
             return True
 
-    def review(self, tid, approved, evidence):
-        if not isinstance(evidence,str) or not evidence:
+    def pending_review(self):
+        with closing(sqlite3.connect(self.path, timeout=10)) as c:
+            row = c.execute("""SELECT id, receipt FROM tasks WHERE state='awaiting_review'
+                ORDER BY rowid LIMIT 1""").fetchone()
+            if row is None:
+                return None
+            return row[0], json.loads(row[1]) if row[1] is not None else None
+
+    def review(self, tid, approved, evidence, *, commit_sha, pr_url, reviewer):
+        """Record independent review evidence authenticated by the host verifier."""
+        if type(approved) is not bool or any(
+            not isinstance(value, str) or not value.strip()
+            for value in (evidence, commit_sha, pr_url, reviewer)
+        ):
             raise ValueError('review_evidence_required')
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
-            row = c.execute("SELECT receipt FROM tasks WHERE id=? AND state='awaiting_review'",(tid,)).fetchone()
-            if not row or not row[0]:
+            row = c.execute("SELECT token, receipt FROM tasks WHERE id=? AND state='awaiting_review'", (tid,)).fetchone()
+            if not row or not row[1]:
                 return False
-            c.execute("UPDATE tasks SET state=? WHERE id=?",('completed' if approved is True else 'review_required',tid))
+            token, raw_receipt = row
+            receipt = json.loads(raw_receipt)
+            if (not isinstance(receipt, dict) or receipt.get('commit_sha') != commit_sha
+                    or receipt.get('pr_url') != pr_url):
+                return False
+            c.execute("UPDATE tasks SET state=? WHERE id=?", ('completed' if approved else 'review_required', tid))
             c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'independent_review',?)",
-                      (tid,json.dumps({'approved':approved is True,'evidence':evidence})))
+                      (tid, json.dumps({'approved': approved, 'evidence': evidence, 'reviewer': reviewer,
+                                        'commit_sha': commit_sha, 'pr_url': pr_url, 'lease_token': token})))
             return True

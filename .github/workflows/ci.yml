@@ -16,10 +16,13 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest -v
-      - name: Check durable queue and autonomous code runner
+      - name: Check durable queue and collaboration code integration
         run: |
           python -m unittest discover -s personal-agent/tests -p test_durable_task_queue.py -v
           python -m unittest discover -s personal-agent/tests -p test_autonomous_code_runner.py -v
+          python -m unittest discover -s personal-agent/tests -p test_budgeted_model_patch.py -v
+          python -m unittest discover -s personal-agent/tests -p test_collab_code_integration.py -v
+          python -m unittest discover -s personal-agent/tests -p test_ux_memory.py -v
       - run: python ai_bus.py --status
       - name: Diagnose incomplete execution and select one safe recovery
         run: python recovery_engine.py

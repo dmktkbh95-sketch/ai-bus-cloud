@@ -7,12 +7,44 @@ import hashlib
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 
-from autonomous_code_runner import CodeRunner, safe_path
+from autonomous_code_runner import CodeRunner, TEST_PATTERN, safe_path
+from budgeted_model_patch import BudgetedModelPatch
 
 
-def admit_approved(queue, catalog_path, approval_path):
+@dataclass(frozen=True)
+class IndependentReview:
+    pr_url: str
+    commit_sha: str
+    author: str
+    reviewer: str
+    approved: bool
+    evidence: str
+
+
+def record_independent_review(queue, review):
+    """Record a review authenticated by the host for the current PR HEAD.
+
+    The host must authorize the reviewer and obtain the author and current HEAD
+    from GitHub. Never construct this object from task or model output.
+    """
+    if (not isinstance(review, IndependentReview) or type(review.approved) is not bool
+            or not isinstance(review.author, str) or not review.author.strip()
+            or not isinstance(review.reviewer, str) or not review.reviewer.strip()
+            or review.author.strip().casefold() == review.reviewer.strip().casefold()):
+        return False
+    pending = queue.pending_review()
+    if pending is None:
+        return False
+    task_id, _ = pending
+    return queue.review(task_id, review.approved, review.evidence,
+                        commit_sha=review.commit_sha, pr_url=review.pr_url,
+                        reviewer=review.reviewer)
+
+
+def _approved_tasks(catalog_path, approval_path):
     raw = Path(catalog_path).read_bytes()
     catalog = json.loads(raw)
     approval = json.loads(Path(approval_path).read_text())
@@ -31,13 +63,33 @@ def admit_approved(queue, catalog_path, approval_path):
         paths, tests = entry.get("paths"), entry.get("tests")
         if (not isinstance(paths, list) or not paths or any(not safe_path(p) for p in paths)
                 or not isinstance(tests, list) or not tests
-                or any(not isinstance(t, str) or not t.startswith("test_")
-                       or not t.endswith(".py") for t in tests)):
+                or any(not isinstance(t, str) or not TEST_PATTERN.fullmatch(t)
+                       for t in tests)):
             raise ValueError("invalid_approval_scope")
         task = dict(by_id[ident])
         task.update(paths=paths, tests=tests)
         tasks.append(task)
-    return queue.admit(tasks, {x["id"] for x in tasks}, queue.completed_ids())
+    return tasks
+
+
+def _admit_tasks(queue, tasks):
+    return queue.admit(tasks, {task["id"] for task in tasks}, queue.completed_ids())
+
+
+def admit_approved(queue, catalog_path, approval_path):
+    return _admit_tasks(queue, _approved_tasks(catalog_path, approval_path))
+
+
+def run_approved_code_task(queue, catalog_path, approval_path, worker, *,
+                           scheduler, ledger, repo_root, work_root, evidence_root,
+                           paid_enabled=False, base="haru/backlog-300"):
+    """Run one worker tick using host-owned, trusted adapters."""
+    runner = CodeRunner(queue, repo_root, work_root, evidence_root,
+                        BudgetedModelPatch(scheduler, ledger, paid_enabled=paid_enabled),
+                        base=base)
+    tasks = _approved_tasks(catalog_path, approval_path)
+    _admit_tasks(queue, tasks)
+    return runner.run_once(worker, require_review=True, approved_tasks=tasks)
 
 
 def run_forever(queue, catalog_path, approval_path, runner_factory, stop=None, idle_seconds=5):

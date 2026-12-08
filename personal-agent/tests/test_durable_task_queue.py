@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from durable_task_queue import DurableQueue
-from durable_worker_adapter import run_once
+from durable_worker_adapter import SafeRetry, run_once
 import sqlite3
 
 class DurableQueueTests(unittest.TestCase):
@@ -22,6 +22,10 @@ class DurableQueueTests(unittest.TestCase):
             q = DurableQueue(path)
             q.admit([{"id":"a","state":"candidate"}], {"a"}, set())
             tid, token = q.claim("w1", 100, ttl=5)
+            self.assertTrue(q.lease_is_current(tid, "w1", token, 104))
+            self.assertFalse(q.lease_is_current(tid, "w2", token, 104))
+            self.assertFalse(q.lease_is_current(tid, "w1", token + 1, 104))
+            self.assertFalse(q.lease_is_current(tid, "w1", token, 105))
             self.assertFalse(q.finish(tid,"w1",token,105))
             self.assertIsNone(q.claim("w2",105))
             self.assertFalse(q.finish(tid,"w1",token,106))
@@ -46,9 +50,55 @@ class DurableQueueTests(unittest.TestCase):
             self.assertFalse(q.finish("a","w1",token+1,101,receipt={"pr":"x"}))
             self.assertTrue(q.fail("a","w1",token,101,"preflight",retryable=True))
             self.assertEqual(q.claim("w1",102),("a",2))
-            self.assertTrue(q.finish("a","w1",2,103,receipt={"pr":"x"}))
-            self.assertTrue(q.review("a",True,"independent-review:case-1"))
+            receipt = {"commit_sha": "a" * 40, "pr_url": "https://github.com/org/repo/pull/1"}
+            self.assertTrue(q.finish("a", "w1", 2, 103, receipt=receipt))
+            self.assertTrue(q.review("a", True, "independent-review:case-1",
+                                     reviewer="reviewer-1", **receipt))
             self.assertEqual(q.claim("w1",104),("b",1))
+
+    def test_serial_worker_waits_for_a_review_matching_the_stored_receipt(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = str(Path(d) / "queue.db")
+            q = DurableQueue(path)
+            tasks = [{"id": tid, "state": "candidate", "paths": [tid + ".py"]} for tid in "ab"]
+            q.admit(tasks, {"a", "b"}, set())
+            self.assertEqual(q.claim("w1", 100, require_review=True), ("a", 1))
+            self.assertIsNone(q.claim("w2", 101, require_review=True))
+            receipt = {"commit_sha": "a" * 40, "pr_url": "https://github.com/org/repo/pull/1"}
+            self.assertTrue(q.finish("a", "w1", 1, 102, receipt=receipt))
+            q = DurableQueue(path)
+            self.assertEqual(q.pending_review(), ("a", receipt))
+            self.assertIsNone(q.claim("w2", 103, require_review=True))
+            with self.assertRaises(ValueError):
+                q.review("a", True, "review-1", reviewer=" ", **receipt)
+            for incorrect in ({"commit_sha": "b" * 40}, {"pr_url": "https://github.com/org/repo/pull/2"}):
+                with self.subTest(incorrect=incorrect):
+                    self.assertFalse(q.review("a", True, "review-1", reviewer="reviewer-1",
+                                              **(receipt | incorrect)))
+            self.assertEqual(q.completed_ids(), set())
+            self.assertIsNone(q.claim("w2", 104, require_review=True))
+            self.assertTrue(q.review("a", True, "review-1", reviewer="reviewer-1", **receipt))
+            self.assertFalse(q.review("a", True, "review-1", reviewer="reviewer-1", **receipt))
+            self.assertEqual(q.completed_ids(), {"a"})
+            self.assertEqual(q.claim("w2", 105, require_review=True), ("b", 1))
+
+    def test_serial_worker_leaves_later_tasks_unclaimed_after_an_expired_lease(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(str(Path(d) / "queue.db"))
+            tasks = [{"id": tid, "state": "candidate", "paths": [tid + ".py"]} for tid in "ab"]
+            q.admit(tasks, {"a", "b"}, set())
+            self.assertEqual(q.claim("w1", 100, ttl=5, require_review=True), ("a", 1))
+            executions = []
+
+            def execute(tid, token):
+                executions.append((tid, token))
+                return {}
+
+            result = run_once(q, "w2", lambda: 105, execute, lambda *args: True, require_review=True)
+            self.assertEqual(result, {"state": "idle"})
+            self.assertEqual(executions, [])
+            self.assertIsNone(q.pending_review())
+
     def test_adapter_rejects_invalid_receipt_without_replay(self):
         with tempfile.TemporaryDirectory() as d:
             q = DurableQueue(str(Path(d)/"queue.db"))
@@ -56,3 +106,17 @@ class DurableQueueTests(unittest.TestCase):
             result=run_once(q,"w",lambda:100,lambda tid,token:{},lambda *args:False)
             self.assertEqual(result["state"],"invalid_receipt")
             self.assertIsNone(q.claim("w2",101))
+
+    def test_adapter_reports_a_stale_lease_instead_of_authorizing_retry(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(str(Path(d) / "queue.db"))
+            q.admit([{"id": "a", "state": "candidate"}], {"a"}, set())
+            clock = iter((100, 400))
+
+            def preflight(tid, token):
+                raise SafeRetry()
+
+            result = run_once(q, "w1", lambda: next(clock), preflight, lambda *args: True,
+                              require_review=True)
+            self.assertEqual(result, {"state": "stale_lease", "task_id": "a"})
+            self.assertIsNone(q.claim("w2", 401, require_review=True))
