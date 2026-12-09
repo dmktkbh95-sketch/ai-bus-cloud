@@ -1,0 +1,42 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+
+from workflow_metrics import summarize
+
+
+class WorkflowMetricsTests(unittest.TestCase):
+    def test_counts_unique_evidence_and_only_completed_test_attempts(self):
+        rows = [
+            {"stage": "model", "evidence_id": "request-1"},
+            {"stage": "test", "evidence_id": "suite-1", "status": "passed"},
+            {"stage": "test", "evidence_id": "suite-1", "status": "failed"},
+            {"stage": "test", "evidence_id": "suite-2", "status": "failed"},
+            {"stage": "test", "evidence_id": "suite-3", "status": "skipped"},
+            {"stage": "review", "evidence_id": "review-1"},
+        ]
+        self.assertEqual(summarize(rows), {
+            "stages": {"model": 1, "test": 3, "review": 1},
+            "test_passes": 1,
+            "test_attempts": 2,
+        })
+
+    def test_missing_or_blank_stage_or_evidence_does_not_claim_an_id(self):
+        rows = [
+            {"stage": "", "evidence_id": "commit-1"},
+            {"stage": "commit", "evidence_id": "  "},
+            {"stage": "commit"},
+            {"stage": "commit", "evidence_id": "commit-1"},
+        ]
+        self.assertEqual(summarize(rows), {
+            "stages": {"commit": 1}, "test_passes": 0, "test_attempts": 0,
+        })
+
+    def test_empty_input_has_a_zero_denominator(self):
+        self.assertEqual(summarize([]), {"stages": {}, "test_passes": 0, "test_attempts": 0})
+
+
+if __name__ == "__main__":
+    unittest.main()
