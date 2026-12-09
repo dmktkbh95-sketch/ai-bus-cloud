@@ -16,6 +16,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest -v
+      - name: Check exact-head independent review preflight
+        run: python -m unittest discover -s haru-tools/pr-integration -p test_preflight.py -v
       - name: Check durable queue and collaboration code integration
         run: |
           python -m unittest discover -s personal-agent/tests -p test_durable_task_queue.py -v
