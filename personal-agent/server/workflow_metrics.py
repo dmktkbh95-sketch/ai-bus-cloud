@@ -21,3 +21,12 @@ def summarize(events):
             if event["status"] == "passed":
                 test_passes += 1
     return {"stages": stages, "test_attempts": test_attempts, "test_passes": test_passes}
+
+
+def summarize_with_rate(events):
+    """Return counts and the fraction of verified test attempts that passed."""
+    summary = summarize(events)
+    passed = summary["test_passes"]
+    attempts = summary["test_attempts"]
+    summary["test_success_rate"] = None if attempts == 0 else passed / attempts
+    return summary
