@@ -19,6 +19,8 @@ class DurableQueue:
             for name, definition in (("payload", "TEXT NOT NULL DEFAULT '{}'"),
                                      ("paths", "TEXT NOT NULL DEFAULT '[]'"),
                                      ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+                                     ("retry_after", "INTEGER NOT NULL DEFAULT 0"),
+                                     ("review_after", "INTEGER NOT NULL DEFAULT 0"),
                                      ("receipt", "TEXT"), ("failure", "TEXT")):
                 if name not in columns:
                     c.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
@@ -60,7 +62,7 @@ class DurableQueue:
                     c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'admitted','{}')", (tid,))
             return added
     def claim(self, worker, now, ttl=300, max_workers=2, *,
-              require_review=False, approved_tasks=None):
+              require_review=False, approved_tasks=None, allow_unrelated_review=False):
         """Claim a task, optionally waiting for review before starting another."""
         if not worker or ttl <= 0 or max_workers <= 0:
             raise ValueError("invalid lease parameters")
@@ -74,21 +76,32 @@ class DurableQueue:
             for (tid,) in expired:
                 c.execute("UPDATE tasks SET state='review_required',failure='lease_expired_unknown_effect' WHERE id=?", (tid,))
                 c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'lease_expired','{}')", (tid,))
-            if require_review and c.execute("""SELECT 1 FROM tasks
+            if require_review and not allow_unrelated_review and c.execute("""SELECT 1 FROM tasks
                 WHERE state IN ('leased', 'awaiting_review', 'review_required') LIMIT 1""").fetchone():
                 return None
             active = c.execute("SELECT paths FROM tasks WHERE state='leased'").fetchall()
             if len(active) >= max_workers:
                 return None
-            occupied = set().union(*(set(json.loads(r[0])) for r in active))
-            active_empty = any(not json.loads(r[0]) for r in active)
+            reserved = active
+            if require_review and allow_unrelated_review:
+                reserved += c.execute("""SELECT paths FROM tasks
+                    WHERE state IN ('awaiting_review', 'review_required')""").fetchall()
+            occupied = set().union(*(set(json.loads(r[0])) for r in reserved))
+            active_empty = any(not json.loads(r[0]) for r in reserved)
             row = None
+            # An earlier retry owns its path scope until the bounded delay expires.
+            delayed = [row[2:] for row in c.execute("""SELECT id,payload,paths FROM tasks
+                       WHERE state='ready' AND attempts>0 AND retry_after>?""", (now,))
+                       if approved is None or approved.get(row[0]) == row[1]]
+            delayed_paths = set().union(*(set(json.loads(r[0])) for r in delayed))
+            delayed_empty = any(not json.loads(r[0]) for r in delayed)
             for candidate in c.execute("""SELECT id,token,paths,payload FROM tasks
-                WHERE state='ready' ORDER BY rowid"""):
+                WHERE state='ready' AND retry_after<=? ORDER BY rowid""", (now,)):
                 if approved is not None and approved.get(candidate[0]) != candidate[3]:
                     continue
                 paths = set(json.loads(candidate[2]))
-                if active and (not paths or active_empty or paths & occupied):
+                if (reserved and (not paths or active_empty or paths & occupied)
+                        or delayed and (not paths or delayed_empty or paths & delayed_paths)):
                     continue
                 row = candidate[:2]
                 break
@@ -142,27 +155,38 @@ class DurableQueue:
                           (tid, json.dumps(receipt or {}, sort_keys=True)))
             return ok
 
-    def fail(self, tid, worker, token, now, reason, retryable=False, max_attempts=2):
+    def fail(self, tid, worker, token, now, reason, retryable=False, max_attempts=2, retry_delay=0):
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
             row = c.execute("SELECT attempts FROM tasks WHERE id=? AND state='leased' AND worker=? AND token=? AND expires>?",
                             (tid,worker,token,now)).fetchone()
             if not row:
                 return False
-            state = 'ready' if retryable and row[0] < max_attempts else 'review_required'
-            c.execute("UPDATE tasks SET state=?,worker=NULL,expires=NULL,failure=? WHERE id=?",
-                      (state,str(reason)[:300],tid))
+            if retryable:
+                state = 'ready' if row[0] < max_attempts else 'failed'
+            else:
+                state = 'review_required'
+            retry_after = now + retry_delay if state == 'ready' else 0
+            c.execute("""UPDATE tasks SET state=?,worker=NULL,expires=NULL,failure=?,retry_after=?
+                      WHERE id=?""", (state,str(reason)[:300],retry_after,tid))
             c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'failed',?)",
                       (tid,json.dumps({'reason':str(reason)[:300],'retryable':state=='ready'})))
             return True
 
-    def pending_review(self):
+    def pending_review(self, now=None):
         with closing(sqlite3.connect(self.path, timeout=10)) as c:
             row = c.execute("""SELECT id, receipt FROM tasks WHERE state='awaiting_review'
-                ORDER BY rowid LIMIT 1""").fetchone()
+                AND (? IS NULL OR review_after<=?) ORDER BY rowid LIMIT 1""", (now, now)).fetchone()
             if row is None:
                 return None
             return row[0], json.loads(row[1]) if row[1] is not None else None
+
+    def defer_review(self, tid, now, reason, delay=120):
+        with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
+            if c.execute("""UPDATE tasks SET review_after=? WHERE id=? AND state='awaiting_review'""",
+                         (now+delay, tid)).rowcount:
+                c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'review_deferred',?)",
+                          (tid, json.dumps({"reason": reason, "retry_after": now+delay})))
 
     def review(self, tid, approved, evidence, *, commit_sha, pr_url, reviewer):
         """Record independent review evidence authenticated by the host verifier."""

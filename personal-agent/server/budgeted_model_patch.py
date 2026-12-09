@@ -35,6 +35,10 @@ def _identifier(value):
     return isinstance(value, str) and IDENTIFIER.fullmatch(value) is not None
 
 
+class ModelOutputRejected(ValueError):
+    """The free provider returned an unusable response before any publication."""
+
+
 class BudgetedModelPatch:
     """Use a trusted scheduler to select and dispatch one approved task.
 
@@ -51,7 +55,7 @@ class BudgetedModelPatch:
         self.paid_enabled = paid_enabled
         self.clock = clock
 
-    def __call__(self, task, source):
+    def __call__(self, task, source, *, attempt=1):
         task_id = task.get("id", "")
         if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id):
             raise ValueError("invalid_task_id")
@@ -64,6 +68,8 @@ class BudgetedModelPatch:
                 or not _identifier(route.model)):
             raise ValueError("invalid_model_route")
         cost = amount(route.max_cost_krw)
+        if not cost and attempt > 1:
+            call_id += f":lease-{attempt}"
         if cost:
             if self.paid_enabled is not True or self.ledger is None:
                 raise BudgetError("paid_model_not_enabled")

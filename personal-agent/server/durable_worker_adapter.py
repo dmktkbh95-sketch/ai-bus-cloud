@@ -5,9 +5,9 @@ class SafeRetry(Exception):
     """Only for failures known to have occurred before any external effect."""
 
 def run_once(queue: DurableQueue, worker, clock, executor, receipt_validator, *,
-             require_review=False, approved_tasks=None):
+             require_review=False, approved_tasks=None, allow_unrelated_review=False):
     claim = queue.claim(worker, int(clock()), require_review=require_review,
-                        approved_tasks=approved_tasks)
+                        approved_tasks=approved_tasks, allow_unrelated_review=allow_unrelated_review)
     if claim is None:
         return {"state": "idle"}
     task_id, token = claim
@@ -22,7 +22,7 @@ def run_once(queue: DurableQueue, worker, clock, executor, receipt_validator, *,
             return stale
         return {"state": "awaiting_review", "task_id": task_id}
     except SafeRetry as exc:
-        if not queue.fail(task_id, worker, token, int(clock()), type(exc).__name__, retryable=True):
+        if not queue.fail(task_id, worker, token, int(clock()), str(exc), retryable=True, retry_delay=30):
             return stale
         return {"state": "safe_retry", "task_id": task_id}
     except Exception as exc:

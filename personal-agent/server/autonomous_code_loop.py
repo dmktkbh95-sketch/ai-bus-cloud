@@ -24,7 +24,7 @@ class IndependentReview:
     evidence: str
 
 
-def record_independent_review(queue, review):
+def record_independent_review(queue, review, *, task_id=None):
     """Record a review authenticated by the host for the current PR HEAD.
 
     The host must authorize the reviewer and obtain the author and current HEAD
@@ -35,10 +35,11 @@ def record_independent_review(queue, review):
             or not isinstance(review.reviewer, str) or not review.reviewer.strip()
             or review.author.strip().casefold() == review.reviewer.strip().casefold()):
         return False
-    pending = queue.pending_review()
-    if pending is None:
-        return False
-    task_id, _ = pending
+    if task_id is None:
+        pending = queue.pending_review()
+        if pending is None:
+            return False
+        task_id, _ = pending
     return queue.review(task_id, review.approved, review.evidence,
                         commit_sha=review.commit_sha, pr_url=review.pr_url,
                         reviewer=review.reviewer)
@@ -82,13 +83,16 @@ def admit_approved(queue, catalog_path, approval_path):
 
 def run_approved_code_task(queue, catalog_path, approval_path, worker, *,
                            scheduler, ledger, repo_root, work_root, evidence_root,
-                           paid_enabled=False, base="haru/backlog-300"):
+                           paid_enabled=False, base="haru/backlog-300", allow_unrelated_review=False):
     """Run one worker tick using host-owned, trusted adapters."""
     runner = CodeRunner(queue, repo_root, work_root, evidence_root,
                         BudgetedModelPatch(scheduler, ledger, paid_enabled=paid_enabled),
                         base=base)
     tasks = _approved_tasks(catalog_path, approval_path)
     _admit_tasks(queue, tasks)
+    if allow_unrelated_review:
+        return runner.run_once(worker, require_review=True, approved_tasks=tasks,
+                               allow_unrelated_review=True)
     return runner.run_once(worker, require_review=True, approved_tasks=tasks)
 
 

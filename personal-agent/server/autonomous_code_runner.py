@@ -14,8 +14,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from budgeted_model_patch import ModelPatchResult
-from durable_worker_adapter import run_once
+from budgeted_model_patch import BudgetedModelPatch, ModelOutputRejected, ModelPatchResult
+from durable_worker_adapter import SafeRetry, run_once
 
 REPO = "dmktkbh95-sketch/ai-bus-cloud"
 SAFE_FILE = re.compile(r"personal-agent/(server|tests)/[A-Za-z0-9_./-]+\.(py|json)\Z")
@@ -141,6 +141,13 @@ class CodeRunner:
         dest.parent.mkdir(parents=True, exist_ok=True)
         if dest.exists():
             raise RuntimeError("worktree_already_exists")
+        model_task = task
+        previous = self.evidence_root / (task_id + ".json")
+        if token > 1 and previous.is_file():
+            prior = json.loads(previous.read_text())
+            failed = [item for item in prior.get("tests", []) if item.get("exit_code")]
+            if failed and prior.get("lease_token") == token - 1:
+                model_task = dict(task, prior_test_failure=failed[-1]["output_tail"][-1600:])
         ensure_lease()
         base_ref, draft_base = self._reviewed_base(task)
         ensure_lease()
@@ -160,7 +167,15 @@ class CodeRunner:
             # The scheduler must enforce its own free-model preference and budget
             # reservation; no provider or API key is accepted from task payload.
             ensure_lease()
-            patch = self.model_patch(task, source)
+            retryable_model = (isinstance(self.model_patch, BudgetedModelPatch)
+                               and not self.model_patch.paid_enabled)
+            if retryable_model:
+                try:
+                    patch = self.model_patch(model_task, source, attempt=token)
+                except ModelOutputRejected as exc:
+                    raise SafeRetry("model_output_rejected") from exc
+            else:
+                patch = self.model_patch(task, source)
             if isinstance(patch, ModelPatchResult):
                 evidence["model"] = patch.evidence
                 evidence["status"] = "model_returned"
@@ -199,6 +214,8 @@ class CodeRunner:
                     "output_tail": output[-8000:]})
                 self._evidence(task_id, evidence)
                 if code:
+                    if retryable_model:
+                        raise SafeRetry("isolated_tests_failed")
                     raise RuntimeError("tests_failed")
                 if not tests_run:
                     raise RuntimeError("no_tests_executed")
@@ -228,7 +245,8 @@ class CodeRunner:
             # An uncertain GitHub side effect is preserved in the evidence file.
             command(["git", "worktree", "remove", "--force", str(dest)], cwd=self.repo_root)
 
-    def run_once(self, worker, *, require_review=False, approved_tasks=None):
+    def run_once(self, worker, *, require_review=False, approved_tasks=None,
+                 allow_unrelated_review=False):
         def valid(tid, token, receipt):
             return (isinstance(receipt, dict) and receipt.get("task_id") == tid
                     and receipt.get("lease_token") == token
@@ -238,4 +256,5 @@ class CodeRunner:
                                           r"/pull/\d+", receipt.get("pr_url", ""))))
         return run_once(self.queue, worker, self.clock,
                         lambda task_id, token: self.execute(task_id, token, worker), valid,
-                        require_review=require_review, approved_tasks=approved_tasks)
+                        require_review=require_review, approved_tasks=approved_tasks,
+                        allow_unrelated_review=allow_unrelated_review)

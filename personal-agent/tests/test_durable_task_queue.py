@@ -120,3 +120,52 @@ class DurableQueueTests(unittest.TestCase):
                               require_review=True)
             self.assertEqual(result, {"state": "stale_lease", "task_id": "a"})
             self.assertIsNone(q.claim("w2", 401, require_review=True))
+
+    def test_review_wait_only_blocks_overlapping_paths_and_dependencies(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "queue.db"
+            q = DurableQueue(path)
+            tasks = [
+                {"id": "first", "state": "candidate", "paths": ["first.py"]},
+                {"id": "overlap", "state": "candidate", "paths": ["first.py"]},
+                {"id": "dependent", "state": "candidate", "paths": ["dependent.py"],
+                 "depends_on": ["first"]},
+                {"id": "separate", "state": "candidate", "paths": ["separate.py"]},
+            ]
+            ids = {task["id"] for task in tasks}
+            self.assertEqual(q.admit(tasks, ids, set()), ["first", "overlap", "separate"])
+            kwargs = {"require_review": True, "allow_unrelated_review": True}
+            self.assertEqual(q.claim("author", 100, **kwargs), ("first", 1))
+            first = {"commit_sha": "abc", "pr_url": "https://example.invalid/pr/1"}
+            self.assertTrue(q.finish("first", "author", 1, 101, first))
+            q = DurableQueue(path)
+            self.assertEqual(q.claim("author", 102, **kwargs), ("separate", 1))
+            self.assertIsNone(q.claim("author", 103, **kwargs))
+
+    def test_review_backoff_releases_review_lane_without_releasing_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(Path(d) / "queue.db")
+            tasks = [{"id": name, "state": "candidate", "paths": [name + ".py"]} for name in ("a", "b")]
+            q.admit(tasks, {"a", "b"}, set())
+            for name in ("a", "b"):
+                self.assertEqual(q.claim("author", 100), (name, 1))
+                q.finish(name, "author", 1, 101, {"task": name})
+            q.defer_review("a", 110, "provider_unavailable", delay=30)
+            self.assertEqual(q.pending_review(now=110)[0], "b")
+            self.assertEqual(q.pending_review(now=140)[0], "a")
+
+    def test_known_failure_retries_once_after_restart_and_then_releases_capacity(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "queue.db"
+            q = DurableQueue(path)
+            tasks = [{"id": name, "state": "candidate", "paths": ["shared.py"]} for name in ("a", "b")]
+            q.admit(tasks, {"a", "b"}, set())
+            kwargs = {"require_review": True, "allow_unrelated_review": True}
+            self.assertEqual(q.claim("author", 100, **kwargs), ("a", 1))
+            q.fail("a", "author", 1, 101, "offline_tests", retryable=True, retry_delay=30)
+            q = DurableQueue(path)
+            # Delayed work keeps its files reserved while the earlier task is retryable.
+            self.assertIsNone(q.claim("author", 130, **kwargs))
+            self.assertEqual(q.claim("author", 131, **kwargs), ("a", 2))
+            q.fail("a", "author", 2, 132, "offline_tests", retryable=True, retry_delay=30)
+            self.assertEqual(q.claim("author", 133, **kwargs), ("b", 1))

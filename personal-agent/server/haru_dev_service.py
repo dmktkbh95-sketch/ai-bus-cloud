@@ -8,6 +8,7 @@ import re
 import sqlite3
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from urllib.request import Request
@@ -16,7 +17,7 @@ import providers
 from autonomous_code_loop import IndependentReview, record_independent_review, run_approved_code_task
 from autonomous_code_runner import COMMIT_SHA, REPO, command
 from budget_ledger import BudgetError, Ledger
-from budgeted_model_patch import ModelOutput, ModelRoute
+from budgeted_model_patch import ModelOutput, ModelOutputRejected, ModelRoute
 from durable_task_queue import DurableQueue
 from haru_tick_backoff import TickBackoff
 from haru_dev_github import GitHubInstallation
@@ -42,12 +43,13 @@ def ollama_request(model, messages):
     if len(raw) > MAX_RESPONSE:
         raise ValueError("model_response_limit")
     result = json.loads(raw)
-    if (not isinstance(result, dict) or result.get("done") is not True or result.get("model") != model
-            or result.get("done_reason") == "length"):
+    if not isinstance(result, dict) or result.get("done") is not True or result.get("model") != model:
         raise ValueError("model_response_incomplete")
+    if result.get("done_reason") == "length":
+        raise ModelOutputRejected("model_response_truncated")
     message = result.get("message")
     if not isinstance(message, dict) or not isinstance(message.get("content"), str):
-        raise ValueError("model_response_missing")
+        raise ModelOutputRejected("model_response_missing")
     return message["content"]
 
 
@@ -98,9 +100,21 @@ class LocalScheduler:
             if db.execute("""UPDATE model_calls SET state='in_flight'
                 WHERE id=? AND model=? AND state='reserved'""", (call_id, model)).rowcount != 1:
                 raise ValueError("local_dispatch_not_reserved")
-        raw = self.transport(model, [{"role": "system", "content": instruction},
-                                     {"role": "user", "content": json.dumps(context)}])
-        return json.loads(raw), hashlib.sha256(raw.encode()).hexdigest()
+        try:
+            raw = self.transport(model, [{"role": "system", "content": instruction},
+                                         {"role": "user", "content": json.dumps(context)}])
+            try:
+                return json.loads(raw), hashlib.sha256(raw.encode()).hexdigest()
+            except json.JSONDecodeError as exc:
+                raise ModelOutputRejected("model_response_is_not_json") from exc
+        except ModelOutputRejected:
+            self._record_rejected(call_id)
+            raise
+
+    def _record_rejected(self, call_id, digest=None):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("""UPDATE model_calls SET state='rejected', receipt=?
+                       WHERE id=? AND state='in_flight'""", (digest, call_id))
 
     def _record_result(self, call_id, digest, approved=None):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -115,7 +129,8 @@ class LocalScheduler:
             {"task": task, "source": source})
         if (not isinstance(files, dict) or files.keys() != source.keys()
                 or any(not isinstance(value, str) for value in files.values())):
-            raise ValueError("model_patch_scope_mismatch")
+            self._record_rejected(call_id, digest)
+            raise ModelOutputRejected("model_patch_scope_mismatch")
         self._record_result(call_id, digest)
         return ModelOutput(files, route.provider, route.model, digest)
 
@@ -137,7 +152,8 @@ class LocalScheduler:
             {"task": {key: task.get(key) for key in ("id", "title", "text", "paths", "tests")},
              "commit": sha, "diff": diff})
         if not isinstance(verdict, dict) or type(verdict.get("approved")) is not bool:
-            raise ValueError("review_verdict_invalid")
+            self._record_rejected(call_id, digest)
+            raise ModelOutputRejected("review_verdict_invalid")
         approved = verdict["approved"]
         self._record_result(call_id, digest, approved)
         return approved, digest
@@ -194,16 +210,29 @@ class DevelopmentService:
         if checked_pr() != author or not record_independent_review(
                 self.queue, IndependentReview(receipt["pr_url"], sha, author,
                                               f"haru-local:{self.scheduler.review_model}",
-                                              approved, evidence)):
+                                              approved, evidence), task_id=task_id):
             raise ValueError("review_binding_changed")
 
-    def tick(self, catalog, approvals, work, evidence):
-        pending = self.queue.pending_review()
-        if pending:
-            self._review_pending(*pending)
+    def review_tick(self):
+        now = int(time.time())
+        pending = self.queue.pending_review(now=now)
+        if pending is None:
+            return
+        tid, receipt = pending
+        try:
+            if not isinstance(receipt, dict):
+                raise ValueError("review_receipt_malformed")
+            self._review_pending(tid, receipt)
+        except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
+            self.queue.defer_review(tid, int(time.time()), type(exc).__name__)
+
+    def tick(self, catalog, approvals, work, evidence, *, finish_review=True):
+        if finish_review:
+            self.review_tick()
         return run_approved_code_task(
             self.queue, catalog, approvals, "haru-dev", scheduler=self.scheduler,
-            ledger=self.ledger, repo_root=self.repo, work_root=work, evidence_root=evidence)
+            ledger=self.ledger, repo_root=self.repo, work_root=work, evidence_root=evidence,
+            allow_unrelated_review=True)
 
     def snapshot(self):
         with closing(sqlite3.connect(self.queue.path)) as db:
@@ -254,13 +283,20 @@ def main():
         from haru_dev_dashboard import serve_dashboard
         serve_dashboard(service.snapshot, args.dashboard_port)
     backoff = TickBackoff()
+    reviewer = ThreadPoolExecutor(max_workers=1) if not args.once else None
+    review_run = None
     while True:
         state = "blocked"
         try:
             scheduler.set_status("running")
             github.authenticate()
+            if reviewer is not None and (review_run is None or review_run.done()):
+                if review_run is not None and review_run.exception() is not None:
+                    queue.record_event("haru-dev", "review_lane_error",
+                                       {"error_type": type(review_run.exception()).__name__})
+                review_run = reviewer.submit(service.review_tick)
             result = service.tick(args.catalog, args.approvals, args.state / "work",
-                                  args.state / "evidence")
+                                  args.state / "evidence", finish_review=args.once)
             print(json.dumps(result), flush=True)
             state = result["state"]
             scheduler.set_status(state)

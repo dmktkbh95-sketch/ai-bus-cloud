@@ -6,6 +6,7 @@ import os
 import shlex
 import string
 import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import tempfile
@@ -211,3 +212,38 @@ class IndependentServiceTests(unittest.TestCase):
             "repository_ids": [REPOSITORY_ID],
             "permissions": {"contents": "write", "pull_requests": "write"},
         }] * 2)
+
+    def test_review_lookup_failure_defers_review_and_dispatches_disjoint_task(self):
+        first = self.task
+        second = dict(first, id="task-2", paths=["personal-agent/server/second.py"])
+        self.queue.admit([first, second], {"task-1", "task-2"}, set())
+        _, lease = self.queue.claim("author", 10)
+        sha = "a" * 40
+        self.queue.finish("task-1", "author", lease, 11, {
+            "commit_sha": sha, "pr_url": "https://github.com/dmktkbh95-sketch/ai-bus-cloud/pull/81",
+            "branch": "haru/dev-task-1-1", "model": {"model": "code-model"},
+        })
+        def unavailable(_):
+            raise OSError("github unavailable")
+        service = DevelopmentService(self.queue, self.scheduler(), self.root, pr_lookup=unavailable)
+        def dispatch(queue, *_args, allow_unrelated_review, **_kwargs):
+            return queue.claim("author", 100, require_review=True,
+                               allow_unrelated_review=allow_unrelated_review)
+        with patch("haru_dev_service.run_approved_code_task", side_effect=dispatch):
+            self.assertEqual(service.tick(None, None, None, None), ("task-2", 1))
+        self.assertIsNone(self.queue.pending_review(now=100))
+        self.assertEqual(self.queue.pending_review()[0], "task-1")
+        self.assertEqual(self.queue.completed_ids(), set())
+
+    def test_free_rejected_output_can_be_retried_with_a_distinct_dispatch(self):
+        replies = iter(["not json", json.dumps(self.source)])
+        scheduler = LocalScheduler(self.path, ["code-model"], "review-model",
+                                   transport=lambda *_: next(replies))
+        patcher = BudgetedModelPatch(scheduler, None)
+        with self.assertRaisesRegex(ValueError, "model_response_is_not_json"):
+            patcher(self.task, self.source)
+        result = patcher(self.task, self.source, attempt=2)
+        self.assertEqual(result.evidence["call_id"], "haru-code:task-1:lease-2")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT state FROM model_calls ORDER BY rowid").fetchall(),
+                             [("rejected",), ("returned",)])
