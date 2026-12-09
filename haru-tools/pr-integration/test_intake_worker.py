@@ -74,3 +74,22 @@ class WorkerTests(unittest.TestCase):
             queue.admit(stale, {row["id"] for row in stale}, ())
             package(path / "current.zip")
             self.assertEqual(cycle(queue, path, "worker")["status"], "awaiting_review")
+
+    def test_excessive_directory_entries_stop_before_admitting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for index in range(129):
+                (path / f"unrelated-{index}").touch()
+            package(path / "valid.zip")
+            self.assertEqual(cycle(DurableQueue(path / "intake.db"), path, "worker")["status"], "spool_limit")
+
+    def test_deep_json_does_not_stop_worker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            with zipfile.ZipFile(path / "a-invalid.zip", "w") as archive:
+                archive.writestr("MANIFEST.json", '{"features":' + '[' * 2000 + ']' * 2000 + '}')
+                archive.writestr("BACKLOG_MAPPING.json", "{}")
+            package(path / "b-valid.zip")
+            queue = DurableQueue(path / "intake.db")
+            self.assertEqual(cycle(queue, path, "worker")["status"], "invalid_archive")
+            self.assertEqual(cycle(queue, path, "worker")["status"], "awaiting_review")

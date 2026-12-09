@@ -3,6 +3,7 @@ import ast
 import json
 import re
 import zipfile
+from functools import lru_cache
 from pathlib import PurePosixPath
 
 from archive_preflight import inspect_archive
@@ -51,12 +52,21 @@ def audit_package(source):
                 by_feature[feature_id] = path
         evidence = []
         seen = set()
-        parsed = {}
 
         def syntax(path):
-            if path not in parsed:
-                parsed[path] = ast.parse(archive.read(root + path), filename=path)
-            return parsed[path]
+            return ast.parse(archive.read(root + path), filename=path)
+
+        @lru_cache(maxsize=64)
+        def test_evidence(path):
+            nodes = list(ast.walk(syntax(path)))
+            has_test = any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                           and node.name.startswith("test_") for node in nodes)
+            used = {node.id for node in nodes if isinstance(node, ast.Name)}
+            modules = {node.module for node in nodes if isinstance(node, ast.ImportFrom)
+                       and any((alias.asname or alias.name) in used for alias in node.names)}
+            strings = [node.value for node in nodes
+                       if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+            return has_test, modules, strings
 
         for row in mappings:
             feature = row["gem_id"]
@@ -89,21 +99,11 @@ def audit_package(source):
             for test_path in dict.fromkeys(test_paths):
                 if not test_path.startswith("tests/") or root + test_path not in checked:
                     continue
-                tree = syntax(test_path)
-                imports = {alias.asname or alias.name for node in ast.walk(tree)
-                           if isinstance(node, ast.ImportFrom) and node.module == module
-                           for alias in node.names}
-                tests = [node for node in ast.walk(tree)
-                         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                         and node.name.startswith("test_")]
+                has_test, modules, strings = test_evidence(test_path)
                 # Some unittest suites initialize the subject in setUp.
-                source_referenced = (
-                    imports & {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
-                    if python else any(isinstance(node, ast.Constant) and isinstance(node.value, str)
-                                       and PurePosixPath(path).name in node.value
-                                       for node in ast.walk(tree))
-                )
-                if tests and source_referenced:
+                source_referenced = module in modules if python else any(
+                    PurePosixPath(path).name in value for value in strings)
+                if has_test and source_referenced:
                     linked.append(test_path)
             evidence.append({"feature": feature, "path": path, "implemented": implemented,
                              "declared_tests": test_paths, "linked_tests": linked,

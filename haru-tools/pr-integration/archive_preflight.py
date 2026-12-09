@@ -35,7 +35,9 @@ def inspect_archive(path, max_bytes=50_000_000, max_files=2000, *,
                 mode = stat.S_IFMT(entry.external_attr >> 16) if entry.create_system == 3 else 0
                 if mode not in (0, stat.S_IFDIR if directory else stat.S_IFREG):
                     raise ValueError("unsupported archive entry type")
-                if entry.flag_bits & 1 or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                unsupported_flags = 1 | (1 << 5) | (1 << 6)
+                if (entry.flag_bits & unsupported_flags
+                        or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
                     raise ValueError("unsupported archive encoding")
                 if directory and entry.file_size:
                     raise ValueError("directory contains file data")

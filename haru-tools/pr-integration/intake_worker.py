@@ -17,6 +17,7 @@ from feature_inventory import audit_package
 
 MAX_ARCHIVE = 20_000_000
 MAX_SPOOL_FILES = 32
+MAX_DIRECTORY_ENTRIES = 128
 LEASE_SECONDS = 120
 
 
@@ -34,9 +35,12 @@ def read_snapshot(path):
 
 def cycle(queue, spool, worker, max_workers=1):
     candidates = {}
-    paths = sorted(islice(spool.glob("*.zip"), MAX_SPOOL_FILES + 1))
-    if len(paths) > MAX_SPOOL_FILES:
-        return {"status": "spool_limit", "max_files": MAX_SPOOL_FILES}
+    with os.scandir(spool) as entries:
+        names = [entry.name for entry in islice(entries, MAX_DIRECTORY_ENTRIES + 1)]
+    paths = sorted(spool / name for name in names if name.endswith(".zip"))
+    if len(names) > MAX_DIRECTORY_ENTRIES or len(paths) > MAX_SPOOL_FILES:
+        return {"status": "spool_limit", "max_files": MAX_SPOOL_FILES,
+                "max_entries": MAX_DIRECTORY_ENTRIES}
     for path in paths:
         try:
             digest = hashlib.sha256(read_snapshot(path)).hexdigest()
@@ -62,7 +66,8 @@ def cycle(queue, spool, worker, max_workers=1):
         ok = queue.fail(tid, worker, token, int(time.time()), type(error).__name__,
                         retryable=True, max_attempts=2)
         return {"id": tid, "status": "attempt_failed" if ok else "lease_lost"}
-    except (ValueError, KeyError, TypeError, SyntaxError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+    except (ValueError, KeyError, TypeError, SyntaxError, EOFError, RecursionError, NotImplementedError,
+            zipfile.BadZipFile, zlib.error) as error:
         ok = queue.fail(tid, worker, token, int(time.time()), type(error).__name__)
         return {"id": tid, "status": "invalid_archive" if ok else "lease_lost"}
     timestamp = int(time.time())
