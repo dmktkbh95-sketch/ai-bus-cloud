@@ -3,6 +3,8 @@ import datetime as dt
 import hashlib
 import io
 import os
+import shlex
+import string
 import sqlite3
 import subprocess
 import sys
@@ -17,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from budget_ledger import Ledger, LIMITS, periods
 from budgeted_model_patch import BudgetedModelPatch
 from durable_task_queue import DurableQueue
-from haru_dev_service import DevelopmentService, LocalScheduler
+from haru_dev_service import DevelopmentService, LocalScheduler, main
 from haru_dev_github import GitHubInstallation, REPOSITORY_ID
 
 
@@ -41,6 +43,26 @@ class IndependentServiceTests(unittest.TestCase):
 
     def scheduler(self):
         return LocalScheduler(self.path, ["code-model"], "review-model", transport=self.model)
+
+    def test_systemd_start_command_reaches_worker_initialization(self):
+        unit = Path(__file__).resolve().parents[1] / "deploy" / "haru-dev.service"
+        logical_lines = unit.read_text().replace(chr(92) + "\n", " ").splitlines()
+        command = next(line.removeprefix("ExecStart=") for line in logical_lines
+                       if line.startswith("ExecStart="))
+        expanded = string.Template(command).substitute(
+            HARU_AUTHOR_MODEL="author-model", HARU_REVIEW_MODEL="review-model",
+            HARU_GITHUB_APP_ID="123", HARU_GITHUB_INSTALLATION_ID="456",
+        ).replace("%d", "/run/credentials/haru-dev.service")
+        argv = shlex.split(expanded)
+
+        class ReachedInitialization(Exception):
+            pass
+
+        # Stop immediately after parsing, before credential or filesystem access.
+        with (patch.object(sys, "argv", argv[2:]),
+              patch("haru_dev_service.os.umask", side_effect=ReachedInitialization)):
+            with self.assertRaises(ReachedInitialization):
+                main()
 
     def test_local_author_dispatch_survives_restart_without_replay(self):
         result = BudgetedModelPatch(self.scheduler(), None)(self.task, self.source)

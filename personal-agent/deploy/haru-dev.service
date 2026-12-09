@@ -17,7 +17,12 @@ Environment="GIT_AUTHOR_NAME=HARU Development Worker" GIT_AUTHOR_EMAIL=haru-dev@
 Environment="GIT_COMMITTER_NAME=HARU Development Worker" GIT_COMMITTER_EMAIL=haru-dev@users.noreply.github.com
 EnvironmentFile=/etc/haru-dev/worker.env
 LoadCredential=github-app.pem:/etc/haru-dev/github-app.pem
-ExecStart=/usr/bin/python3 -B /var/lib/haru-dev/source/personal-agent/server/haru_dev_service.py +  --repo /var/lib/haru-dev/source --state /var/lib/haru-dev/state +  --catalog /etc/haru-dev/catalog.json --approvals /etc/haru-dev/approvals.json +  --author-model ${HARU_AUTHOR_MODEL} --review-model ${HARU_REVIEW_MODEL} +  --github-app ${HARU_GITHUB_APP_ID} --github-installation ${HARU_GITHUB_INSTALLATION_ID} +  --github-key %d/github-app.pem --budget-db /var/lib/haru-dev/budget/budget-ledger.db
+ExecStart=/usr/bin/python3 -B /var/lib/haru-dev/source/personal-agent/server/haru_dev_service.py \
+  --repo /var/lib/haru-dev/source --state /var/lib/haru-dev/state \
+  --catalog /etc/haru-dev/catalog.json --approvals /etc/haru-dev/approvals.json \
+  --author-model ${HARU_AUTHOR_MODEL} --review-model ${HARU_REVIEW_MODEL} \
+  --github-app ${HARU_GITHUB_APP_ID} --github-installation ${HARU_GITHUB_INSTALLATION_ID} \
+  --github-key %d/github-app.pem --budget-db /var/lib/haru-dev/budget/budget-ledger.db
 Restart=on-failure
 RestartSec=15
 ProtectSystem=strict
