@@ -226,6 +226,8 @@ class CodeRunner:
             evidence.update(status="committed", commit_sha=sha)
             self._evidence(task_id, evidence)
             ensure_lease()
+            if not self.queue.mark_publication_scope(task_id, worker, token, int(self.clock()), branch):
+                raise RuntimeError("publication_scope_not_fenced")
             command(["git", "push", "-u", "origin", branch], cwd=dest)
             evidence["status"] = "pushed"
             self._evidence(task_id, evidence)

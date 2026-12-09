@@ -21,6 +21,7 @@ class DurableQueue:
                                      ("attempts", "INTEGER NOT NULL DEFAULT 0"),
                                      ("retry_after", "INTEGER NOT NULL DEFAULT 0"),
                                      ("review_after", "INTEGER NOT NULL DEFAULT 0"),
+                                     ("publication_ref", "TEXT"),
                                      ("receipt", "TEXT"), ("failure", "TEXT")):
                 if name not in columns:
                     c.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
@@ -79,6 +80,9 @@ class DurableQueue:
             if require_review and not allow_unrelated_review and c.execute("""SELECT 1 FROM tasks
                 WHERE state IN ('leased', 'awaiting_review', 'review_required') LIMIT 1""").fetchone():
                 return None
+            if require_review and allow_unrelated_review and c.execute("""SELECT 1 FROM tasks
+                WHERE state='review_required' AND receipt IS NULL AND publication_ref IS NULL LIMIT 1""").fetchone():
+                return None
             active = c.execute("SELECT paths FROM tasks WHERE state='leased'").fetchall()
             # A separate review lane does not create a second author slot.
             author_capacity = 1 if require_review and allow_unrelated_review else max_workers
@@ -110,7 +114,8 @@ class DurableQueue:
             if not row:
                 return None
             tid, token = row
-            c.execute("UPDATE tasks SET state='leased',token=?,worker=?,expires=?,attempts=attempts+1 WHERE id=?",
+            c.execute("""UPDATE tasks SET state='leased',token=?,worker=?,expires=?,attempts=attempts+1,
+                         publication_ref=NULL WHERE id=?""",
                       (token+1,worker,now+ttl,tid))
             c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'claimed',?)",
                       (tid, json.dumps({"worker":worker,"token":token+1})))
@@ -144,6 +149,15 @@ class DurableQueue:
             return c.execute("""UPDATE tasks SET expires=? WHERE id=? AND state='leased'
                 AND worker=? AND token=? AND expires>?""",
                 (now+ttl,tid,worker,token,now)).rowcount == 1
+
+    def mark_publication_scope(self, tid, worker, token, now, branch):
+        """Persist the fenced Draft branch before a possibly ambiguous GitHub write."""
+        if branch != f"haru/dev-{tid.lower()}-{token}":
+            raise ValueError("publication_scope_mismatch")
+        with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
+            return c.execute("""UPDATE tasks SET publication_ref=? WHERE id=? AND state='leased'
+                AND worker=? AND token=? AND expires>? AND paths!='[]'""",
+                (branch, tid, worker, token, now)).rowcount == 1
 
     def finish(self, tid, worker, token, now, receipt=None):
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:

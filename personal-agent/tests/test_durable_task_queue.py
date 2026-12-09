@@ -180,3 +180,24 @@ class DurableQueueTests(unittest.TestCase):
             self.assertIsNone(q.claim("duplicate-process", 101, **options))
             q.finish("a", "author", 1, 102, {"task": "a"})
             self.assertEqual(q.claim("author", 103, **options), ("b", 1))
+
+    def test_unknown_effect_without_verified_scope_remains_a_global_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(Path(d) / "queue.db")
+            tasks = [{"id": name, "state": "candidate", "paths": [name + ".py"]} for name in ("a", "b")]
+            q.admit(tasks, {"a", "b"}, set())
+            options = {"require_review": True, "allow_unrelated_review": True}
+            self.assertEqual(q.claim("author", 100, ttl=2, **options), ("a", 1))
+            self.assertIsNone(q.claim("author", 102, **options))
+
+    def test_unknown_effect_with_fenced_branch_holds_only_its_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(Path(d) / "queue.db")
+            tasks = [{"id": name, "state": "candidate", "paths": [path]}
+                     for name, path in (("a", "a.py"), ("overlap", "a.py"), ("b", "b.py"))]
+            q.admit(tasks, {"a", "overlap", "b"}, set())
+            options = {"require_review": True, "allow_unrelated_review": True}
+            self.assertEqual(q.claim("author", 100, ttl=5, **options), ("a", 1))
+            self.assertFalse(q.mark_publication_scope("a", "other", 1, 101, "haru/dev-a-1"))
+            self.assertTrue(q.mark_publication_scope("a", "author", 1, 101, "haru/dev-a-1"))
+            self.assertEqual(q.claim("author", 105, **options), ("b", 1))
