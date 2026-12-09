@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 
 API = "https://api.github.com"
+REQUIRED_WORKFLOWS = ("AI-BUS offline CI", "HARU integration regression")
 
 
 def graph(prs):
@@ -48,6 +49,24 @@ def overlaps(files_by_pr, edges):
     return changed
 
 
+def latest_workflow_success(runs):
+    """Only a uniquely identifiable latest run/attempt may satisfy CI."""
+    if not runs:
+        return False
+    order_keys = ("workflow_id", "run_number", "run_attempt")
+    if any(type(run.get(key)) is not int or run[key] < 1
+           for run in runs for key in order_keys):
+        return False
+    if len({run["workflow_id"] for run in runs}) != 1:
+        return False
+    order = [(run["run_number"], run["run_attempt"]) for run in runs]
+    latest = max(order)
+    if order.count(latest) != 1:
+        return False
+    run = runs[order.index(latest)]
+    return run.get("status") == "completed" and run.get("conclusion") == "success"
+
+
 def blockers(pr, head_sha, workflows, threads, reviews, required_workflows):
     """Fail closed on unknown mergeability, missing exact SHA CI and reviews."""
     problems = []
@@ -59,11 +78,12 @@ def blockers(pr, head_sha, workflows, threads, reviews, required_workflows):
         problems.append("mergeability_not_verified")
     if pr.get("state") != "open":
         problems.append("not_open")
+    if not required_workflows:
+        problems.append("required_workflows_missing")
     for name in required_workflows:
         matching = [w for w in workflows if w.get("name") == name
                     and w.get("head_sha") == head_sha]
-        if not any(w.get("status") == "completed" and
-                   w.get("conclusion") == "success" for w in matching):
+        if not latest_workflow_success(matching):
             problems.append("workflow_not_green:" + name)
     if any(not t.get("isResolved") for t in threads):
         problems.append("unresolved_review_thread")
@@ -182,7 +202,7 @@ def main(argv=None):
         runs = api.pages(base + "/actions/runs?head_sha=" + args.expected_head, "workflow_runs")
         threads, reviews = api.review_state(args.pr)
         problems = blockers(pr, args.expected_head, runs, threads, reviews,
-                            args.required_workflow)
+                            (*REQUIRED_WORKFLOWS, *args.required_workflow))
         graph_result = graph(prs)
         files = {p["number"]: api.changed_files(p["number"]) for p in prs}
         conflicts = overlaps(files, graph_result["edges"])
