@@ -67,10 +67,33 @@ def blockers(pr, head_sha, workflows, threads, reviews, required_workflows):
             problems.append("workflow_not_green:" + name)
     if any(not t.get("isResolved") for t in threads):
         problems.append("unresolved_review_thread")
-    if not any(r.get("state") in ("APPROVED", "COMMENTED") and
-               r.get("author", {}).get("login") != pr.get("user", {}).get("login") and
-               r.get("commit", {}).get("oid") == head_sha for r in reviews):
+    def identity(actor):
+        login = (actor or {}).get("login")
+        return login.strip().casefold() if isinstance(login, str) else ""
+
+    author = identity(pr.get("user"))
+    exact_approvals = {}
+    for review in reviews:
+        reviewer = identity(review.get("author"))
+        if (author and reviewer and reviewer != author and review.get("state") == "APPROVED"
+                and (review.get("commit") or {}).get("oid") == head_sha):
+            submitted = review.get("submittedAt")
+            if isinstance(submitted, str) and submitted:
+                exact_approvals[reviewer] = max(exact_approvals.get(reviewer, ""), submitted)
+            else:
+                exact_approvals.setdefault(reviewer, "")
+    if not exact_approvals:
         problems.append("independent_review_missing_at_head")
+    for review in reviews:
+        if review.get("state") != "CHANGES_REQUESTED":
+            continue
+        reviewer = identity(review.get("author"))
+        after = exact_approvals.get(reviewer)
+        before = review.get("submittedAt")
+        # Do not infer that a different reviewer or an equal/unknown time cleared a request.
+        if not after or not isinstance(before, str) or not before or after <= before:
+            problems.append("independent_changes_requested")
+            break
     return sorted(set(problems))
 
 
@@ -120,7 +143,7 @@ class GitHub:
           repository(owner:$owner,name:$repo){pullRequest(number:$number){
             reviewThreads(first:100,after:$after){nodes{isResolved isOutdated}
               pageInfo{hasNextPage endCursor}}
-            reviews(first:100){nodes{state author{login} commit{oid}}
+            reviews(first:100){nodes{state submittedAt author{login} commit{oid}}
               pageInfo{hasNextPage}}
           }}}
         """

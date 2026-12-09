@@ -33,7 +33,7 @@ class PreflightTest(unittest.TestCase):
         item = pr(35, "staging", sha="abc")
         runs = [{"name": "HARU integration regression", "head_sha": "abc",
                  "status": "completed", "conclusion": "success"}]
-        reviews = [{"state": "COMMENTED", "author": {"login": "reviewer"},
+        reviews = [{"state": "APPROVED", "author": {"login": "reviewer"},
                     "commit": {"oid": "abc"}}]
         self.assertEqual(preflight.blockers(item, "abc", runs, [], reviews,
                                              ["HARU integration regression"]), [])
@@ -59,6 +59,44 @@ class PreflightTest(unittest.TestCase):
                                       [], [{"state": "APPROVED", "author": {"login": "reviewer"},
                                             "commit": {"oid": "old"}}], ["ci"])
         self.assertEqual(problems, ["independent_review_missing_at_head", "workflow_not_green:ci"])
+
+    def test_informal_review_is_not_approval(self):
+        item = pr(55, "staging", sha="new")
+        reviews = [{"state": "COMMENTED", "author": {"login": "reviewer"},
+                    "commit": {"oid": "new"}}]
+        self.assertIn("independent_review_missing_at_head",
+                      preflight.blockers(item, "new", [], [], reviews, []))
+
+    def test_missing_or_self_reviewer_does_not_count(self):
+        item = pr(55, "staging", sha="new")
+        for author in ({}, None, {"login": ""}, {"login": "author"}):
+            with self.subTest(author=author):
+                reviews = [{"state": "APPROVED", "author": author,
+                            "commit": {"oid": "new"}}]
+                self.assertIn("independent_review_missing_at_head",
+                              preflight.blockers(item, "new", [], [], reviews, []))
+
+    def test_active_change_request_blocks_even_with_an_approval(self):
+        item = pr(55, "staging", sha="new")
+        reviews = [{"state": "APPROVED", "author": {"login": "reviewer"},
+                    "commit": {"oid": "new"}},
+                   {"state": "CHANGES_REQUESTED", "author": {"login": "other"},
+                    "commit": {"oid": "old"}}]
+        self.assertIn("independent_changes_requested",
+                      preflight.blockers(item, "new", [], [], reviews, []))
+        reviews[1]["state"] = "DISMISSED"
+        self.assertEqual(preflight.blockers(item, "new", [], [], reviews, []), [])
+
+    def test_newer_approval_supersedes_the_same_reviewers_change_request(self):
+        item = pr(55, "staging", sha="new")
+        reviews = [{"state": "APPROVED", "author": {"login": "reviewer"},
+                    "commit": {"oid": "new"}, "submittedAt": "2026-12-09T00:30:10Z"},
+                   {"state": "CHANGES_REQUESTED", "author": {"login": "reviewer"},
+                    "commit": {"oid": "old"}, "submittedAt": "2026-12-09T00:30:00Z"}]
+        self.assertEqual(preflight.blockers(item, "new", [], [], reviews, []), [])
+        reviews[1]["submittedAt"] = reviews[0]["submittedAt"]
+        self.assertIn("independent_changes_requested",
+                      preflight.blockers(item, "new", [], [], reviews, []))
 
     def test_outdated_but_unresolved_thread_still_blocks(self):
         item = pr(35, "staging", sha="new")
