@@ -18,6 +18,7 @@ from autonomous_code_runner import COMMIT_SHA, REPO, command
 from budget_ledger import BudgetError, Ledger
 from budgeted_model_patch import ModelOutput, ModelRoute
 from durable_task_queue import DurableQueue
+from haru_tick_backoff import TickBackoff
 from haru_dev_github import GitHubInstallation
 
 
@@ -252,14 +253,17 @@ def main():
     if not args.once:
         from haru_dev_dashboard import serve_dashboard
         serve_dashboard(service.snapshot, args.dashboard_port)
+    backoff = TickBackoff()
     while True:
+        state = "blocked"
         try:
             scheduler.set_status("running")
             github.authenticate()
             result = service.tick(args.catalog, args.approvals, args.state / "work",
                                   args.state / "evidence")
             print(json.dumps(result), flush=True)
-            scheduler.set_status(result["state"])
+            state = result["state"]
+            scheduler.set_status(state)
         except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
             queue.record_event("haru-dev", "service_error", {"error_type": type(exc).__name__})
             scheduler.set_status("blocked")
@@ -268,7 +272,7 @@ def main():
                 return 1
         if args.once:
             return 0
-        time.sleep(30)
+        time.sleep(backoff.delay(state))
 
 
 if __name__ == "__main__":
