@@ -1,0 +1,187 @@
+"""Read-only HARU pull request dependency and merge preflight.
+
+Reports blockers; it never edits branches, reviews, or pull requests. GitHub
+authentication is read from GH_TOKEN and is never printed. A green result is
+only a mechanical preflight; a human must inspect the security review and
+deployment conditions independently.
+"""
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = "https://api.github.com"
+
+
+def graph(prs):
+    """Return immediate parent PR edges and roots for one repository."""
+    heads = {p["head"]["ref"]: p["number"] for p in prs
+             if p["head"]["repo"]["full_name"] == p["base"]["repo"]["full_name"]}
+    edges = sorted((heads[p["base"]["ref"]], p["number"]) for p in prs
+                   if p["base"]["ref"] in heads and heads[p["base"]["ref"]] != p["number"])
+    roots = sorted((p["number"], p["base"]["ref"]) for p in prs
+                   if p["base"]["ref"] not in heads)
+    return {"edges": edges, "roots": roots}
+
+
+def overlaps(files_by_pr, edges):
+    """File overlaps between independent PRs; ancestry is not a conflict."""
+    descendants = set(edges)
+    for _ in range(len(files_by_pr)):
+        expanded = descendants | {(a, c) for a, b in descendants for d, c in descendants if b == d}
+        if expanded == descendants:
+            break
+        descendants = expanded
+    changed = []
+    numbers = sorted(files_by_pr)
+    for i, left in enumerate(numbers):
+        for right in numbers[i + 1:]:
+            if (left, right) in descendants or (right, left) in descendants:
+                continue
+            shared = sorted(set(files_by_pr[left]) & set(files_by_pr[right]))
+            if shared:
+                changed.append({"prs": [left, right], "files": shared})
+    return changed
+
+
+def blockers(pr, head_sha, workflows, threads, reviews, required_workflows):
+    """Fail closed on unknown mergeability, missing exact SHA CI and reviews."""
+    problems = []
+    if pr["head"]["sha"] != head_sha:
+        problems.append("head_changed")
+    if pr.get("draft"):
+        problems.append("draft")
+    if pr.get("mergeable") is not True:
+        problems.append("mergeability_not_verified")
+    if pr.get("state") != "open":
+        problems.append("not_open")
+    for name in required_workflows:
+        matching = [w for w in workflows if w.get("name") == name
+                    and w.get("head_sha") == head_sha]
+        if not any(w.get("status") == "completed" and
+                   w.get("conclusion") == "success" for w in matching):
+            problems.append("workflow_not_green:" + name)
+    if any(not t.get("isResolved") for t in threads):
+        problems.append("unresolved_review_thread")
+    if not any(r.get("state") in ("APPROVED", "COMMENTED") and
+               r.get("author", {}).get("login") != pr.get("user", {}).get("login") and
+               r.get("commit", {}).get("oid") == head_sha for r in reviews):
+        problems.append("independent_review_missing_at_head")
+    return sorted(set(problems))
+
+
+class GitHub:
+    def __init__(self, token, repo):
+        if not token or not repo or "/" not in repo:
+            raise ValueError("GH_TOKEN and owner/repository are required")
+        self.token, self.repo = token, repo
+
+    def get(self, route):
+        if not route.startswith("/") or route.startswith("//"):
+            raise ValueError("GitHub API path required")
+        req = urllib.request.Request(API + route, headers={
+            "Authorization": "Bearer " + self.token,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        })
+        with urllib.request.urlopen(req, timeout=15) as response:
+            return json.load(response)
+
+    def post_graphql(self, query, variables):
+        req = urllib.request.Request(API + "/graphql", data=json.dumps({
+            "query": query, "variables": variables}).encode(), headers={
+            "Authorization": "Bearer " + self.token,
+            "Content-Type": "application/json",
+        })
+        with urllib.request.urlopen(req, timeout=15) as response:
+            result = json.load(response)
+        if result.get("errors"):
+            raise ValueError("GraphQL review read failed")
+        return result["data"]["repository"]["pullRequest"]
+
+    def pages(self, route, key=None):
+        items = []
+        for page in range(1, 21):
+            joiner = "&" if "?" in route else "?"
+            response = self.get(route + joiner + "per_page=100&page=" + str(page))
+            batch = response[key] if key else response
+            items.extend(batch)
+            if len(batch) < 100:
+                return items
+        raise ValueError("Pagination exceeded 2000 items; incomplete result refused")
+
+    def review_state(self, number):
+        owner, repo = self.repo.split("/", 1)
+        query = """query($owner:String!,$repo:String!,$number:Int!,$after:String){
+          repository(owner:$owner,name:$repo){pullRequest(number:$number){
+            reviewThreads(first:100,after:$after){nodes{isResolved isOutdated}
+              pageInfo{hasNextPage endCursor}}
+            reviews(first:100){nodes{state author{login} commit{oid}}
+              pageInfo{hasNextPage}}
+          }}}
+        """
+        threads, reviews, cursor = [], [], None
+        for _ in range(20):
+            item = self.post_graphql(query, {"owner": owner, "repo": repo,
+                                             "number": number, "after": cursor})
+            t = item["reviewThreads"]
+            threads.extend(t["nodes"])
+            reviews = item["reviews"]["nodes"]
+            if item["reviews"]["pageInfo"]["hasNextPage"]:
+                raise ValueError("More than 100 reviews; incomplete result refused")
+            if not t["pageInfo"]["hasNextPage"]:
+                return threads, reviews
+            cursor = t["pageInfo"]["endCursor"]
+        raise ValueError("More than 2000 review threads; incomplete result refused")
+
+    def changed_files(self, number):
+        return [item["filename"] for item in self.pages(
+            "/repos/" + self.repo + "/pulls/" + str(number) + "/files")]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", default="dmktkbh95-sketch/ai-bus-cloud")
+    parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--expected-head", required=True, help="Exact reviewed SHA")
+    parser.add_argument("--expected-base", help="Optional SHA of the reviewed base")
+    parser.add_argument("--required-workflow", action="append", default=[])
+    args = parser.parse_args(argv)
+    try:
+        api = GitHub(os.environ.get("GH_TOKEN"), args.repo)
+        base = "/repos/" + urllib.parse.quote(args.repo, safe="/")
+        prs = api.pages(base + "/pulls?state=open")
+        pr = api.get(base + "/pulls/" + str(args.pr))
+        runs = api.pages(base + "/actions/runs?head_sha=" + args.expected_head, "workflow_runs")
+        threads, reviews = api.review_state(args.pr)
+        problems = blockers(pr, args.expected_head, runs, threads, reviews,
+                            args.required_workflow)
+        graph_result = graph(prs)
+        files = {p["number"]: api.changed_files(p["number"]) for p in prs}
+        conflicts = overlaps(files, graph_result["edges"])
+        final_pr = api.get(base + "/pulls/" + str(args.pr))
+        if final_pr["head"]["sha"] != args.expected_head:
+            problems.append("head_changed_during_preflight")
+        if args.expected_base and final_pr["base"]["sha"] != args.expected_base:
+            problems.append("base_changed_during_preflight")
+        result = {"repo": args.repo, "pr": args.pr, "head": pr["head"]["sha"],
+                  "open_count": len(prs), "draft_count": sum(bool(p["draft"]) for p in prs),
+                  "dependency_graph": graph_result,
+                  "file_overlaps": [{"prs": c["prs"], "file_count": len(c["files"]),
+                                     "first_files": c["files"][:12]} for c in conflicts],
+                  "blockers": problems,
+                  "mechanical_preflight": "blocked" if problems else "passed"}
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        return 2 if problems else 0
+    except (ValueError, KeyError, TypeError, urllib.error.URLError) as error:
+        print(json.dumps({"mechanical_preflight": "unknown", "error_type":
+                          type(error).__name__}, sort_keys=True))
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())
