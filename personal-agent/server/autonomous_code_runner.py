@@ -228,7 +228,9 @@ class CodeRunner:
             ensure_lease()
             if not self.queue.mark_publication_scope(task_id, worker, token, int(self.clock()), branch):
                 raise RuntimeError("publication_scope_not_fenced")
-            command(["git", "push", "-u", "origin", branch], cwd=dest)
+            ref = f"refs/heads/{branch}"
+            command(["git", "push", "--no-follow-tags", "--recurse-submodules=no",
+                     "-u", "origin", f"{ref}:{ref}"], cwd=dest)
             evidence["status"] = "pushed"
             self._evidence(task_id, evidence)
             ensure_lease()

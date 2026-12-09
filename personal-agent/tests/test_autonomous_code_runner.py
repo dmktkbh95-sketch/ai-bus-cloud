@@ -141,6 +141,10 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(receipt["model"]["response_id"], "fixture")
         self.assertEqual(receipt["pr_number"], 99)
         self.assertEqual(receipt["tests"][0]["tests_run"], 1)
+        push_command = next(args for args in calls if args[:2] == ["git", "push"])
+        ref = "refs/heads/" + receipt["branch"]
+        self.assertEqual(push_command, ["git", "push", "--no-follow-tags", "--recurse-submodules=no",
+                                        "-u", "origin", f"{ref}:{ref}"])
         draft_command = next(args for args in calls if args[:3] == ["gh", "pr", "create"])
         self.assertEqual(draft_command[draft_command.index("--base") + 1], "haru/backlog-300")
 
