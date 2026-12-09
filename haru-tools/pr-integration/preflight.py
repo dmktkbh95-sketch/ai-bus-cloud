@@ -73,6 +73,7 @@ def candidate_workflow(run, pr, head_sha):
             and any(item.get("number") == pr["number"]
                     and (item.get("head") or {}).get("sha") == head_sha
                     and (item.get("base") or {}).get("sha") == pr["base"]["sha"]
+                    and (item.get("base") or {}).get("ref") == pr["base"]["ref"]
                     for item in run.get("pull_requests") or ()))
 
 
@@ -113,11 +114,11 @@ def blockers(pr, head_sha, workflows, threads, reviews, required_workflows, *, t
         return login.strip().casefold() if isinstance(login, str) else ""
 
     author = identity(pr.get("user"))
-    trusted = {login.strip().casefold() for login in trusted_reviewers}
+    trusted = {login.strip().casefold() for login in trusted_reviewers if login.strip()}
     exact_approvals = {}
     for review in reviews:
         reviewer = identity(review.get("author"))
-        if (author and reviewer in trusted and reviewer != author and review.get("state") == "APPROVED"
+        if (author and reviewer and reviewer in trusted and reviewer != author and review.get("state") == "APPROVED"
                 and (review.get("commit") or {}).get("oid") == head_sha):
             submitted = review.get("submittedAt")
             if isinstance(submitted, str) and submitted:
@@ -218,6 +219,8 @@ def main(argv=None):
                         help="GitHub login from operator-approved reviewer policy")
     parser.add_argument("--required-workflow", action="append", default=[])
     args = parser.parse_args(argv)
+    if any(not login.strip() for login in args.trusted_reviewer):
+        parser.error("trusted reviewer logins must not be blank")
     try:
         api = GitHub(os.environ.get("GH_TOKEN"), args.repo)
         base = "/repos/" + urllib.parse.quote(args.repo, safe="/")

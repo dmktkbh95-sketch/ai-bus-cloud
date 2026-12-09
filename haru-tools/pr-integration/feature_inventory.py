@@ -10,6 +10,12 @@ from archive_preflight import inspect_archive
 FEATURE_ID = re.compile(r"GEM-(?:0[1-9]|[1-9][0-9]|1[0-7][0-9]|180)\Z")
 
 
+def object_rows(rows):
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError("manifest or mapping must contain a list of objects")
+    return rows
+
+
 def audit_package(source):
     checked = {row["path"]: row for row in inspect_archive(source)}
     manifests = [p for p in checked if p.count("/") <= 1 and p.endswith("/MANIFEST.json")]
@@ -23,10 +29,11 @@ def audit_package(source):
 
     with zipfile.ZipFile(source) as archive:
         manifest = json.loads(archive.read(root + "MANIFEST.json"))
-        mappings = json.loads(archive.read(root + "BACKLOG_MAPPING.json"))["mappings"]
-        declarations = manifest.get("features")
-        if declarations is None:
-            declarations = manifest["files"]
+        mapping = json.loads(archive.read(root + "BACKLOG_MAPPING.json"))
+        if not isinstance(manifest, dict) or not isinstance(mapping, dict):
+            raise ValueError("manifest and mapping must be objects")
+        mappings = object_rows(mapping["mappings"])
+        declarations = object_rows(manifest["features"] if "features" in manifest else manifest["files"])
         declared_files = {}
         by_feature = {}
         for row in declarations:
@@ -74,9 +81,12 @@ def audit_package(source):
                 [declaration["test_file"]] if declaration.get("test_file") else
                 ["tests/unit/test_" + row["team"] + ".py"]
             )
+            if (not isinstance(test_paths, list) or len(test_paths) > 16
+                    or any(not isinstance(p, str) for p in test_paths)):
+                raise ValueError("test paths must be a list of strings")
             module = path[:-3].replace("/", ".")
             linked = []
-            for test_path in test_paths:
+            for test_path in dict.fromkeys(test_paths):
                 if not test_path.startswith("tests/") or root + test_path not in checked:
                     continue
                 tree = syntax(test_path)

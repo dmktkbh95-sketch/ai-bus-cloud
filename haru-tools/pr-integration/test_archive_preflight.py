@@ -70,3 +70,8 @@ class ArchiveTests(unittest.TestCase):
     def test_python_must_compile_even_with_uppercase_extension(self):
         with self.assertRaises(SyntaxError):
             inspect_archive(self.archive([("module.PY", "return 1")]))
+
+    def test_excessive_path_depth_and_length_are_rejected(self):
+        for path in ("a/" * 40 + "test.txt", "x" * 600):
+            with self.subTest(path_length=len(path)), self.assertRaisesRegex(ValueError, "unsafe"):
+                inspect_archive(self.archive([(path, "data")]))

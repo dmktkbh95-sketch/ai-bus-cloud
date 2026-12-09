@@ -54,3 +54,23 @@ class WorkerTests(unittest.TestCase):
             queue = DurableQueue(path / "intake.db")
             self.assertEqual(cycle(queue, path, "first")["status"], "invalid_archive")
             self.assertEqual(cycle(queue, path, "second"), {"admitted": 0, "status": "idle"})
+
+    def test_malformed_manifest_does_not_interrupt_next_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            with zipfile.ZipFile(path / "a-invalid.zip", "w") as archive:
+                archive.writestr("MANIFEST.json", "[]")
+                archive.writestr("BACKLOG_MAPPING.json", "{}")
+            package(path / "b-valid.zip")
+            queue = DurableQueue(path / "intake.db")
+            self.assertEqual(cycle(queue, path, "worker")["status"], "invalid_archive")
+            self.assertEqual(cycle(queue, path, "worker")["status"], "awaiting_review")
+
+    def test_withdrawn_archives_do_not_fill_current_spool_capacity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            queue = DurableQueue(path / "intake.db")
+            stale = [{"id": f"zip:withdrawn-{i}", "status": "candidate"} for i in range(32)]
+            queue.admit(stale, {row["id"] for row in stale}, ())
+            package(path / "current.zip")
+            self.assertEqual(cycle(queue, path, "worker")["status"], "awaiting_review")

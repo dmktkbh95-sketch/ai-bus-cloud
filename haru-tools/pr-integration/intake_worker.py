@@ -2,18 +2,21 @@
 import argparse
 import hashlib
 import io
+from itertools import islice
 import json
 import os
 import stat
 import time
 import uuid
 import zipfile
+import zlib
 from pathlib import Path
 
 from durable_task_queue import DurableQueue
 from feature_inventory import audit_package
 
 MAX_ARCHIVE = 20_000_000
+MAX_SPOOL_FILES = 32
 LEASE_SECONDS = 120
 
 
@@ -31,7 +34,10 @@ def read_snapshot(path):
 
 def cycle(queue, spool, worker, max_workers=1):
     candidates = {}
-    for path in sorted(spool.glob("*.zip")):
+    paths = sorted(islice(spool.glob("*.zip"), MAX_SPOOL_FILES + 1))
+    if len(paths) > MAX_SPOOL_FILES:
+        return {"status": "spool_limit", "max_files": MAX_SPOOL_FILES}
+    for path in paths:
         try:
             digest = hashlib.sha256(read_snapshot(path)).hexdigest()
         except (ValueError, OSError):
@@ -39,7 +45,7 @@ def cycle(queue, spool, worker, max_workers=1):
         candidates.setdefault("zip:" + digest, path)
     tasks = [{"id": tid, "status": "candidate", "paths": [tid]}
              for tid in candidates]
-    added = queue.admit(tasks, candidates, (), limit=200)
+    added = queue.admit(tasks, candidates, (), limit=MAX_SPOOL_FILES, count_only_approved=True)
     lease = queue.claim(worker, int(time.time()), ttl=LEASE_SECONDS,
                         max_workers=max_workers, approved_tasks=tasks)
     if lease is None:
@@ -56,7 +62,7 @@ def cycle(queue, spool, worker, max_workers=1):
         ok = queue.fail(tid, worker, token, int(time.time()), type(error).__name__,
                         retryable=True, max_attempts=2)
         return {"id": tid, "status": "attempt_failed" if ok else "lease_lost"}
-    except (ValueError, KeyError, TypeError, SyntaxError, zipfile.BadZipFile) as error:
+    except (ValueError, KeyError, TypeError, SyntaxError, EOFError, zipfile.BadZipFile, zlib.error) as error:
         ok = queue.fail(tid, worker, token, int(time.time()), type(error).__name__)
         return {"id": tid, "status": "invalid_archive" if ok else "lease_lost"}
     timestamp = int(time.time())

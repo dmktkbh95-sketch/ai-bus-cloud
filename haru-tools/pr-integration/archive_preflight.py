@@ -28,7 +28,8 @@ def inspect_archive(path, max_bytes=50_000_000, max_files=2000, *,
                 name = entry.orig_filename
                 directory = entry.is_dir()
                 parts = name.removesuffix("/").split("/")
-                if (entry.filename != name or any(ord(c) < 32 or c in '\\:<>"|?*' for c in name)
+                if (len(parts) > 32 or len(name.encode("utf-8")) > 512
+                        or entry.filename != name or any(ord(c) < 32 or c in '\\:<>"|?*' for c in name)
                         or any(not p or p in (".", "..") or p.endswith((".", " ")) for p in parts)):
                     raise ValueError("unsafe archive path")
                 mode = stat.S_IFMT(entry.external_attr >> 16) if entry.create_system == 3 else 0

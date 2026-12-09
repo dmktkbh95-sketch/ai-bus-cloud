@@ -25,11 +25,15 @@ class DurableQueue:
             c.execute("""CREATE TABLE IF NOT EXISTS events(
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
                 kind TEXT NOT NULL, detail TEXT NOT NULL)""")
-    def admit(self, tasks, approved_ids, completed_ids, limit=50):
+    def admit(self, tasks, approved_ids, completed_ids, limit=50, *, count_only_approved=False):
         approved, completed = set(approved_ids), set(completed_ids)
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
-            ready = c.execute("SELECT count(*) FROM tasks WHERE state='ready'").fetchone()[0]
+            if count_only_approved:
+                ready = sum(c.execute("SELECT 1 FROM tasks WHERE state='ready' AND id=?", (tid,)).fetchone()
+                            is not None for tid in approved)
+            else:
+                ready = c.execute("SELECT count(*) FROM tasks WHERE state='ready'").fetchone()[0]
             added = []
             for task in tasks:
                 tid = task["id"]

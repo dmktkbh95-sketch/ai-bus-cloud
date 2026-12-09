@@ -10,9 +10,9 @@ preflight = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(preflight)
 
 
-def run_context(number, head_sha):
+def run_context(number, head_sha, base="main"):
     return {"event": "pull_request", "pull_requests": [
-        {"number": number, "head": {"sha": head_sha}, "base": {"sha": "base-sha"}}]}
+        {"number": number, "head": {"sha": head_sha}, "base": {"sha": "base-sha", "ref": base}}]}
 
 
 def pr(number, head, base="main", sha="sha", draft=False):
@@ -133,13 +133,14 @@ class PreflightTest(unittest.TestCase):
 
     def test_success_on_push_or_another_pr_cannot_mask_failed_pr_ci(self):
         item = pr(55, "candidate", "haru/staging", sha="new")
-        failed = {**run_context(55, "new"), "name": "ci", "head_sha": "new",
+        failed = {**run_context(55, "new", "haru/staging"), "name": "ci", "head_sha": "new",
                   "workflow_id": 11, "run_number": 7, "run_attempt": 1,
                   "status": "completed", "conclusion": "failure"}
         push = dict(failed, event="push", run_number=8, conclusion="success")
         other_pr = dict(failed, **run_context(56, "new"), run_number=9, conclusion="success")
+        old_base = dict(failed, **run_context(55, "new", "main"), run_number=10, conclusion="success")
         self.assertIn("workflow_not_green:ci",
-                      preflight.blockers(item, "new", [failed, push, other_pr], [], [], ["ci"]))
+                      preflight.blockers(item, "new", [failed, push, other_pr, old_base], [], [], ["ci"]))
         item["base"]["sha"] = "new-base"
         self.assertIn("workflow_not_green:ci",
                       preflight.blockers(item, "new", [dict(failed, conclusion="success")],
@@ -151,6 +152,12 @@ class PreflightTest(unittest.TestCase):
                     "commit": {"oid": "new"}}]
         self.assertIn("independent_review_missing_at_head",
                       preflight.blockers(item, "new", [], [], reviews, [], trusted_reviewers=["reviewer"]))
+
+    def test_blank_reviewer_policy_cannot_approve_deleted_author(self):
+        item = pr(55, "candidate", "haru/staging", sha="new")
+        reviews = [{"state": "APPROVED", "author": None, "commit": {"oid": "new"}}]
+        self.assertIn("independent_review_missing_at_head",
+                      preflight.blockers(item, "new", [], [], reviews, [], trusted_reviewers=["  "]))
 
     def test_fresh_snapshot_rechecks_state_and_target(self):
         item = pr(55, "candidate", "haru/staging", sha="new")
