@@ -1,0 +1,56 @@
+import hashlib
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from durable_task_queue import DurableQueue
+from intake_worker import cycle
+
+
+def package(path, *, mapped="src/a.py"):
+    source = b"def calculate():\n    return 1\n"
+    test = b"from src.a import calculate\ndef test_result():\n    assert calculate() == 1\n"
+    feature = {"feature_id": "GEM-81", "source_path": "src/a.py",
+               "file_size": len(source), "sha256": hashlib.sha256(source).hexdigest(),
+               "test_paths": ["tests/test_a.py"]}
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("MANIFEST.json", json.dumps({"features": [feature]}))
+        archive.writestr("BACKLOG_MAPPING.json", json.dumps(
+            {"mappings": [{"gem_id": "GEM-81", "source_path": mapped}]}))
+        archive.writestr("src/a.py", source)
+        archive.writestr("tests/test_a.py", test)
+
+
+class WorkerTests(unittest.TestCase):
+    def test_receipt_survives_restart_and_duplicate_bytes_are_not_reprocessed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            package(path / "candidate.zip")
+            (path / "copy.zip").write_bytes((path / "candidate.zip").read_bytes())
+            db = path / "intake.db"
+            self.assertEqual(cycle(DurableQueue(db), path, "first")["status"], "awaiting_review")
+            queue = DurableQueue(db)
+            tid, receipt = queue.pending_review()
+            self.assertEqual(tid, "zip:" + receipt["archive_sha256"])
+            self.assertEqual(receipt["report"]["features"][0]["linked_tests"], ["tests/test_a.py"])
+            self.assertEqual(cycle(queue, path, "restarted")["status"], "idle")
+
+    def test_mismapped_source_is_reported_in_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            package(path / "candidate.zip", mapped="src/missing.py")
+            queue = DurableQueue(path / "intake.db")
+            cycle(queue, path, "first")
+            _, receipt = queue.pending_review()
+            self.assertEqual(receipt["report"]["features"][0]["blocker"], "source_mapping_not_verified")
+
+    def test_invalid_zip_is_not_retried_and_symlink_is_not_admitted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "broken.zip").write_bytes(b"invalid")
+            (path / "link.zip").symlink_to(path / "broken.zip")
+            queue = DurableQueue(path / "intake.db")
+            self.assertEqual(cycle(queue, path, "first")["status"], "invalid_archive")
+            self.assertEqual(cycle(queue, path, "second"), {"admitted": 0, "status": "idle"})

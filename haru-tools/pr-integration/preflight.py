@@ -2,7 +2,7 @@
 
 Reports blockers; it never edits branches, reviews, or pull requests. GitHub
 authentication is read from GH_TOKEN and is never printed. A green result is
-only a mechanical preflight; a human must inspect the security review and
+only a mechanical preflight; an independent reviewer must inspect security and
 deployment conditions independently.
 """
 
@@ -67,7 +67,28 @@ def latest_workflow_success(runs):
     return run.get("status") == "completed" and run.get("conclusion") == "success"
 
 
-def blockers(pr, head_sha, workflows, threads, reviews, required_workflows):
+def candidate_workflow(run, pr, head_sha):
+    """Require a PR workflow attached to the exact reviewed head and base."""
+    return (run.get("head_sha") == head_sha and run.get("event") == "pull_request"
+            and any(item.get("number") == pr["number"]
+                    and (item.get("head") or {}).get("sha") == head_sha
+                    and (item.get("base") or {}).get("sha") == pr["base"]["sha"]
+                    for item in run.get("pull_requests") or ()))
+
+
+def final_snapshot_blockers(original, current, head_sha, base_sha, target):
+    problems = []
+    if current["head"]["sha"] != head_sha:
+        problems.append("head_changed_during_preflight")
+    if current["base"]["sha"] != base_sha or current["base"]["ref"] != target:
+        problems.append("base_changed_during_preflight")
+    if any(current.get(field) != original.get(field)
+           for field in ("state", "draft", "mergeable", "mergeable_state")):
+        problems.append("merge_state_changed_during_preflight")
+    return problems
+
+
+def blockers(pr, head_sha, workflows, threads, reviews, required_workflows, *, trusted_reviewers=()):
     """Fail closed on unknown mergeability, missing exact SHA CI and reviews."""
     problems = []
     if pr["head"]["sha"] != head_sha:
@@ -82,7 +103,7 @@ def blockers(pr, head_sha, workflows, threads, reviews, required_workflows):
         problems.append("required_workflows_missing")
     for name in required_workflows:
         matching = [w for w in workflows if w.get("name") == name
-                    and w.get("head_sha") == head_sha]
+                    and candidate_workflow(w, pr, head_sha)]
         if not latest_workflow_success(matching):
             problems.append("workflow_not_green:" + name)
     if any(not t.get("isResolved") for t in threads):
@@ -92,10 +113,11 @@ def blockers(pr, head_sha, workflows, threads, reviews, required_workflows):
         return login.strip().casefold() if isinstance(login, str) else ""
 
     author = identity(pr.get("user"))
+    trusted = {login.strip().casefold() for login in trusted_reviewers}
     exact_approvals = {}
     for review in reviews:
         reviewer = identity(review.get("author"))
-        if (author and reviewer and reviewer != author and review.get("state") == "APPROVED"
+        if (author and reviewer in trusted and reviewer != author and review.get("state") == "APPROVED"
                 and (review.get("commit") or {}).get("oid") == head_sha):
             submitted = review.get("submittedAt")
             if isinstance(submitted, str) and submitted:
@@ -191,7 +213,9 @@ def main(argv=None):
     parser.add_argument("--repo", default="dmktkbh95-sketch/ai-bus-cloud")
     parser.add_argument("--pr", type=int, required=True)
     parser.add_argument("--expected-head", required=True, help="Exact reviewed SHA")
-    parser.add_argument("--expected-base", help="Optional SHA of the reviewed base")
+    parser.add_argument("--expected-base", required=True, help="Exact SHA of the reviewed base")
+    parser.add_argument("--trusted-reviewer", action="append", required=True,
+                        help="GitHub login from operator-approved reviewer policy")
     parser.add_argument("--required-workflow", action="append", default=[])
     args = parser.parse_args(argv)
     try:
@@ -202,15 +226,18 @@ def main(argv=None):
         runs = api.pages(base + "/actions/runs?head_sha=" + args.expected_head, "workflow_runs")
         threads, reviews = api.review_state(args.pr)
         problems = blockers(pr, args.expected_head, runs, threads, reviews,
-                            (*REQUIRED_WORKFLOWS, *args.required_workflow))
+                            (*REQUIRED_WORKFLOWS, *args.required_workflow),
+                            trusted_reviewers=args.trusted_reviewer)
+        if pr["base"]["ref"] != "haru/staging":
+            problems.append("target_is_not_staging")
+        if pr["base"]["sha"] != args.expected_base:
+            problems.append("base_changed")
         graph_result = graph(prs)
         files = {p["number"]: api.changed_files(p["number"]) for p in prs}
         conflicts = overlaps(files, graph_result["edges"])
         final_pr = api.get(base + "/pulls/" + str(args.pr))
-        if final_pr["head"]["sha"] != args.expected_head:
-            problems.append("head_changed_during_preflight")
-        if args.expected_base and final_pr["base"]["sha"] != args.expected_base:
-            problems.append("base_changed_during_preflight")
+        problems.extend(final_snapshot_blockers(
+            pr, final_pr, args.expected_head, args.expected_base, "haru/staging"))
         result = {"repo": args.repo, "pr": args.pr, "head": pr["head"]["sha"],
                   "open_count": len(prs), "draft_count": sum(bool(p["draft"]) for p in prs),
                   "dependency_graph": graph_result,

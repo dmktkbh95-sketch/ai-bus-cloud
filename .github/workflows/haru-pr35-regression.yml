@@ -1,11 +1,12 @@
 name: HARU integration regression
 on:
   push:
-    branches: [staging/haru-p0-main-reconciled-20261207]
+    branches: [staging/haru-p0-main-reconciled-20261207, haru/staging]
   pull_request:
     paths:
       - 'personal-agent/server/**'
       - 'personal-agent/tests/**'
+      - 'haru-tools/pr-integration/**'
       - '.github/workflows/haru-pr35-regression.yml'
 permissions:
   contents: read
@@ -15,6 +16,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'

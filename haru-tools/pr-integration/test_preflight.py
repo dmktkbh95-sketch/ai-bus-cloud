@@ -10,10 +10,15 @@ preflight = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(preflight)
 
 
+def run_context(number, head_sha):
+    return {"event": "pull_request", "pull_requests": [
+        {"number": number, "head": {"sha": head_sha}, "base": {"sha": "base-sha"}}]}
+
+
 def pr(number, head, base="main", sha="sha", draft=False):
     repo = {"full_name": "dmktkbh95-sketch/ai-bus-cloud"}
     return {"number": number, "head": {"ref": head, "sha": sha, "repo": repo},
-            "base": {"ref": base, "repo": repo}, "draft": draft,
+            "base": {"ref": base, "sha": "base-sha", "repo": repo}, "draft": draft,
             "mergeable": True, "state": "open", "user": {"login": "author"}}
 
 
@@ -31,13 +36,13 @@ class PreflightTest(unittest.TestCase):
 
     def test_exact_head_and_independent_review_required(self):
         item = pr(35, "staging", sha="abc")
-        runs = [{"name": "HARU integration regression", "head_sha": "abc",
+        runs = [{**run_context(35, "abc"), "name": "HARU integration regression", "head_sha": "abc",
                  "status": "completed", "conclusion": "success", "workflow_id": 11,
                  "run_number": 1, "run_attempt": 1}]
         reviews = [{"state": "APPROVED", "author": {"login": "reviewer"},
                     "commit": {"oid": "abc"}}]
         self.assertEqual(preflight.blockers(item, "abc", runs, [], reviews,
-                                             ["HARU integration regression"]), [])
+                                             ["HARU integration regression"], trusted_reviewers=["reviewer"]), [])
         self.assertIn("head_changed", preflight.blockers(item, "older", runs, [], reviews,
                                                           ["HARU integration regression"]))
         self.assertIn("independent_review_missing_at_head",
@@ -86,7 +91,7 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("independent_changes_requested",
                       preflight.blockers(item, "new", [], [], reviews, []))
         reviews[1]["state"] = "DISMISSED"
-        self.assertEqual(preflight.blockers(item, "new", [], [], reviews, []),
+        self.assertEqual(preflight.blockers(item, "new", [], [], reviews, [], trusted_reviewers=["reviewer"]),
                          ["required_workflows_missing"])
 
     def test_newer_approval_supersedes_the_same_reviewers_change_request(self):
@@ -95,7 +100,7 @@ class PreflightTest(unittest.TestCase):
                     "commit": {"oid": "new"}, "submittedAt": "2026-12-09T00:30:10Z"},
                    {"state": "CHANGES_REQUESTED", "author": {"login": "reviewer"},
                     "commit": {"oid": "old"}, "submittedAt": "2026-12-09T00:30:00Z"}]
-        self.assertEqual(preflight.blockers(item, "new", [], [], reviews, []),
+        self.assertEqual(preflight.blockers(item, "new", [], [], reviews, [], trusted_reviewers=["reviewer"]),
                          ["required_workflows_missing"])
         reviews[1]["submittedAt"] = reviews[0]["submittedAt"]
         self.assertIn("independent_changes_requested",
@@ -107,7 +112,7 @@ class PreflightTest(unittest.TestCase):
 
     def test_latest_run_or_attempt_is_authoritative(self):
         item = pr(55, "staging", sha="new")
-        old = {"name": "ci", "head_sha": "new", "workflow_id": 11,
+        old = {**run_context(55, "new"), "name": "ci", "head_sha": "new", "workflow_id": 11,
                "run_number": 7, "run_attempt": 1, "status": "completed", "conclusion": "success"}
         for newer in (dict(old, run_number=8, conclusion="failure"),
                       dict(old, run_attempt=2, status="queued", conclusion=None)):
@@ -120,11 +125,41 @@ class PreflightTest(unittest.TestCase):
 
     def test_duplicate_workflow_name_or_incomplete_order_is_blocked(self):
         item = pr(55, "staging", sha="new")
-        old = {"name": "ci", "head_sha": "new", "workflow_id": 11,
+        old = {**run_context(55, "new"), "name": "ci", "head_sha": "new", "workflow_id": 11,
                "run_number": 7, "run_attempt": 1, "status": "completed", "conclusion": "success"}
         for duplicate in (dict(old, workflow_id=12), dict(old, run_attempt=None), dict(old)):
             self.assertIn("workflow_not_green:ci",
                           preflight.blockers(item, "new", [old, duplicate], [], [], ["ci"]))
+
+    def test_success_on_push_or_another_pr_cannot_mask_failed_pr_ci(self):
+        item = pr(55, "candidate", "haru/staging", sha="new")
+        failed = {**run_context(55, "new"), "name": "ci", "head_sha": "new",
+                  "workflow_id": 11, "run_number": 7, "run_attempt": 1,
+                  "status": "completed", "conclusion": "failure"}
+        push = dict(failed, event="push", run_number=8, conclusion="success")
+        other_pr = dict(failed, **run_context(56, "new"), run_number=9, conclusion="success")
+        self.assertIn("workflow_not_green:ci",
+                      preflight.blockers(item, "new", [failed, push, other_pr], [], [], ["ci"]))
+        item["base"]["sha"] = "new-base"
+        self.assertIn("workflow_not_green:ci",
+                      preflight.blockers(item, "new", [dict(failed, conclusion="success")],
+                                         [], [], ["ci"]))
+
+    def test_untrusted_approval_cannot_pass(self):
+        item = pr(55, "candidate", "haru/staging", sha="new")
+        reviews = [{"state": "APPROVED", "author": {"login": "outsider"},
+                    "commit": {"oid": "new"}}]
+        self.assertIn("independent_review_missing_at_head",
+                      preflight.blockers(item, "new", [], [], reviews, [], trusted_reviewers=["reviewer"]))
+
+    def test_fresh_snapshot_rechecks_state_and_target(self):
+        item = pr(55, "candidate", "haru/staging", sha="new")
+        changed = dict(item, draft=True, state="closed", mergeable=False)
+        self.assertEqual(preflight.final_snapshot_blockers(item, changed, "new", "base-sha", "haru/staging"),
+                         ["merge_state_changed_during_preflight"])
+        retargeted = dict(item, base=dict(item["base"], ref="main"))
+        self.assertEqual(preflight.final_snapshot_blockers(item, retargeted, "new", "base-sha", "haru/staging"),
+                         ["base_changed_during_preflight"])
 
     def test_outdated_but_unresolved_thread_still_blocks(self):
         item = pr(35, "staging", sha="new")
