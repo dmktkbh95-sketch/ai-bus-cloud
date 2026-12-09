@@ -29,6 +29,10 @@ PR_URL = re.compile(r"https://github\.com/" + re.escape(REPO) + r"/pull/([1-9]\d
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/@-]{0,159}")
 
 
+class ReviewInputBlocked(ValueError):
+    """The candidate or its known review attempts require independent reconciliation."""
+
+
 def ollama_request(model, messages):
     data = json.dumps({
         "model": model, "messages": messages, "stream": False,
@@ -135,15 +139,21 @@ class LocalScheduler:
         return ModelOutput(files, route.provider, route.model, digest)
 
     def review(self, task, sha, diff):
-        call_id = f"haru-review:{task['id']}:{sha}"
+        root = f"haru-review:{task['id']}:{sha}"
         route = ModelRoute("ollama", self.review_model, 0)
-        with closing(sqlite3.connect(self.path)) as db:
-            saved = db.execute("""SELECT approved, receipt FROM model_calls
-                WHERE id=? AND model=? AND state='returned'""", (call_id, route.model)).fetchone()
-        if saved:
-            return bool(saved[0]), saved[1]
-        if not self.reserve_free(call_id, route):
-            raise ValueError("review_dispatch_unreconciled")
+        for call_id in (root, root + ":retry"):
+            with closing(sqlite3.connect(self.path)) as db:
+                saved = db.execute("""SELECT state, approved, receipt FROM model_calls
+                    WHERE id=? AND model=?""", (call_id, route.model)).fetchone()
+            if saved and saved[0] == "returned":
+                return bool(saved[1]), saved[2]
+            if saved and saved[0] == "rejected":
+                continue
+            if not self.reserve_free(call_id, route):
+                raise ValueError("review_dispatch_unreconciled")
+            break
+        else:
+            raise ReviewInputBlocked("review_outputs_rejected")
         verdict, digest = self._request(
             call_id, route.model,
             "Independently review the patch for correctness, scope and safety. "
@@ -201,7 +211,7 @@ class DevelopmentService:
             if (pr.get("state") != "OPEN" or pr.get("isDraft") is not True
                     or pr.get("headRefOid") != sha or pr.get("headRefName") != receipt["branch"]
                     or pr.get("url") != receipt["pr_url"] or not (pr.get("author") or {}).get("login")):
-                raise ValueError("review_artifact_changed")
+                raise ReviewInputBlocked("review_artifact_changed")
             return pr["author"]["login"]
 
         author = checked_pr()
@@ -221,8 +231,10 @@ class DevelopmentService:
         tid, receipt = pending
         try:
             if not isinstance(receipt, dict):
-                raise ValueError("review_receipt_malformed")
+                raise ReviewInputBlocked("review_receipt_malformed")
             self._review_pending(tid, receipt)
+        except ReviewInputBlocked as exc:
+            self.queue.block_review(tid, str(exc))
         except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
             self.queue.defer_review(tid, int(time.time()), type(exc).__name__)
 

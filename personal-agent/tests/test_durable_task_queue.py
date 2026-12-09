@@ -169,3 +169,14 @@ class DurableQueueTests(unittest.TestCase):
             self.assertEqual(q.claim("author", 131, **kwargs), ("a", 2))
             q.fail("a", "author", 2, 132, "offline_tests", retryable=True, retry_delay=30)
             self.assertEqual(q.claim("author", 133, **kwargs), ("b", 1))
+
+    def test_review_lane_does_not_increase_author_slots(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(Path(d) / "queue.db")
+            tasks = [{"id": name, "state": "candidate", "paths": [name + ".py"]} for name in ("a", "b")]
+            q.admit(tasks, {"a", "b"}, set())
+            options = {"require_review": True, "allow_unrelated_review": True}
+            self.assertEqual(q.claim("author", 100, **options), ("a", 1))
+            self.assertIsNone(q.claim("duplicate-process", 101, **options))
+            q.finish("a", "author", 1, 102, {"task": "a"})
+            self.assertEqual(q.claim("author", 103, **options), ("b", 1))

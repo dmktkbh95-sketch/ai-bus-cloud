@@ -48,9 +48,9 @@ class GitHubInstallation:
 
     def authenticate(self):
         now = int(self.clock())
-        for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
-            os.environ.pop(name, None)
         if self.token is None or now >= self.expires_at - 300:
+            # Keep the prior explicitly scoped token visible during refresh so a
+            # concurrent review subprocess cannot fall back to interactive auth.
             self._mint(now)
         os.environ.update({
             "GH_TOKEN": self.token,
@@ -63,3 +63,5 @@ class GitHubInstallation:
             "GIT_CONFIG_KEY_1": "credential.https://github.com.helper",
             "GIT_CONFIG_VALUE_1": "!gh auth git-credential",
         })
+        for name in ("GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
+            os.environ.pop(name, None)

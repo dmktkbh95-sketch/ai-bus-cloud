@@ -22,9 +22,11 @@ def run_once(queue: DurableQueue, worker, clock, executor, receipt_validator, *,
             return stale
         return {"state": "awaiting_review", "task_id": task_id}
     except SafeRetry as exc:
-        if not queue.fail(task_id, worker, token, int(clock()), str(exc), retryable=True, retry_delay=30):
+        outcome = queue.fail(task_id, worker, token, int(clock()), str(exc),
+                             retryable=True, retry_delay=30, return_state=True)
+        if not outcome:
             return stale
-        return {"state": "safe_retry", "task_id": task_id}
+        return {"state": "safe_retry" if outcome == "ready" else outcome, "task_id": task_id}
     except Exception as exc:
         if not queue.fail(task_id, worker, token, int(clock()), type(exc).__name__):
             return stale

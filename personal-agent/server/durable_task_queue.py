@@ -80,7 +80,9 @@ class DurableQueue:
                 WHERE state IN ('leased', 'awaiting_review', 'review_required') LIMIT 1""").fetchone():
                 return None
             active = c.execute("SELECT paths FROM tasks WHERE state='leased'").fetchall()
-            if len(active) >= max_workers:
+            # A separate review lane does not create a second author slot.
+            author_capacity = 1 if require_review and allow_unrelated_review else max_workers
+            if len(active) >= author_capacity:
                 return None
             reserved = active
             if require_review and allow_unrelated_review:
@@ -155,7 +157,7 @@ class DurableQueue:
                           (tid, json.dumps(receipt or {}, sort_keys=True)))
             return ok
 
-    def fail(self, tid, worker, token, now, reason, retryable=False, max_attempts=2, retry_delay=0):
+    def fail(self, tid, worker, token, now, reason, retryable=False, max_attempts=2, retry_delay=0, *, return_state=False):
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
             row = c.execute("SELECT attempts FROM tasks WHERE id=? AND state='leased' AND worker=? AND token=? AND expires>?",
@@ -171,7 +173,7 @@ class DurableQueue:
                       WHERE id=?""", (state,str(reason)[:300],retry_after,tid))
             c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'failed',?)",
                       (tid,json.dumps({'reason':str(reason)[:300],'retryable':state=='ready'})))
-            return True
+            return state if return_state else True
 
     def pending_review(self, now=None):
         with closing(sqlite3.connect(self.path, timeout=10)) as c:
@@ -187,6 +189,13 @@ class DurableQueue:
                          (now+delay, tid)).rowcount:
                 c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'review_deferred',?)",
                           (tid, json.dumps({"reason": reason, "retry_after": now+delay})))
+
+    def block_review(self, tid, reason):
+        with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
+            if c.execute("""UPDATE tasks SET state='review_required',failure=?
+                         WHERE id=? AND state='awaiting_review'""", (reason, tid)).rowcount:
+                c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'review_blocked',?)",
+                          (tid, json.dumps({"reason": reason})))
 
     def review(self, tid, approved, evidence, *, commit_sha, pr_url, reviewer):
         """Record independent review evidence authenticated by the host verifier."""

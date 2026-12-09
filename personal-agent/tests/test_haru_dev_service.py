@@ -247,3 +247,38 @@ class IndependentServiceTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("SELECT state FROM model_calls ORDER BY rowid").fetchall(),
                              [("rejected",), ("returned",)])
+
+    def test_token_remains_scoped_during_refresh_for_background_review(self):
+        key = self.root / "unused"
+        installation = GitHubInstallation("123", "456", key, clock=lambda: 200)
+        installation.token = "prior-app-token"
+        installation.expires_at = 300
+        def refresh(_):
+            self.assertEqual(os.environ["GH_TOKEN"], "prior-app-token")
+            installation.token = "refreshed-app-token"
+            installation.expires_at = 3600
+        with (patch.dict(os.environ, {"GH_TOKEN": "prior-app-token", "GITHUB_TOKEN": "other"}),
+              patch.object(installation, "_mint", side_effect=refresh)):
+            installation.authenticate()
+            self.assertEqual(os.environ["GH_TOKEN"], "refreshed-app-token")
+            self.assertNotIn("GITHUB_TOKEN", os.environ)
+
+    def test_review_can_retry_a_returned_bad_verdict_but_never_replays_unknown_dispatch(self):
+        calls = []
+        def generate(model, messages):
+            calls.append(model)
+            return '{"outcome": "invalid"}'
+        scheduler = LocalScheduler(self.path, ["code-model"], "review-model", transport=generate)
+        sha = "a" * 40
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "review_verdict_invalid"):
+                scheduler.review(self.task, sha, "diff")
+        with self.assertRaisesRegex(ValueError, "review_outputs_rejected"):
+            scheduler.review(self.task, sha, "diff")
+        self.assertEqual(calls, ["review-model", "review-model"])
+        sha = "b" * 40
+        self.assertTrue(scheduler.reserve_free("haru-review:task-1:" + sha,
+                                               scheduler.select(self.task)))
+        with self.assertRaisesRegex(ValueError, "review_dispatch_unreconciled"):
+            scheduler.review(self.task, sha, "diff")
+        self.assertEqual(len(calls), 2)
