@@ -71,10 +71,12 @@ class IndependentServiceTests(unittest.TestCase):
         dispatch.assert_called_once()
         self.assertEqual(service.snapshot()["models"][0]["model"], "review-model")
 
-    def test_complete_local_lifecycle_after_restart(self):
+    def test_two_dependent_tasks_finish_independent_review_after_restarts(self):
         catalog = self.root / "catalog.json"
         approval = self.root / "approval.json"
-        tasks = [self.task, dict(self.task, id="task-2", depends_on=["task-1"])]
+        second_path = "personal-agent/server/next_sample.py"
+        tasks = [self.task, dict(self.task, id="task-2", paths=[second_path],
+                                 depends_on=["task-1"])]
         catalog.write_text(json.dumps({"items": tasks}))
         approval.write_text(json.dumps({
             "catalog_sha256": hashlib.sha256(catalog.read_bytes()).hexdigest(),
@@ -97,7 +99,7 @@ class IndependentServiceTests(unittest.TestCase):
             elif args[0] == "bwrap" and args[-1] != "/usr/bin/true":
                 err = "HARU_TESTS_EXECUTED=1\n"
             elif args[:2] == ["git", "ls-files"]:
-                out = next(iter(self.source))
+                out = "\n".join(str(p.relative_to(cwd)) for p in cwd.rglob("*.py"))
             elif args[:2] == ["git", "commit"]:
                 head = next(commits)
             elif args[:2] == ["git", "rev-parse"]:
@@ -110,24 +112,46 @@ class IndependentServiceTests(unittest.TestCase):
                                      "headRefName": args[args.index("--head") + 1]}
             return subprocess.CompletedProcess(args, 0, out, err)
 
+        def fake_model(name, messages):
+            self.requests.append((name, messages))
+            if name == "review-model":
+                return '{"approved":true}'
+            inputs = json.loads(messages[-1]["content"])
+            return json.dumps({path: f"# generated for {inputs['task']['id']}\n"
+                               for path in inputs["source"]})
+
         def service():
-            return DevelopmentService(DurableQueue(self.queue.path), self.scheduler(), self.root,
+            scheduler = LocalScheduler(self.path, ["code-model"], "review-model", transport=fake_model)
+            return DevelopmentService(DurableQueue(self.queue.path), scheduler, self.root,
                                       pr_lookup=published.__getitem__, diff_lookup=lambda *_: "diff")
 
         with (patch("autonomous_code_runner.command", side_effect=fake_command),
               patch("autonomous_code_runner.shutil.which", return_value="/usr/bin/bwrap")):
             with patch.dict(os.environ, {}, clear=True):
-                self.assertEqual(service().tick(catalog, approval, work, evidence)["task_id"], "task-1")
-                self.assertEqual(service().tick(catalog, approval, work, evidence)["task_id"], "task-2")
-        self.assertEqual(self.queue.completed_ids(), {"task-1"})
-        self.assertEqual([m for m, _ in self.requests], ["code-model", "review-model", "code-model"])
-        self.assertEqual(service().snapshot()["reviewed_by_model"], {"code-model": 1})
+                self.assertEqual(service().tick(catalog, approval, work, evidence).get("task_id"), "task-1")
+                self.assertEqual(self.queue.completed_ids(), set())
+                self.assertEqual(self.queue.pending_review()[0], "task-1")
+                self.assertEqual(service().tick(catalog, approval, work, evidence).get("task_id"), "task-2")
+                self.assertEqual(self.queue.completed_ids(), {"task-1"})
+                self.assertEqual(self.queue.pending_review()[0], "task-2")
+                self.assertEqual(service().tick(catalog, approval, work, evidence)["state"], "idle")
+                self.assertEqual(service().tick(catalog, approval, work, evidence)["state"], "idle")
+        self.assertEqual(self.queue.completed_ids(), {"task-1", "task-2"})
+        self.assertIsNone(self.queue.pending_review())
+        self.assertEqual([m for m, _ in self.requests],
+                         ["code-model", "review-model", "code-model", "review-model"])
+        self.assertEqual(service().snapshot()["reviewed_by_model"], {"code-model": 2})
+        self.assertEqual(len(published), 2)
+        with sqlite3.connect(self.queue.path) as db:
+            events = db.execute("SELECT task_id,kind FROM events WHERE kind IN "
+                                "('claimed','awaiting_review','independent_review') ORDER BY seq").fetchall()
+        self.assertEqual(events, [(tid, kind) for tid in ("task-1", "task-2")
+                                  for kind in ("claimed", "awaiting_review", "independent_review")])
         for task_id, number in (("task-1", "57"), ("task-2", "58")):
             saved = json.loads((evidence / f"{task_id}.json").read_text())
             self.assertEqual(saved["pr_url"], published[number]["url"])
             self.assertEqual(saved["tests"][0]["tests_run"], 1)
             self.assertEqual(saved["model"]["reserved_krw"], 0)
-        self.assertEqual(self.queue.pending_review()[0], "task-2")
 
     def test_budget_snapshot_reads_existing_reservation_without_write(self):
         path = self.root / "budget.db"
