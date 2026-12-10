@@ -16,6 +16,7 @@ from pathlib import Path
 
 from budgeted_model_patch import BudgetedModelPatch, ModelOutputRejected, ModelPatchResult
 from durable_worker_adapter import SafeRetry, run_once
+import macos_dev_sandbox
 
 REPO = "dmktkbh95-sketch/ai-bus-cloud"
 SAFE_FILE = re.compile(r"personal-agent/(server|tests)/[A-Za-z0-9_./-]+\.(py|json)\Z")
@@ -67,12 +68,13 @@ def test_command(worktree, pattern):
 
 class CodeRunner:
     def __init__(self, queue, repo_root, work_root, evidence_root, model_patch,
-                 clock=time.time, base="haru/backlog-300"):
+                 clock=time.time, base="haru/backlog-300", *, local_validation=False):
         if not isinstance(base, str) or not SAFE_BASE.fullmatch(base):
             raise ValueError("isolated_base_required")
         self.queue, self.repo_root = queue, Path(repo_root).resolve()
         self.work_root, self.evidence_root = Path(work_root).resolve(), Path(evidence_root).resolve()
         self.model_patch, self.clock, self.base = model_patch, clock, base
+        self.local_validation = local_validation
 
     def _evidence(self, task_id, data):
         self.evidence_root.mkdir(parents=True, exist_ok=True)
@@ -125,16 +127,26 @@ class CodeRunner:
         patterns = task.get("tests", [])
         if not patterns:
             raise ValueError("approved_test_required")
-        # This check precedes patch generation, calls and Git side effects.
-        probe = test_command(self.repo_root, patterns[0])
-        command(probe[:probe.index("/usr/bin/python3")] + ["/usr/bin/true"], timeout=10)
-        for options in ([], ["--push"]):
-            remote = command(["git", "remote", "get-url", *options, "origin"],
-                             cwd=self.repo_root).stdout.strip()
-            if remote not in ("https://github.com/" + REPO + ".git",
-                              "https://github.com/" + REPO,
-                              "git@github.com:" + REPO + ".git"):
-                raise RuntimeError("unexpected_git_remote")
+        if any(not isinstance(pattern, str) or not TEST_PATTERN.fullmatch(pattern)
+               for pattern in patterns):
+            raise ValueError("invalid_test_pattern")
+        # Verify isolation before making model calls or creating a worktree.
+        if self.local_validation:
+            if task.get("depends_on"):
+                raise ValueError("local_validation_requires_independent_task")
+            if command(["git", "remote"], cwd=self.repo_root).stdout.strip():
+                raise ValueError("local_validation_requires_disposable_repo")
+            macos_dev_sandbox.probe(self.repo_root)
+        else:
+            probe = test_command(self.repo_root, patterns[0])
+            command(probe[:probe.index("/usr/bin/python3")] + ["/usr/bin/true"], timeout=10)
+            for options in ([], ["--push"]):
+                remote = command(["git", "remote", "get-url", *options, "origin"],
+                                 cwd=self.repo_root).stdout.strip()
+                if remote not in ("https://github.com/" + REPO + ".git",
+                                  "https://github.com/" + REPO,
+                                  "git@github.com:" + REPO + ".git"):
+                    raise RuntimeError("unexpected_git_remote")
         branch = f"haru/dev-{task_id.lower()}-{token}"
         dest = self.work_root / branch
         self.work_root.mkdir(parents=True, exist_ok=True)
@@ -201,7 +213,10 @@ class CodeRunner:
             for pattern in patterns:
                 ensure_lease()
                 try:
-                    result = command(test_command(dest, pattern), timeout=180)
+                    if self.local_validation:
+                        result = macos_dev_sandbox.run_tests(dest, TEST_HARNESS, pattern)
+                    else:
+                        result = command(test_command(dest, pattern), timeout=180)
                     stdout, stderr, code = result.stdout, result.stderr, 0
                 except subprocess.CalledProcessError as exc:
                     stdout, stderr, code = exc.stdout or "", exc.stderr or "", exc.returncode
@@ -226,6 +241,11 @@ class CodeRunner:
             evidence.update(status="committed", commit_sha=sha)
             self._evidence(task_id, evidence)
             ensure_lease()
+            if self.local_validation:
+                evidence.update(status="awaiting_review", publication="local_only",
+                                finished_at=int(self.clock()))
+                self._evidence(task_id, evidence)
+                return evidence
             if not self.queue.mark_publication_scope(task_id, worker, token, int(self.clock()), branch):
                 raise RuntimeError("publication_scope_not_fenced")
             ref = f"refs/heads/{branch}"
@@ -252,10 +272,14 @@ class CodeRunner:
     def run_once(self, worker, *, require_review=False, approved_tasks=None,
                  allow_unrelated_review=False):
         def valid(tid, token, receipt):
-            return (isinstance(receipt, dict) and receipt.get("task_id") == tid
+            if not (isinstance(receipt, dict) and receipt.get("task_id") == tid
                     and receipt.get("lease_token") == token
                     and receipt.get("status") == "awaiting_review"
-                    and bool(COMMIT_SHA.fullmatch(receipt.get("commit_sha", "")))
+                    and bool(COMMIT_SHA.fullmatch(receipt.get("commit_sha", "")))):
+                return False
+            if self.local_validation:
+                return receipt.get("publication") == "local_only" and "pr_url" not in receipt
+            return (receipt.get("publication") != "local_only"
                     and bool(re.fullmatch(r"https://github.com/" + re.escape(REPO) +
                                           r"/pull/\d+", receipt.get("pr_url", ""))))
         return run_once(self.queue, worker, self.clock,
