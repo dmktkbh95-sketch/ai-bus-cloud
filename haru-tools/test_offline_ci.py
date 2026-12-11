@@ -10,8 +10,10 @@ import offline_ci
 
 class OfflineCITests(unittest.TestCase):
     def test_original_coverage_and_fast_subset(self):
-        self.assertEqual(len(offline_ci.SUITES["full"]), 13)
-        self.assertEqual(len(set(offline_ci.SUITES["full"])), 13)
+        full = offline_ci.SUITES["full"]
+        self.assertEqual(len(full), 14)
+        self.assertEqual(len(set(full)), len(full))
+        self.assertIn("test_jobs_write_transactions.py", full)
         self.assertTrue(set(offline_ci.SUITES["fast"]) < set(offline_ci.SUITES["full"]))
 
     def test_every_module_runs_and_failure_is_not_hidden(self):
