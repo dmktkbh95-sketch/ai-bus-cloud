@@ -24,10 +24,16 @@ class MacScheduler(LocalScheduler):
     def select(self, task):
         call_id = f"haru-code:{task['id']}"
         with closing(sqlite3.connect(self.path)) as db:
-            previous = db.execute("SELECT state FROM model_calls WHERE id=?", (call_id,)).fetchone()
+            previous = db.execute("SELECT model FROM model_calls WHERE id=?", (call_id,)).fetchone()
         # The queue controls retry permission. A different local model gets one
         # bounded attempt after the primary has already been dispatched.
-        model = self.author_models[1] if previous else self.author_models[0]
+        brief = task["text"].partition("\nImplementation constraints: ")[2]
+        short_contract = bool(brief) and len(brief) <= 200
+        models = self.author_models[::-1] if short_contract else self.author_models
+        if previous:
+            model = next(model for model in models if model != previous[0])
+        else:
+            model = models[0]
         return ModelRoute("ollama", model, 0)
 
 
@@ -41,7 +47,18 @@ def mac_ollama_request(model, messages):
     else:
         schema = {"type": "object", "properties": {path: {"type": "string"} for path in paths},
                   "required": list(paths), "additionalProperties": False}
-        token_limit = 384
+        task = context.get("task", {})
+        brief = task.get("text", "").partition("\nImplementation constraints: ")[2]
+        if brief:
+            source = {path: value for path, value in paths.items() if value is not None}
+            previous = task.get("prior_test_failure", "")
+            messages = [
+                {"role": "system", "content": "Write Python only inside the requested JSON value. "
+                                              "No explanations, no markdown."},
+                {"role": "user", "content": json.dumps({"instructions": brief, "files": list(paths),
+                                                        "source": source, "previous_failure": previous})},
+            ]
+        token_limit = 160 if brief and len(brief) <= 200 else 384
     try:
         return ollama_request(model, messages, response_format=schema, timeout=225,
                               options={"num_ctx": 2048, "num_predict": token_limit,

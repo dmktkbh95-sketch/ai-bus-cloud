@@ -94,11 +94,17 @@ class CodeRunner:
             receipt = self.queue.reviewed_receipt(task_id)
             if not isinstance(receipt, dict):
                 raise ValueError("reviewed_predecessor_required")
+            if self.local_validation and receipt.get("publication") != "local_only":
+                raise ValueError("local_reviewed_predecessor_required")
             sha, branch = receipt.get("commit_sha", ""), receipt.get("branch", "")
             if (not isinstance(sha, str) or not COMMIT_SHA.fullmatch(sha)
                     or not isinstance(branch, str) or not SAFE_BASE.fullmatch(branch)):
                 raise ValueError("invalid_predecessor_receipt")
             predecessors.append((sha, branch))
+        if self.local_validation:
+            for sha, _ in predecessors:
+                command(["git", "merge-base", "--is-ancestor", sha, base_ref], cwd=self.repo_root)
+            return base_ref, self.base
         if len(predecessors) == 1:
             sha, branch = predecessors[0]
             tracking_ref = f"refs/remotes/origin/{branch}"
@@ -132,8 +138,6 @@ class CodeRunner:
             raise ValueError("invalid_test_pattern")
         # Verify isolation before making model calls or creating a worktree.
         if self.local_validation:
-            if task.get("depends_on"):
-                raise ValueError("local_validation_requires_independent_task")
             if command(["git", "remote"], cwd=self.repo_root).stdout.strip():
                 raise ValueError("local_validation_requires_disposable_repo")
             macos_dev_sandbox.probe(self.repo_root)
