@@ -4,6 +4,7 @@ Invoke tick only inside the existing single quota-authority process, after
 verifying zero-cost route entitlement. Responses are untrusted candidates,
 not completed development tasks or independent review approvals.
 """
+from collections import deque
 import hashlib
 import json
 import re
@@ -31,6 +32,8 @@ SYSTEM = ("You are a Python development specialist. Return concrete "
           "credentials, deployment or external side effects.")
 ROUTE = re.compile(r"[A-Za-z0-9_./:@~+-]{1,160}\Z")
 WAITING = ("pending", "waiting_quota", "waiting_free_verification")
+OUTSTANDING = frozenset((*WAITING, "in_flight"))
+TASK_RANK = {task: index for index, task in enumerate(TASKS)}
 
 
 def _key(provider, model, task):
@@ -46,6 +49,9 @@ def connect(path):
         task TEXT NOT NULL, state TEXT NOT NULL, reply TEXT,
         error TEXT, attempts INTEGER NOT NULL DEFAULT 0
     )""")
+    con.execute("CREATE INDEX IF NOT EXISTS work_route_state_idx ON ai_work_orders(provider,model,state)")
+    con.execute("CREATE INDEX IF NOT EXISTS work_task_idx ON ai_work_orders(task)")
+    con.execute("CREATE INDEX IF NOT EXISTS work_pending_idx ON ai_work_orders(state,attempts,id)")
     con.commit()
     return con
 
@@ -76,12 +82,7 @@ def ingest(con, orders):
     return {"admitted": admitted, "unbound": unbound, "rejected": rejected}
 
 
-def refill_registered(con, registered, verified_free):
-    """Assign one distinct synthetic task to each idle verified route.
-
-    The caller is the existing single quota authority; no provider is enabled
-    by this function. Exact route/task keys prevent duplicate work after restart.
-    """
+def _routes(registered):
     if not isinstance(registered, dict) or len(registered) > 32:
         raise ValueError("invalid_registry")
     routes = []
@@ -93,31 +94,64 @@ def refill_registered(con, registered, verified_free):
             routes.append((provider, model))
     if len(routes) > 128:
         raise ValueError("registry_route_limit")
-    admitted = 0
-    for provider, model in sorted(routes):
-        try:
-            entitled = verified_free(provider, model) is True
-        except Exception:
-            entitled = False
-        if not entitled:
+    return sorted(routes)
+
+
+def _route_candidates(con, provider, model):
+    rows = list(con.execute("SELECT task,state FROM ai_work_orders WHERE provider=? AND model=?",
+                            (provider, model)))
+    if any(state in OUTSTANDING for _, state in rows):
+        return []
+    used = {task for task, _ in rows}
+    return [task for task in TASKS if task not in used]
+
+
+def refill_registered(con, registered, verified_free):
+    """Batch admission only; no provider activation, inference or quota debit.
+
+    Avoid verifying routes with existing or exhausted work. Entitlement checks
+    run outside the write transaction; dispatch independently checks again.
+    """
+    verified = []
+    for provider, model in _routes(registered):
+        if not _route_candidates(con, provider, model):
             continue
-        with con:
-            con.execute("BEGIN IMMEDIATE")
-            if con.execute("SELECT 1 FROM ai_work_orders WHERE provider=? AND model=? "
-                           "AND state IN ('pending','waiting_quota','waiting_free_verification','in_flight')",
-                           (provider, model)).fetchone():
-                continue
-            used = {r[0] for r in con.execute(
-                "SELECT task FROM ai_work_orders WHERE provider=? AND model=?", (provider, model))}
-            counts = dict(con.execute("SELECT task,COUNT(*) FROM ai_work_orders GROUP BY task"))
-            candidates = [task for task in TASKS if task not in used]
+        try:
+            if verified_free(provider, model) is True:
+                verified.append((provider, model))
+        except Exception:
+            continue
+    if not verified:
+        return 0
+    admitted = 0
+    with con:
+        con.execute("BEGIN IMMEDIATE")
+        counts = dict(con.execute("SELECT task,COUNT(*) FROM ai_work_orders GROUP BY task"))
+        for provider, model in verified:
+            # Recheck inside the transaction after potentially slow verification.
+            candidates = _route_candidates(con, provider, model)
             if not candidates:
                 continue
-            task = min(candidates, key=lambda t: (counts.get(t, 0), TASKS.index(t)))
+            task = min(candidates, key=lambda t: (counts.get(t, 0), TASK_RANK[t]))
             cur = con.execute("INSERT OR IGNORE INTO ai_work_orders(id,provider,model,task,state) "
                               "VALUES(?,?,?,?,'pending')", (_key(provider,model,task),provider,model,task))
-            admitted += cur.rowcount
+            if cur.rowcount:
+                admitted += 1
+                counts[task] = counts.get(task, 0) + 1
     return admitted
+
+
+def _fair_rows(rows, dispatched):
+    """Stable round-robin traversal proportional to waiting rows, not a dense grid."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(row[1], deque()).append(row)
+    active = deque(groups[p] for p in sorted(groups, key=lambda p: (dispatched.get(p, 0), p)))
+    while active:
+        group = active.popleft()
+        yield group.popleft()
+        if group:
+            active.append(group)
 
 
 def _finish(con, ident, state, *, reply=None, error=None):
@@ -142,30 +176,43 @@ def tick(con, *, registered, verified_free, reserve, call, max_calls=1):
     rows = list(con.execute("SELECT id,provider,model,task FROM ai_work_orders "
                             "WHERE state IN ('pending','waiting_quota','waiting_free_verification') "
                             "ORDER BY attempts,id"))
-    # Prefer under-served providers, then round-robin across provider queues.
-    # A large queue for one provider must not starve other verified routes.
+    # Prefer under-served providers, then round-robin across their queues.
     dispatched = dict(con.execute("SELECT provider,SUM(attempts) FROM ai_work_orders GROUP BY provider"))
-    by_provider = {}
-    for row in rows:
-        by_provider.setdefault(row[1], []).append(row)
-    order = sorted(by_provider, key=lambda p: (dispatched.get(p, 0), p))
-    rows = [by_provider[p][i] for i in range(max(map(len, by_provider.values()), default=0))
-            for p in order if i < len(by_provider[p])]
     attempted = returned = 0
-    for ident, provider, model, task in rows:
+    denied_routes, unverified_routes = set(), set()
+    metrics = {"considered": 0, "verification_blocked": 0, "quota_denied": 0,
+               "busy_route": 0, "reservation_uncertain": 0}
+    for ident, provider, model, task in _fair_rows(rows, dispatched):
         if attempted >= max_calls:
             break
-        try:
-            verified = model in registered.get(provider, ()) and verified_free(provider,model) is True
-        except Exception:
+        metrics["considered"] += 1
+        route = (provider, model)
+        if route in denied_routes:
+            continue
+        if route in unverified_routes:
             verified = False
+        else:
+            try:
+                verified = model in registered.get(provider, ()) and verified_free(provider,model) is True
+            except Exception:
+                verified = False
         if not verified:
+            unverified_routes.add(route)
+            metrics["verification_blocked"] += 1
             with con:
                 con.execute("UPDATE ai_work_orders SET state='waiting_free_verification' "
                             "WHERE id=? AND state IN ('pending','waiting_quota','waiting_free_verification')",
                             (ident,))
             continue
         with con:
+            con.execute("BEGIN IMMEDIATE")
+            # A crash can leave a route's prior request unresolved. Do not
+            # issue another order on that route until the host reconciles it.
+            busy = con.execute("SELECT 1 FROM ai_work_orders WHERE provider=? AND model=? "
+                               "AND state='in_flight' LIMIT 1", route).fetchone()
+            if busy:
+                metrics["busy_route"] += 1
+                continue
             cur = con.execute("UPDATE ai_work_orders SET state='in_flight' "
                               "WHERE id=? AND state IN ('pending','waiting_quota','waiting_free_verification')",
                               (ident,))
@@ -176,9 +223,13 @@ def tick(con, *, registered, verified_free, reserve, call, max_calls=1):
             allowed = reserve(provider, model)
         except Exception as exc:
             _finish(con,ident,"failed_uncertain",error=type(exc).__name__)
+            metrics["reservation_uncertain"] += 1
+            denied_routes.add(route)
             continue
         if allowed is not True:
             _finish(con,ident,"waiting_quota")
+            metrics["quota_denied"] += 1
+            denied_routes.add(route)
             continue
         with con:
             con.execute("UPDATE ai_work_orders SET attempts=attempts+1 WHERE id=?", (ident,))
@@ -192,7 +243,8 @@ def tick(con, *, registered, verified_free, reserve, call, max_calls=1):
             continue
         _finish(con,ident,"returned",reply=reply)
         returned += 1
-    return {"attempted":attempted,"returned":returned,"states":status(con)}
+    return {"attempted":attempted,"returned":returned,"states":status(con),
+            "dispatch_diagnostics":metrics}
 
 
 def status(con):
