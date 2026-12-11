@@ -58,6 +58,21 @@ def _reviewed_completed_ids(connection):
     """)}
 
 
+def _approved_ready_count(connection, approved, completed):
+    count = 0
+    for tid, raw in connection.execute("SELECT id,payload FROM tasks WHERE state='ready'"):
+        if tid not in approved or tid in completed:
+            continue
+        try:
+            task = json.loads(raw)
+            if isinstance(task, dict) and task.get("id") == tid:
+                count += _dependencies(task).issubset(completed)
+        except (TypeError, ValueError):
+            # A malformed historical payload cannot qualify for a new approved lease.
+            continue
+    return count
+
+
 class DurableQueue:
     def __init__(self, path):
         self.path = path
@@ -89,7 +104,7 @@ class DurableQueue:
             c.execute("""CREATE TABLE IF NOT EXISTS development_completions(
                 task_id TEXT PRIMARY KEY, reviewed_at INTEGER NOT NULL)""")
     def admit(self, tasks, approved_ids, completed_ids=None, limit=50, *, count_only_approved=False, now=None):
-        """Use verified database completions unless the caller supplies a completion snapshot."""
+        """Use verified DB completions by default; optionally count only eligible approved ready rows."""
         if now is not None and (type(now) not in (int, float) or not math.isfinite(now)):
             raise ValueError("invalid_admission_time")
         approved = set(approved_ids)
@@ -98,8 +113,7 @@ class DurableQueue:
             ready_since = time.time() if now is None else now
             completed = (_reviewed_completed_ids(c) if completed_ids is None else set(completed_ids))
             if count_only_approved:
-                ready = sum(tid in approved for (tid,) in
-                            c.execute("SELECT id FROM tasks WHERE state='ready'"))
+                ready = _approved_ready_count(c, approved, completed)
             else:
                 ready = c.execute("SELECT count(*) FROM tasks WHERE state='ready'").fetchone()[0]
             added = []
