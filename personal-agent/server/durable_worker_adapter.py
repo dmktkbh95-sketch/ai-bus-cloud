@@ -6,7 +6,9 @@ class SafeRetry(Exception):
 
 def run_once(queue: DurableQueue, worker, clock, executor, receipt_validator, *,
              require_review=False, approved_tasks=None, allow_unrelated_review=False,
-             independent_author_slots=1):
+             independent_author_slots=1, max_attempts=2):
+    if type(max_attempts) is not int or not 1 <= max_attempts <= 5:
+        raise ValueError("invalid_retry_attempt_limit")
     claim = queue.claim(worker, int(clock()), require_review=require_review,
                         approved_tasks=approved_tasks, allow_unrelated_review=allow_unrelated_review,
                         independent_author_slots=independent_author_slots)
@@ -25,7 +27,8 @@ def run_once(queue: DurableQueue, worker, clock, executor, receipt_validator, *,
         return {"state": "awaiting_review", "task_id": task_id}
     except SafeRetry as exc:
         outcome = queue.fail(task_id, worker, token, int(clock()), str(exc),
-                             retryable=True, retry_delay=30, return_state=True)
+                             retryable=True, max_attempts=max_attempts, retry_delay=30,
+                             retry_delay_cap=120, return_state=True)
         if not outcome:
             return stale
         return {"state": "safe_retry" if outcome == "ready" else outcome, "task_id": task_id}
