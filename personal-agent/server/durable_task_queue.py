@@ -34,6 +34,25 @@ def _positive_number(value):
     return type(value) in (int, float) and math.isfinite(value) and value > 0
 
 
+def _dependencies(task):
+    tid = task["id"]
+    dependencies = task.get("depends_on", [])
+    if (not isinstance(dependencies, list)
+            or any(not isinstance(dep, str) or not dep for dep in dependencies)):
+        raise ValueError("invalid_depends_on:" + tid)
+    if tid in dependencies:
+        raise ValueError("self_dependency:" + tid)
+    return set(dependencies)
+
+
+def _reviewed_completed_ids(connection):
+    return {tid for (tid,) in connection.execute("""
+        SELECT tasks.id FROM tasks
+        JOIN development_completions ON development_completions.task_id = tasks.id
+        WHERE tasks.state = 'completed'
+    """)}
+
+
 class DurableQueue:
     def __init__(self, path):
         self.path = path
@@ -62,10 +81,12 @@ class DurableQueue:
                 kind TEXT NOT NULL, detail TEXT NOT NULL)""")
             c.execute("""CREATE TABLE IF NOT EXISTS development_completions(
                 task_id TEXT PRIMARY KEY, reviewed_at INTEGER NOT NULL)""")
-    def admit(self, tasks, approved_ids, completed_ids, limit=50, *, count_only_approved=False):
-        approved, completed = set(approved_ids), set(completed_ids)
+    def admit(self, tasks, approved_ids, completed_ids=None, limit=50, *, count_only_approved=False):
+        """Use verified database completions unless the caller supplies a completion snapshot."""
+        approved = set(approved_ids)
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
+            completed = (_reviewed_completed_ids(c) if completed_ids is None else set(completed_ids))
             if count_only_approved:
                 ready = sum(tid in approved for (tid,) in
                             c.execute("SELECT id FROM tasks WHERE state='ready'"))
@@ -80,13 +101,7 @@ class DurableQueue:
                     continue
                 if task.get("status", task.get("state")) not in ("Pending", "Ready", "candidate"):
                     continue
-                dependencies = task.get("depends_on", [])
-                if (not isinstance(dependencies, list)
-                        or any(not isinstance(dep, str) or not dep for dep in dependencies)):
-                    raise ValueError("invalid_depends_on:" + tid)
-                if tid in dependencies:
-                    raise ValueError("self_dependency:" + tid)
-                if not set(dependencies).issubset(completed):
+                if not _dependencies(task).issubset(completed):
                     continue
                 paths = task.get("paths", [])
                 if not isinstance(paths, list) or any(
@@ -134,12 +149,15 @@ class DurableQueue:
                 or type(independent_author_slots) is not int
                 or independent_author_slots not in (1, 2, 3, 4)):
             raise ValueError("invalid lease parameters")
-        approved = None if approved_tasks is None else {
-            task["id"]: json.dumps(task, sort_keys=True, ensure_ascii=False)
-            for task in approved_tasks
-        }
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
+            approved = None
+            if approved_tasks is not None:
+                completed = _reviewed_completed_ids(c)
+                approved = {
+                    task["id"]: json.dumps(task, sort_keys=True, ensure_ascii=False)
+                    for task in approved_tasks if _dependencies(task).issubset(completed)
+                }
             expired = c.execute("SELECT id FROM tasks WHERE state='leased' AND expires<=?", (now,)).fetchall()
             for (tid,) in expired:
                 c.execute("UPDATE tasks SET state='review_required',failure='lease_expired_unknown_effect' WHERE id=?", (tid,))
