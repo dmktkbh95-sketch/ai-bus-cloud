@@ -189,5 +189,64 @@ class DispatchEfficiencyTests(unittest.TestCase):
         self.assertEqual(result["attempted"],0)
 
 
+    def test_integration_focus_parks_general_orders_and_refills(self):
+        self.add("p","m",[d.TASKS[6]])
+        self.assertEqual(d.refill_registered(self.con,self.registry,lambda *a:True,
+                                             focus="integration"),2)
+        result=d.tick(self.con,registered=self.registry,verified_free=lambda *a:True,
+                      reserve=lambda *a:True,call=lambda p,m,s,t:self.calls.append(t) or "candidate",
+                      max_calls=4,focus="integration")
+        self.assertEqual(result["returned"],2)
+        self.assertEqual(result["focus"],"integration")
+        self.assertTrue(all(t in d.INTEGRATION_TASKS for t in self.calls))
+        self.assertEqual(self.con.execute("SELECT state FROM ai_work_orders WHERE task=?",
+                                         (d.TASKS[6],)).fetchone(),("pending",))
+        self.assertEqual(self.tick()["returned"],1)
+
+    def test_integration_focus_respects_unrelated_inflight_fence(self):
+        self.add("p","m",[d.TASKS[6],d.INTEGRATION_TASKS[0]])
+        with self.con:
+            self.con.execute("UPDATE ai_work_orders SET state='in_flight' WHERE task=?",
+                             (d.TASKS[6],))
+        self.assertEqual(d.refill_registered(self.con,{"p":["m"]},
+                    lambda *a:self.fail("inflight refilled"),focus="integration"),0)
+        result=d.tick(self.con,registered=self.registry,verified_free=lambda *a:True,
+                      reserve=lambda *a:self.fail("busy route reserved"),
+                      call=lambda *a:self.fail("busy route called"),focus="integration")
+        self.assertEqual(result["attempted"],0)
+
+    def test_integration_focus_never_bypasses_verification_or_quota(self):
+        self.add("p","m",[d.INTEGRATION_TASKS[0]])
+        for verified,expected in [(False,"waiting_free_verification"),(True,"waiting_quota")]:
+            result=d.tick(self.con,registered=self.registry,verified_free=lambda *a:verified,
+                          reserve=lambda *a:False,call=lambda *a:self.fail("unsafe call"),
+                          focus="integration")
+            self.assertEqual(result["states"],{expected:1})
+
+    def test_integration_focus_exhaustion_does_not_expand_scope(self):
+        self.add("p","m",d.INTEGRATION_TASKS)
+        with self.con:
+            self.con.execute("UPDATE ai_work_orders SET state='returned'")
+        self.assertEqual(d.refill_registered(self.con,{"p":["m"]},
+                    lambda *a:self.fail("exhausted route verified"),focus="integration"),0)
+        self.assertEqual(d.tick(self.con,registered=self.registry,verified_free=lambda *a:True,
+                   reserve=lambda *a:self.fail("scope expanded"),
+                   call=lambda *a:self.fail("scope expanded"),focus="integration")["attempted"],0)
+
+    def test_focus_adapter_and_invalid_focus(self):
+        class Worker:
+            def free_pools(_): return {"p":["m"]}
+            def reserve_free_quota(_,p): return True
+        class Calls:
+            def ask_free_once(_,p,system,task,model=None):
+                self.assertIn(task,d.INTEGRATION_TASKS)
+                return "fixture"
+        result=d.collab_tick(self.con,Worker(),Calls(),lambda *a:True,refill=True,
+                             focus="integration")
+        self.assertEqual(result["returned"],1)
+        with self.assertRaisesRegex(ValueError,"invalid_dispatch_focus"):
+            d.collab_tick(self.con,Worker(),Calls(),lambda *a:True,focus="all")
+
+
 if __name__ == "__main__":
     unittest.main()
