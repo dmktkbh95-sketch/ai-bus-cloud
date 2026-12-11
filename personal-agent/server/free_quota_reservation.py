@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 KST = ZoneInfo("Asia/Seoul")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 MAX_STATE_BYTES = 65536
+MAX_PROVIDERS = 128
 
 
 def _unique_keys(pairs):
@@ -31,7 +32,7 @@ def _read(path, day):
     old_day = date.fromisoformat(data["day"])
     counts = data["counts"]
     if (data["day"] != old_day.isoformat() or old_day > day
-            or not isinstance(counts, dict) or len(counts) > 128
+            or not isinstance(counts, dict) or len(counts) > MAX_PROVIDERS
             or any(not NAME.fullmatch(k) or type(v) is not int or v < 0
                    for k, v in counts.items())):
         raise ValueError("invalid_quota_state")
@@ -82,6 +83,8 @@ def reserve(path, provider, limit, *, now=None):
             current = now if now is not None else datetime.now(KST)
             day = current.astimezone(KST).date()
             counts = _read(path, day)
+            if provider not in counts and len(counts) >= MAX_PROVIDERS:
+                return False
             if counts.get(provider, 0) >= limit:
                 return False
             counts[provider] = counts.get(provider, 0) + 1
