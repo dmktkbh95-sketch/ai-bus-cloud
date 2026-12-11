@@ -202,6 +202,63 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
         self.assertEqual(self.q.claim("w", 100, approved_tasks=[dependent, independent]), ("i", 1))
         self.assertIsNone(self.q.claim("other", 201, approved_tasks=[dependent]))
 
+    def test_ready_cancellation_is_durable_and_never_completes_dependency(self):
+        first = {"id": "a", "state": "candidate", "paths": ["a.py"]}
+        dependent = {"id": "b", "state": "candidate", "paths": ["b.py"], "depends_on": ["a"]}
+        self.q.admit([first], {"a"})
+        self.assertEqual(self.q.cancel("a", 100), "cancelled")
+        reopened = DurableQueue(self.path)
+        self.assertEqual(reopened.cancel("a", 101), "cancelled")
+        self.assertEqual(reopened.admit([first, dependent], {"a", "b"}), [])
+        self.assertIsNone(reopened.claim("w", 102))
+        self.assertEqual(reopened.completed_ids(), set())
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM events WHERE kind='cancelled'").fetchone()[0], 1)
+
+    def test_lease_cancellation_fences_old_worker_before_publication(self):
+        self.admit([("a", "a.py")])
+        self.assertEqual(self.q.claim("w", 100), ("a", 1))
+        self.assertEqual(DurableQueue(self.path).cancel("a", 101), "cancelled")
+        self.assertFalse(self.q.heartbeat("a", "w", 1, 102))
+        self.assertFalse(self.q.finish("a", "w", 1, 102, {}))
+        self.assertFalse(self.q.mark_publication_scope("a", "w", 1, 102, "haru/dev-a-1"))
+        self.assertFalse(self.q.fail("a", "w", 1, 102, "transient", retryable=True))
+        self.assertIsNone(self.q.claim("w", 103))
+
+    def test_cancellation_during_or_after_publication_reservation_holds_scope(self):
+        self.admit([("a", "a.py")])
+        self.assertEqual(self.q.claim("w", 100), ("a", 1))
+        other = DurableQueue(self.path)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            publication = pool.submit(self.q.mark_publication_scope, "a", "w", 1, 101, "haru/dev-a-1")
+            cancellation = pool.submit(other.cancel, "a", 101)
+        reserved, result = publication.result(), cancellation.result()
+        self.assertEqual(result, "review_required" if reserved else "cancelled")
+        self.assertEqual(other.cancel("a", 102), result)
+        with sqlite3.connect(self.path) as db:
+            scope, = db.execute("SELECT publication_ref FROM tasks WHERE id='a'").fetchone()
+        self.assertEqual(scope, "haru/dev-a-1" if reserved else None)
+
+    def test_reserved_and_expired_leases_require_reconciliation(self):
+        self.admit([("a", "a.py"), ("b", "b.py")])
+        self.assertEqual(self.q.claim("w", 100, ttl=5), ("a", 1))
+        self.assertEqual(self.q.claim("other", 100), ("b", 1))
+        self.assertTrue(self.q.mark_publication_scope("b", "other", 1, 101, "haru/dev-b-1"))
+        self.assertEqual(self.q.cancel("b", 102), "review_required")
+        self.assertEqual(self.q.cancel("a", 105), "review_required")
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT id,state,publication_ref FROM tasks ORDER BY id").fetchall(),
+                             [("a", "review_required", None), ("b", "review_required", "haru/dev-b-1")])
+
+    def test_cancellation_leaves_review_receipt_intact(self):
+        self.admit([("a", "a.py")])
+        self.q.claim("w", 100)
+        receipt = {"publication": "local_only", "commit_sha": "a" * 40}
+        self.assertTrue(self.q.finish("a", "w", 1, 101, receipt))
+        self.assertEqual(self.q.cancel("a", 102), "not_cancellable")
+        self.assertEqual(self.q.pending_review(), ("a", receipt))
+        self.assertEqual(self.q.cancel("missing", 102), "not_found")
+
     def test_nonfinite_leases_rejected(self):
         self.admit([("a", "a.py")])
         for ttl in (True, float("nan"), float("inf"), 0):
