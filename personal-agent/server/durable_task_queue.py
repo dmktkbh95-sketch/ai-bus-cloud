@@ -3,8 +3,27 @@
 Expired leases have unknown effects and require review before another attempt.
 """
 import json
+import math
 import sqlite3
+import unicodedata
 from contextlib import closing
+
+def _path_key(path):
+    # Mac volumes may be case-insensitive and Unicode-normalizing.
+    # Treat aliases conservatively on all hosts; do not change actual Git paths.
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def _valid_path(path):
+    return (isinstance(path, str) and bool(path) and not path.startswith("/")
+            and "\\" not in path and ":" not in path
+            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in path)
+            and all(part not in ("", ".", "..") for part in path.split("/")))
+
+
+def _positive_number(value):
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
 
 class DurableQueue:
     def __init__(self, path):
@@ -35,8 +54,8 @@ class DurableQueue:
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
             if count_only_approved:
-                ready = sum(c.execute("SELECT 1 FROM tasks WHERE state='ready' AND id=?", (tid,)).fetchone()
-                            is not None for tid in approved)
+                ready = sum(tid in approved for (tid,) in
+                            c.execute("SELECT id FROM tasks WHERE state='ready'"))
             else:
                 ready = c.execute("SELECT count(*) FROM tasks WHERE state='ready'").fetchone()[0]
             added = []
@@ -50,8 +69,7 @@ class DurableQueue:
                     continue
                 paths = task.get("paths", [])
                 if not isinstance(paths, list) or any(
-                    not isinstance(p, str) or not p or p.startswith("/") or
-                    any(part in ("", ".", "..") for part in p.split("/")) for p in paths
+                    not _valid_path(p) for p in paths
                 ):
                     raise ValueError("invalid_reserved_paths")
                 raw = json.dumps(task, sort_keys=True, ensure_ascii=False)
@@ -68,8 +86,10 @@ class DurableQueue:
               require_review=False, approved_tasks=None, allow_unrelated_review=False,
               independent_author_slots=1):
         """Claim a task, optionally waiting for review before starting another."""
-        if (not worker or ttl <= 0 or max_workers <= 0
-                or not isinstance(independent_author_slots, int)
+        if (not isinstance(worker, str) or not worker.strip()
+                or not _positive_number(ttl) or type(max_workers) is not int or max_workers <= 0
+                or type(now) not in (int, float) or not math.isfinite(now)
+                or type(independent_author_slots) is not int
                 or independent_author_slots not in (1, 2, 3, 4)):
             raise ValueError("invalid lease parameters")
         approved = None if approved_tasks is None else {
@@ -88,6 +108,9 @@ class DurableQueue:
             if require_review and allow_unrelated_review and c.execute("""SELECT 1 FROM tasks
                 WHERE state='review_required' AND receipt IS NULL AND publication_ref IS NULL LIMIT 1""").fetchone():
                 return None
+            # One active lease per worker identity, even across independent DB connections.
+            if c.execute("SELECT 1 FROM tasks WHERE state='leased' AND worker=?", (worker,)).fetchone():
+                return None
             active = c.execute("SELECT paths FROM tasks WHERE state='leased'").fetchall()
             author_capacity = (independent_author_slots if require_review and allow_unrelated_review
                                else max_workers)
@@ -97,20 +120,20 @@ class DurableQueue:
             if require_review and allow_unrelated_review:
                 reserved += c.execute("""SELECT paths FROM tasks
                     WHERE state IN ('awaiting_review', 'review_required')""").fetchall()
-            occupied = set().union(*(set(json.loads(r[0])) for r in reserved))
+            occupied = set().union(*({_path_key(p) for p in json.loads(r[0])} for r in reserved))
             active_empty = any(not json.loads(r[0]) for r in reserved)
             row = None
             # An earlier retry owns its path scope until the bounded delay expires.
             delayed = [row[2:] for row in c.execute("""SELECT id,payload,paths FROM tasks
                        WHERE state='ready' AND attempts>0 AND retry_after>?""", (now,))
                        if approved is None or approved.get(row[0]) == row[1]]
-            delayed_paths = set().union(*(set(json.loads(r[0])) for r in delayed))
+            delayed_paths = set().union(*({_path_key(p) for p in json.loads(r[0])} for r in delayed))
             delayed_empty = any(not json.loads(r[0]) for r in delayed)
             for candidate in c.execute("""SELECT id,token,paths,payload FROM tasks
                 WHERE state='ready' AND retry_after<=? ORDER BY rowid""", (now,)):
                 if approved is not None and approved.get(candidate[0]) != candidate[3]:
                     continue
-                paths = set(json.loads(candidate[2]))
+                paths = {_path_key(p) for p in json.loads(candidate[2])}
                 if (reserved and (not paths or active_empty or paths & occupied)
                         or delayed and (not paths or delayed_empty or paths & delayed_paths)):
                     continue
@@ -150,6 +173,8 @@ class DurableQueue:
                 AND worker=? AND token=? AND expires>?""", (tid, worker, token, now)).fetchone() is not None
 
     def heartbeat(self, tid, worker, token, now, ttl=300):
+        if not _positive_number(ttl) or type(now) not in (int, float) or not math.isfinite(now):
+            raise ValueError("invalid lease parameters")
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             return c.execute("""UPDATE tasks SET expires=? WHERE id=? AND state='leased'
                 AND worker=? AND token=? AND expires>?""",
@@ -179,11 +204,15 @@ class DurableQueue:
     def fail(self, tid, worker, token, now, reason, retryable=False, max_attempts=2, retry_delay=0, *, return_state=False):
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
-            row = c.execute("SELECT attempts FROM tasks WHERE id=? AND state='leased' AND worker=? AND token=? AND expires>?",
+            row = c.execute("SELECT attempts, publication_ref FROM tasks WHERE id=? AND state='leased' AND worker=? AND token=? AND expires>?",
                             (tid,worker,token,now)).fetchone()
             if not row:
                 return False
-            if retryable:
+            # Once publication scope was recorded, a failure is not proof of no remote effect.
+            # Keep the branch and path reservation for host reconciliation.
+            if row[1] is not None:
+                state = 'review_required'
+            elif retryable:
                 state = 'ready' if row[0] < max_attempts else 'failed'
             else:
                 state = 'review_required'
