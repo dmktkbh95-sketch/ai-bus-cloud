@@ -134,6 +134,51 @@ def _approved_ready_count(connection, approved, completed):
     return count
 
 
+def _stalled_refill_paths(connection, tasks, approved, completed, now, limit):
+    """Allow one extra ready row only at a full, stalled approval queue."""
+    ready = list(connection.execute("SELECT id,payload,retry_after FROM tasks WHERE state='ready'"))
+    if len(ready) != limit:
+        return None
+    expected = {task["id"]: json.dumps(task, sort_keys=True, ensure_ascii=False)
+                for task in tasks
+                if task["id"] in approved and task["id"] not in completed
+                and _dependencies(task).issubset(completed)}
+    if any(retry_after <= now and expected.get(tid) == payload
+           for tid, payload, retry_after in ready):
+        return None
+
+    latest = previous = 0
+    for tid, at in connection.execute("""
+        SELECT task_id, reviewed_at FROM development_completions
+        WHERE reviewed_at>? AND reviewed_at<=?
+    """, (now - 7200, now)):
+        if tid in completed:
+            if at > now - 3600:
+                latest += 1
+            else:
+                previous += 1
+    if latest > previous:
+        return None
+
+    paths = set()
+    for state, raw, unknown in connection.execute("""
+        SELECT state,paths,(receipt IS NULL AND publication_ref IS NULL)
+        FROM tasks WHERE state IN ('ready','leased','awaiting_review','review_required')
+    """):
+        if state == "review_required" and unknown:
+            return None
+        try:
+            row_paths = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(row_paths, list) or not row_paths or any(
+            not _valid_path(path) for path in row_paths
+        ):
+            return None
+        paths.update(map(_path_key, row_paths))
+    return paths
+
+
 class DurableQueue:
     def __init__(self, path):
         self.path = path
@@ -169,11 +214,13 @@ class DurableQueue:
             c.execute("CREATE INDEX IF NOT EXISTS tasks_state_idx ON tasks(state)")
             c.execute("CREATE INDEX IF NOT EXISTS events_kind_task_seq_idx ON events(kind,task_id,seq)")
             c.execute("CREATE INDEX IF NOT EXISTS completions_reviewed_at_idx ON development_completions(reviewed_at)")
-    def admit(self, tasks, approved_ids, completed_ids=None, limit=50, *, count_only_approved=False, now=None):
+    def admit(self, tasks, approved_ids, completed_ids=None, limit=50, *, count_only_approved=False, now=None, stall_relief=False):
         """Use verified DB completions by default; optionally count only eligible approved ready rows."""
         if now is not None and (type(now) not in (int, float) or not math.isfinite(now)):
             raise ValueError("invalid_admission_time")
         approved = set(approved_ids)
+        if count_only_approved:
+            tasks = tuple(tasks)
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
             ready_since = time.time() if now is None else now
@@ -182,10 +229,13 @@ class DurableQueue:
                 ready = _approved_ready_count(c, approved, completed)
             else:
                 ready = c.execute("SELECT count(*) FROM tasks WHERE state='ready'").fetchone()[0]
+            relief_paths = None
+            if stall_relief and count_only_approved and completed_ids is None and ready >= limit and limit > 0:
+                relief_paths = _stalled_refill_paths(c, tasks, approved, completed, ready_since, limit)
             added = []
             for task in tasks:
                 tid = task["id"]
-                if ready >= limit:
+                if ready >= limit and (relief_paths is None or added):
                     break
                 if tid not in approved or tid in completed:
                     continue
@@ -201,6 +251,8 @@ class DurableQueue:
                     not _valid_path(p) for p in paths
                 ):
                     raise ValueError("invalid_reserved_paths")
+                if relief_paths is not None and (not paths or relief_paths.intersection(map(_path_key, paths))):
+                    continue
                 dedup_key = task.get("dedup_key")
                 if dedup_key is not None and (
                     not isinstance(dedup_key, str) or not DEDUP_KEY.fullmatch(dedup_key)
@@ -209,7 +261,7 @@ class DurableQueue:
                 raw = json.dumps(task, sort_keys=True, ensure_ascii=False)
                 old = c.execute("SELECT payload FROM tasks WHERE id=?", (tid,)).fetchone()
                 if old:
-                    if old[0] != raw:
+                    if old[0] != raw and relief_paths is None:
                         raise ValueError("task_definition_changed:" + tid)
                     continue
                 if dedup_key is not None:
@@ -231,6 +283,8 @@ class DurableQueue:
                     added.append(tid)
                     ready += 1
                     c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'admitted','{}')", (tid,))
+                    if relief_paths is not None:
+                        c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'stall_refill','{}')", (tid,))
             return added
     def cancel(self, tid, now):
         """Fence unstarted or leased work; preserve uncertain publication for review."""

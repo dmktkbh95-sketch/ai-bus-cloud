@@ -77,7 +77,7 @@ def _approved_tasks(catalog_path, approval_path):
 
 def _admit_tasks(queue, tasks):
     return queue.admit(tasks, {task["id"] for task in tasks},
-                       count_only_approved=True)
+                       count_only_approved=True, stall_relief=True)
 
 
 def admit_approved(queue, catalog_path, approval_path):

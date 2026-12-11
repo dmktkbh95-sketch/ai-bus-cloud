@@ -1,5 +1,6 @@
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
@@ -40,6 +41,43 @@ class DurableQueueTests(unittest.TestCase):
             self.assertRegex(q.reviewed_completion_digest("a"), r"^[0-9a-f]{64}$")
             self.assertEqual(q.admit([dependent], {"b"}), ["b"])
             self.assertEqual(q.claim("author", 102, approved_tasks=[dependent]), ("b", 1))
+
+    def test_stalled_admission_adds_one_disjoint_work_item_during_backoff(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(Path(d) / "queue.db")
+            a = {"id": "a", "state": "candidate", "paths": ["a.py"]}
+            overlap = {"id": "overlap", "state": "candidate", "paths": ["a.py"]}
+            b = {"id": "b", "state": "candidate", "paths": ["b.py"]}
+            c = {"id": "c", "state": "candidate", "paths": ["c.py"]}
+            catalog = [a, overlap, b, c]
+            ids = {task["id"] for task in catalog}
+            self.assertEqual(q.admit(catalog, ids, limit=1, count_only_approved=True, now=100), ["a"])
+            self.assertEqual(q.claim("w1", 100, approved_tasks=catalog), ("a", 1))
+            self.assertTrue(q.fail("a", "w1", 1, 101, "temporary", retryable=True, retry_delay=60))
+            self.assertEqual(q.admit(catalog, ids, limit=1, count_only_approved=True, now=102, stall_relief=True), ["b"])
+            self.assertEqual(q.admit(catalog, ids, limit=1, count_only_approved=True, now=103, stall_relief=True), [])
+            self.assertEqual(q.claim("w1", 103, approved_tasks=catalog), ("b", 1))
+
+    def test_rising_verified_throughput_keeps_regular_admission_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(Path(d) / "queue.db")
+            now = int(time.time())
+            a = {"id": "a", "state": "candidate", "paths": ["a.py"]}
+            retry = {"id": "retry", "state": "candidate", "paths": ["retry.py"]}
+            other = {"id": "other", "state": "candidate", "paths": ["other.py"]}
+            self.assertEqual(q.admit([a], {"a"}, now=now), ["a"])
+            self.assertEqual(q.claim("w1", now), ("a", 1))
+            receipt = {"task_id": "a", "lease_token": 1, "commit_sha": "a" * 40,
+                       "publication": "local_only", "model": {"model": "writer-1"}}
+            self.assertTrue(q.finish("a", "w1", 1, now, receipt))
+            self.assertTrue(q.review_local("a", True, "reviewed", commit_sha=receipt["commit_sha"],
+                                           reviewer="reviewer-1"))
+            now = int(time.time())
+            self.assertEqual(q.admit([retry], {"retry"}, limit=1, now=now), ["retry"])
+            self.assertEqual(q.claim("w1", now), ("retry", 1))
+            self.assertTrue(q.fail("retry", "w1", 1, now, "temporary", retryable=True, retry_delay=60))
+            self.assertEqual(q.admit([retry, other], {"retry", "other"}, limit=1,
+                                     count_only_approved=True, now=now, stall_relief=True), [])
 
     def test_admission_and_restart(self):
         with tempfile.TemporaryDirectory() as d:
