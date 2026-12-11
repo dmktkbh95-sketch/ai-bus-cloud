@@ -259,6 +259,10 @@ def author_slots():
         return 1
 
 
+def _queue_counts(db):
+    return dict(db.execute("SELECT state, COUNT(*) FROM tasks GROUP BY state"))
+
+
 def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
          canonical_dir=None, admit_only=False):
     coverage = {}
@@ -280,7 +284,10 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
         added = admit_approved(queue, catalog, approvals)
         coverage["admitted_now"] = len(added)
         if admit_only:
-            return {"state": "admission_only", "local_validation": True, **coverage}
+            with closing(sqlite3.connect(queue.path)) as db:
+                counts = _queue_counts(db)
+            return {"state": "admission_only", "local_validation": True,
+                    "counts": counts, **coverage}
     scheduler, inventory = prepare_scheduler(state / "model-calls.db",
                                              roster or MacModelRoster(), runtime)
     slots = min(author_slots(), len(scheduler.available_author_models))
@@ -305,7 +312,7 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
             results = list(pool.map(author_tick, range(1, slots + 1)))
             result = {"state": "parallel_tick", "authors": results, "review": reviewer.result() if reviewer else None}
     with closing(sqlite3.connect(queue.path)) as db:
-        counts = dict(db.execute("SELECT state, COUNT(*) FROM tasks GROUP BY state"))
+        counts = _queue_counts(db)
         integrated_last_hour = db.execute("""
             SELECT COUNT(DISTINCT task_id) FROM events WHERE kind='local_integration'
             AND json_extract(detail, '$.verified_at')>=?
