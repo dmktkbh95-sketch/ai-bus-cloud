@@ -40,13 +40,29 @@ class WorkerPrerequisite(RuntimeError):
 def require_local_models(scheduler):
     try:
         with providers.local_opener().open("http://127.0.0.1:11434/api/tags", timeout=5) as response:
-            installed = json.loads(response.read(MAX_RESPONSE + 1))["models"]
-        names = {row["model"] for row in installed}
+            raw = response.read(MAX_RESPONSE + 1)
+        if len(raw) > MAX_RESPONSE:
+            raise ValueError("model_inventory_limit")
+        installed = json.loads(raw)["models"]
+        if not isinstance(installed, list):
+            raise ValueError("model_inventory_invalid")
+        names = {row["model"] for row in installed
+                 if isinstance(row, dict) and isinstance(row.get("model"), str)}
     except (OSError, KeyError, TypeError, ValueError) as exc:
+        scheduler.available_author_models = ()
         raise WorkerPrerequisite("ollama_unavailable") from exc
-    required = {*scheduler.author_models, scheduler.review_model}
-    if not required <= names:
-        raise WorkerPrerequisite("ollama_model_missing")
+    # Retain the full configured roster for historical review attribution.
+    # Only use installed approved author models for new work.
+    scheduler.available_author_models = tuple(
+        model for model in scheduler.author_models if model in names)
+    if scheduler.review_model not in names:
+        scheduler.available_author_models = ()
+        raise WorkerPrerequisite("ollama_reviewer_missing")
+    if not scheduler.available_author_models:
+        raise WorkerPrerequisite("ollama_author_missing")
+    return {"available_authors": list(scheduler.available_author_models),
+            "missing_authors": [m for m in scheduler.author_models if m not in names],
+            "reviewer_available": True}
 
 
 def ollama_request(model, messages, schema, max_tokens, timeout, *, options=None):
@@ -80,6 +96,9 @@ class LocalScheduler:
     def __init__(self, path, author_models, review_model, *, transport=ollama_request):
         self.path = path
         self.author_models = tuple(dict.fromkeys(author_models))
+        # The service entry points refresh this roster from the loopback
+        # Ollama inventory before claiming a task.
+        self.available_author_models = self.author_models
         self.review_model = review_model
         self.transport = transport
         if (not self.author_models or review_model in self.author_models
@@ -106,11 +125,14 @@ class LocalScheduler:
     def select(self, task):
         with closing(sqlite3.connect(self.path)) as db:
             counts = dict(db.execute("SELECT model, COUNT(*) FROM model_calls GROUP BY model"))
-        return ModelRoute("ollama", min(self.author_models, key=lambda name: counts.get(name, 0)), 0)
+        if not self.available_author_models:
+            raise WorkerPrerequisite("ollama_author_missing")
+        return ModelRoute("ollama", min(self.available_author_models,
+                                        key=lambda name: counts.get(name, 0)), 0)
 
     def reserve_free(self, call_id, route):
         if (route.provider != "ollama" or route.max_cost_krw != 0
-                or route.model not in (*self.author_models, self.review_model)):
+                or route.model not in (*self.available_author_models, self.review_model)):
             return False
         with closing(sqlite3.connect(self.path)) as db, db:
             return db.execute("INSERT OR IGNORE INTO model_calls VALUES(?,?,'reserved',NULL,NULL)",

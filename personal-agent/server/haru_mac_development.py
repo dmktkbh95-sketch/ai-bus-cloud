@@ -29,11 +29,13 @@ class MacScheduler(LocalScheduler):
         # bounded attempt after the primary has already been dispatched.
         brief = task["text"].partition("\nImplementation constraints: ")[2]
         short_contract = bool(brief) and len(brief) <= 200
-        models = self.author_models[::-1] if short_contract else self.author_models
+        models = self.available_author_models[::-1] if short_contract else self.available_author_models
         if previous:
-            model = next(model for model in models if model != previous[0])
+            model = next((name for name in models if name != previous[0]), None)
         else:
-            model = models[0]
+            model = models[0] if models else None
+        if model is None:
+            raise ModelOutputRejected("mac_alternate_author_unavailable")
         return ModelRoute("ollama", model, 0)
 
 
@@ -208,8 +210,8 @@ def tick(repo, state, catalog, approvals, base):
     scheduler = MacScheduler(state / "model-calls.db",
                              ["qwen2.5-coder:7b", "qwen2.5:0.5b"], "gemma3:270m",
                              transport=mac_ollama_request)
-    require_local_models(scheduler)
-    slots = author_slots()
+    inventory = require_local_models(scheduler)
+    slots = min(author_slots(), len(scheduler.available_author_models))
 
     def author_tick(slot):
         return run_approved_code_task(
@@ -237,7 +239,8 @@ def tick(repo, state, catalog, approvals, base):
             AND json_extract(detail, '$.verified_at')>=?
         """, (int(time.time()) - 3600,)).fetchone()[0]
     return {**result, "counts": counts, "integrated_last_hour": integrated_last_hour,
-            "local_validation": True, "author_slots": slots, **coverage}
+            "local_validation": True, "author_slots": slots,
+            "model_inventory": inventory, **coverage}
 
 
 def _tick_progress(result):
