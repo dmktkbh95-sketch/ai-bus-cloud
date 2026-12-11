@@ -85,6 +85,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlparse
 
+import action_preview
 import context
 import jobs
 import memory
@@ -1886,8 +1887,18 @@ class Handler(BaseHTTPRequestHandler):
             self._error(500, '서버 내부 오류가 났어요.')
             return
 
+        reply = result['reply']
+        parsed = tools.parse(reply)
+        preview = None
+        if not parsed['calls'] and action_preview.is_candidate(reply):
+            try:
+                with closing(connect()) as con, con:
+                    preview = action_preview.preview_model_reply(reply, message, con)
+            except sqlite3.Error:
+                preview = action_preview.evidence_unavailable()
+
         try:
-            save_exchange(conversation_id, message, result['reply'], result['provider'],
+            save_exchange(conversation_id, message, reply, result['provider'],
                           result['model'], built['persona']['id'], owner=owner)
             save_memories(memory.normalize_many(payload.get('memory')))
         except sqlite3.Error as err:
@@ -1899,7 +1910,6 @@ class Handler(BaseHTTPRequestHandler):
         tool_calls = []
         tool_results = []
         tool_errors = []
-        parsed = tools.parse(result['reply'])
         if parsed['calls']:
             try:
                 with closing(connect()) as con, con:
@@ -1923,7 +1933,7 @@ class Handler(BaseHTTPRequestHandler):
                 sys.stderr.write('DB 오류(도구 호출): %s\n' % err)
                 tool_errors.append({'name': 'job', 'code': 'db_error'})
 
-        self._json(200, {
+        response = {
             'ok': True,
             'conversationId': conversation_id,
             'conversationIdGenerated': id_generated,
@@ -1931,7 +1941,7 @@ class Handler(BaseHTTPRequestHandler):
             'conversationSource': 'server_new' if id_generated else 'body',
             # 이 방의 이력이 우리 DB에 있었는가 — 새 방('server_new')을 "이어졌다"고 표시하지 않는다.
             'context_continued': bool(context_continued),
-            'reply': result['reply'],
+            'reply': reply,
             'provider': result['provider'],
             'model': result['model'],
             'usage': result.get('usage'),
@@ -1944,7 +1954,10 @@ class Handler(BaseHTTPRequestHandler):
             'toolCalls': tool_calls,
             'toolResults': tool_results,
             'toolErrors': tool_errors,
-        })
+        }
+        if preview is not None:
+            response['actionPreview'] = preview
+        self._json(200, response)
 
 
     # -- OpenAI 호환(/v1) ------------------------------------------
