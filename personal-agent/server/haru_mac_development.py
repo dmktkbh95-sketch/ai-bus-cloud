@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from autonomous_code_loop import admit_approved, run_approved_code_task
-from autonomous_code_runner import COMMIT_SHA, MAC_REVIEWED_REF, SAFE_BASE, SAFE_TASK, TEST_HARNESS, command
+from autonomous_code_runner import COMMIT_SHA, MAC_REVIEWED_REF, SAFE_BASE, SAFE_TASK, TEST_HARNESS, TEST_PATTERN, command
 from budgeted_model_patch import ModelOutputRejected, ModelRoute
 from durable_task_queue import DurableQueue
 import macos_dev_sandbox
@@ -154,6 +154,37 @@ def mac_ollama_request(model, messages, schema, max_tokens, timeout, *, runtime=
         raise ModelOutputRejected("mac_local_model_timeout") from exc
 
 
+def run_integration_regressions(worktree, patterns, *, workers=1):
+    """Run every distinct approved pattern in its own read-only sandbox process.
+
+    Each macos_dev_sandbox.run_tests invocation owns private scratch space.
+    No cross-head reuse or skipped tests. All started subprocesses must finish
+    before the caller removes the worktree.
+    """
+    if type(workers) is not int or not 1 <= workers <= 2:
+        raise ValueError("invalid_integration_test_workers")
+    patterns = tuple(patterns)
+    if not patterns or any(not isinstance(p, str) or not TEST_PATTERN.fullmatch(p)
+                           for p in patterns):
+        raise ValueError("invalid_integration_test_pattern")
+    patterns = tuple(sorted(set(patterns)))
+    started = time.monotonic()
+
+    def run(pattern):
+        macos_dev_sandbox.run_tests(worktree, TEST_HARNESS, pattern)
+
+    capacity = min(workers, len(patterns))
+    if capacity == 1:
+        for pattern in patterns:
+            run(pattern)
+    else:
+        with ThreadPoolExecutor(max_workers=capacity) as pool:
+            tuple(pool.map(run, patterns))
+    return {"test_workers": capacity,
+            "test_elapsed_ms": round((time.monotonic() - started) * 1000),
+            "test_patterns_passed": len(patterns)}
+
+
 def integrate_reviewed(queue, repo, task, sha, base):
     """Test and atomically advance the isolated Mac development branch."""
     if not SAFE_BASE.fullmatch(base):
@@ -188,14 +219,17 @@ def integrate_reviewed(queue, repo, task, sha, base):
         worktree = Path(directory) / "source"
         git("worktree", "add", "--detach", str(worktree), merged)
         try:
-            for pattern in sorted(patterns):
-                macos_dev_sandbox.run_tests(worktree, TEST_HARNESS, pattern)
+            # Existing resource probe caps concurrency and falls back to serial
+            # on high load, low available memory, or unavailable Mac metrics.
+            test_metrics = run_integration_regressions(
+                worktree, patterns, workers=author_slots())
         finally:
             git("worktree", "remove", "--force", str(worktree))
     git("update-ref", target, merged, current)
     queue.record_event(task["id"], "local_integration",
                        {"reviewed_sha": sha, "integration_sha": merged,
-                        "patterns": sorted(patterns), "verified_at": int(time.time())})
+                        "patterns": sorted(patterns), "verified_at": int(time.time()),
+                        **test_metrics})
     return merged
 
 
