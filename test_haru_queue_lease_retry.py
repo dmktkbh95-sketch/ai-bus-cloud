@@ -56,6 +56,79 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
             with self.subTest(p=p), self.assertRaises(ValueError):
                 self.admit([("bad", p)])
 
+    def test_explicit_key_rejects_alias_without_transferring_task_identity(self):
+        task = {"id": "a", "state": "candidate", "paths": ["a.py"], "dedup_key": "import:123"}
+        self.assertEqual(self.q.admit([task], {"a"}, set()), ["a"])
+        reopened = DurableQueue(self.path)
+        self.assertEqual(reopened.admit([task], {"a"}, set()), [])
+        with self.assertRaisesRegex(ValueError, r"^task_duplicate_key:a$"):
+            reopened.admit([dict(task, id="alias")], {"alias"}, set())
+        with self.assertRaisesRegex(ValueError, r"^task_dedup_key_conflict:a$"):
+            reopened.admit([dict(task, id="alias", paths=["b.py"])], {"alias"}, set())
+        self.assertIsNone(reopened.task("alias"))
+        self.assertEqual(reopened.completed_ids(), set())
+        self.assertEqual(reopened.claim("w", 100), ("a", 1))
+
+    def test_different_keys_and_unkeyed_rows_keep_separate_identities(self):
+        base = {"state": "candidate", "paths": ["shared.py"], "title": "same title"}
+        tasks = [dict(base, id="a", dedup_key="source:1"),
+                 dict(base, id="b", dedup_key="other:1"),
+                 dict(base, id="c"), dict(base, id="d")]
+        self.assertEqual(self.q.admit(tasks, {"a", "b", "c", "d"}, set()), ["a", "b", "c", "d"])
+
+    def test_dedup_conflict_rolls_back_batch_and_event(self):
+        owner = {"id": "a", "state": "candidate", "paths": ["a.py"], "dedup_key": "source:1"}
+        self.q.admit([owner], {"a"}, set())
+        new = dict(owner, id="b", dedup_key="source:2")
+        conflict = dict(owner, id="c", paths=["c.py"])
+        with self.assertRaisesRegex(ValueError, r"^task_dedup_key_conflict:a$"):
+            self.q.admit([new, conflict], {"b", "c"}, set())
+        self.assertIsNone(self.q.task("b"))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT task_id FROM events").fetchall(), [("a",)])
+        self.assertEqual(self.q.admit([new], {"b"}, set()), ["b"])
+
+    def test_concurrent_distinct_ids_cannot_both_admit_same_key(self):
+        base = {"state": "candidate", "paths": ["a.py"], "dedup_key": "source:1"}
+
+        def admit(ident):
+            queue = DurableQueue(self.path)
+            try:
+                return queue.admit([dict(base, id=ident)], {ident}, set())[0]
+            except ValueError as exc:
+                return str(exc)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(admit, ("a", "b")))
+        winner, = [value for value in outcomes if value in {"a", "b"}]
+        self.assertIn("task_duplicate_key:" + winner, outcomes)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT id FROM tasks").fetchall(), [(winner,)])
+            self.assertEqual(db.execute("SELECT task_id FROM events").fetchall(), [(winner,)])
+
+    def test_invalid_keys_are_rejected(self):
+        for key in ("no-namespace", "source:", "source:one two", "source:a/b", True, []):
+            row = {"id": "a", "state": "candidate", "paths": ["a.py"], "dedup_key": key}
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "invalid_task_dedup_key"):
+                self.q.admit([row], {"a"}, set())
+        self.assertIsNone(self.q.task("a"))
+
+    def test_existing_database_migrates_without_backfilling_keys(self):
+        legacy = self.path.with_name("legacy.db")
+        with sqlite3.connect(legacy) as db:
+            db.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, state TEXT NOT NULL, "
+                       "token INTEGER NOT NULL DEFAULT 0, worker TEXT, expires INTEGER)")
+            db.execute("INSERT INTO tasks(id,state) VALUES('old','completed')")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            queues = list(pool.map(DurableQueue, [legacy, legacy]))
+        queue = queues[0]
+        self.assertEqual(queue.completed_ids(), {"old"})
+        row = {"id": "new", "state": "candidate", "paths": ["a.py"], "dedup_key": "source:1"}
+        self.assertEqual(queue.admit([row], {"new"}, queue.completed_ids()), ["new"])
+        with sqlite3.connect(legacy) as db:
+            self.assertEqual(db.execute("SELECT id,dedup_key FROM tasks ORDER BY id").fetchall(),
+                             [("new", "source:1"), ("old", None)])
+
     def test_nonfinite_leases_rejected(self):
         self.admit([("a", "a.py")])
         for ttl in (True, float("nan"), float("inf"), 0):
