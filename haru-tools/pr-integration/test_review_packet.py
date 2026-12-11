@@ -82,6 +82,39 @@ class PacketTests(unittest.TestCase):
         api.get.side_effect=[pr(1),pr(1)]
         self.assertEqual(capture(api,127,HEAD,BASE)["file_count"],1)
 
+    def test_explicit_stacked_base_is_read_only_and_exact(self):
+        api=Mock(repo="owner/repo")
+        ref="haru/p0-next-admission-20261212"
+        item=dict(pr(1),base={"sha":BASE,"ref":ref})
+        api.pages.return_value=[row("x")]
+        api.get.side_effect=[item,item]
+        report=capture(api,127,HEAD,BASE,expected_base_ref=ref)
+        self.assertEqual(report["base_ref"],ref)
+        self.assertFalse(report["merge_authorized"])
+        self.assertFalse(report["approval_granted"])
+        api.get.side_effect=[item]
+        with self.assertRaisesRegex(ValueError,"snapshot"):
+            capture(api,127,HEAD,BASE)
+
+    def test_stacked_base_drift_fails_closed(self):
+        api=Mock(repo="owner/repo")
+        ref="haru/stacked"
+        item=dict(pr(1),base={"sha":BASE,"ref":ref})
+        api.pages.return_value=[row("x")]
+        for changed in (dict(item,base={"sha":"c"*40,"ref":ref}),
+                        dict(item,base={"sha":BASE,"ref":"haru/other"})):
+            api.get.side_effect=[item,changed]
+            with self.assertRaisesRegex(ValueError,"changed_during_inventory"):
+                capture(api,127,HEAD,BASE,expected_base_ref=ref)
+
+    def test_invalid_review_base_never_reads_api(self):
+        for ref in ("main","haru/../main","haru/.hidden","haru/x.lock",
+                    "haru/x//y","haru/x.","haru/x@{1}","haru/x y",None):
+            api=Mock(repo="owner/repo")
+            with self.subTest(ref=ref), self.assertRaisesRegex(ValueError,"base_ref"):
+                capture(api,127,HEAD,BASE,expected_base_ref=ref)
+            api.get.assert_not_called()
+
     def test_lane_routing(self):
         for path,expected in (("personal-agent/deploy/x","infra"),("haru-tools/x","integration"),
                 ("test_queue.py","tests"),("personal-agent/docs/x.md","docs"),
