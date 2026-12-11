@@ -4,6 +4,7 @@ Expired leases have unknown effects and require review before another attempt.
 """
 import json
 import math
+import re
 import sqlite3
 import unicodedata
 from contextlib import closing
@@ -15,6 +16,10 @@ def _path_key(path):
 
 
 def _valid_path(path):
+    # The existing archive intake uses an exact content-digest reservation key,
+    # not a filesystem path. Preserve this one established namespace.
+    if isinstance(path, str) and re.fullmatch(r"zip:[0-9a-f]{64}", path):
+        return True
     return (isinstance(path, str) and bool(path) and not path.startswith("/")
             and "\\" not in path and ":" not in path
             and not any(ord(ch) < 32 or ord(ch) == 127 for ch in path)
