@@ -18,6 +18,7 @@ from budgeted_model_patch import ModelOutputRejected, ModelRoute
 from durable_task_queue import DurableQueue
 import macos_dev_sandbox
 from development_approval_policy import refresh
+from haru_tick_backoff import known_task_outcome
 from haru_dev_service import (
     DEFAULT_OLLAMA_PORT, MAX_OLLAMA_KEEP_ALIVE_SECONDS, DevelopmentService,
     LocalScheduler, is_local_model_name, ollama_loopback_url, ollama_request, read_local_model_names,
@@ -331,8 +332,12 @@ def run_continuously(tick_once, stop, emit, *, idle_seconds=30, active_seconds=1
         try:
             result = tick_once()
             progress = _tick_progress(result)
+            # A known safe failure must not impose global idle time on an
+            # unrelated approved task. The queue enforces per-task retry_after.
+            safe_advance = known_task_outcome(result) or any(
+                known_task_outcome(row) for row in result.get("authors", []))
             failures = 0
-            delay = active_seconds if progress else idle_seconds
+            delay = active_seconds if progress or safe_advance else idle_seconds
         except Exception as exc:
             failures = min(failures + 1, 16)
             delay = min(max_backoff, idle_seconds * 2 ** (failures - 1))

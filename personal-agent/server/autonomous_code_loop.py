@@ -13,6 +13,7 @@ from pathlib import Path
 
 from autonomous_code_runner import CodeRunner, TEST_PATTERN, safe_path
 from budgeted_model_patch import BudgetedModelPatch
+from haru_tick_backoff import known_task_outcome
 
 
 @dataclass(frozen=True)
@@ -131,5 +132,6 @@ def run_forever(queue, catalog_path, approval_path, runner_factory, stop=None, i
             futures = [pool.submit(author_tick, f"code-worker-{i}") for i in (1, 2)]
             results = [f.result() for f in futures]
             if (any(r["state"] == "worker_error" for r in results)
-                    or not any(r["state"] == "awaiting_review" for r in results)):
+                    or not any(r["state"] == "awaiting_review" or known_task_outcome(r)
+                               for r in results)):
                 stop.wait(idle_seconds)
