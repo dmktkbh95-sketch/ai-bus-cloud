@@ -525,11 +525,19 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
                       reviews=reviews, **review_metrics)
     with closing(sqlite3.connect(queue.path)) as db:
         counts = _queue_counts(db)
+        observed_at = int(time.time())
         integrated_last_hour = db.execute("""
             SELECT COUNT(DISTINCT task_id) FROM events WHERE kind='local_integration'
-            AND json_extract(detail, '$.verified_at')>=?
-        """, (int(time.time()) - 3600,)).fetchone()[0]
+            AND json_valid(detail)
+            AND json_type(detail, '$.verified_at')='integer'
+            AND json_extract(detail, '$.verified_at')>? AND json_extract(detail, '$.verified_at')<=?
+        """, (observed_at - 3600, observed_at)).fetchone()[0]
+        reviewed_last_hour = db.execute("""
+            SELECT COUNT(*) FROM development_completions c JOIN tasks t ON t.id=c.task_id
+            WHERE t.state='completed' AND c.reviewed_at>? AND c.reviewed_at<=?
+        """, (observed_at - 3600, observed_at)).fetchone()[0]
     return {**result, "counts": counts, "integrated_last_hour": integrated_last_hour,
+            "queue_recorded_reviewed_last_hour": reviewed_last_hour, "observed_at": observed_at,
             "local_validation": True, "author_slots": slots,
             "model_inventory": inventory, **coverage}
 

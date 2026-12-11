@@ -82,6 +82,11 @@ class DurableQueue:
                 kind TEXT NOT NULL, detail TEXT NOT NULL)""")
             c.execute("""CREATE TABLE IF NOT EXISTS development_completions(
                 task_id TEXT PRIMARY KEY, reviewed_at INTEGER NOT NULL)""")
+            # Index existing queue tables in place; ordering by rowid and
+            # transaction boundaries are unchanged.
+            c.execute("CREATE INDEX IF NOT EXISTS tasks_state_idx ON tasks(state)")
+            c.execute("CREATE INDEX IF NOT EXISTS events_kind_task_seq_idx ON events(kind,task_id,seq)")
+            c.execute("CREATE INDEX IF NOT EXISTS completions_reviewed_at_idx ON development_completions(reviewed_at)")
     def admit(self, tasks, approved_ids, completed_ids=None, limit=50, *, count_only_approved=False):
         """Use verified database completions unless the caller supplies a completion snapshot."""
         approved = set(approved_ids)

@@ -46,6 +46,8 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
     def paths(r):
         return {_path_key(p) for p in json.loads(r[3])}
     reserved_paths = [paths(r) for r in reserved + delayed]
+    occupied = set().union(*reserved_paths)
+    empty_reservation = any(not p for p in reserved_paths)
     reasons = Counter()
     eligible = []
     for row in rows:
@@ -62,7 +64,7 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
             reasons["reconciliation_required"] += 1
         elif len(active) >= slots:
             reasons["author_capacity"] += 1
-        elif any(not p or not paths(row) or p & paths(row) for p in reserved_paths):
+        elif reserved_paths and (empty_reservation or not paths(row) or occupied & paths(row)):
             reasons["path_reserved"] += 1
         else:
             eligible.append(tid)

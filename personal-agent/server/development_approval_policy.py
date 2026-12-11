@@ -14,7 +14,7 @@ CATALOGS = ("catalog.json", "backlog.json")
 PROTECTED_FILENAMES = {
     "app.py", "autonomous_code_loop.py", "autonomous_code_runner.py", "budget_ledger.py",
     "budgeted_model_patch.py", "development_approval_policy.py", "durable_task_queue.py",
-    "canonical_backlog_intake.py", "free_quota_reservation.py",
+    "canonical_backlog_intake.py", "free_quota_reservation.py", "local_review_lane.py",
     "durable_worker_adapter.py", "haru_dev_service.py", "haru_dev_github.py",
     "haru_mac_development.py", "macos_dev_sandbox.py", "providers.py", "tools.py",
 }
