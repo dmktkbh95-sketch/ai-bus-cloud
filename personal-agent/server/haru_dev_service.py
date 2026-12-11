@@ -33,6 +33,22 @@ class ReviewInputBlocked(ValueError):
     """The candidate or its known review attempts require independent reconciliation."""
 
 
+class WorkerPrerequisite(RuntimeError):
+    """A known, recoverable prerequisite that blocks execution before lease claim."""
+
+
+def require_local_models(scheduler):
+    try:
+        with providers.local_opener().open("http://127.0.0.1:11434/api/tags", timeout=5) as response:
+            installed = json.loads(response.read(MAX_RESPONSE + 1))["models"]
+        names = {row["model"] for row in installed}
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        raise WorkerPrerequisite("ollama_unavailable") from exc
+    required = {*scheduler.author_models, scheduler.review_model}
+    if not required <= names:
+        raise WorkerPrerequisite("ollama_model_missing")
+
+
 def ollama_request(model, messages):
     data = json.dumps({
         "model": model, "messages": messages, "stream": False,
@@ -238,16 +254,19 @@ class DevelopmentService:
         except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
             self.queue.defer_review(tid, int(time.time()), type(exc).__name__)
 
-    def tick(self, catalog, approvals, work, evidence, *, finish_review=True):
+    def tick(self, catalog, approvals, work, evidence, *, finish_review=True, prepare_author=None):
         if finish_review:
             self.review_tick()
         return run_approved_code_task(
             self.queue, catalog, approvals, "haru-dev", scheduler=self.scheduler,
             ledger=self.ledger, repo_root=self.repo, work_root=work, evidence_root=evidence,
-            allow_unrelated_review=True)
+            allow_unrelated_review=True, prepare_author=prepare_author)
 
     def snapshot(self):
+        now = int(time.time())
         with closing(sqlite3.connect(self.queue.path)) as db:
+            completed_last_hour = db.execute("""SELECT COUNT(*) FROM development_completions
+                WHERE reviewed_at > ? AND reviewed_at <= ?""", (now - 3600, now)).fetchone()[0]
             counts = dict(db.execute("SELECT state, COUNT(*) FROM tasks GROUP BY state"))
             tasks = [{"id": tid, "state": state} for tid, state in db.execute(
                 "SELECT id, state FROM tasks ORDER BY rowid DESC LIMIT 20")]
@@ -263,7 +282,9 @@ class DevelopmentService:
             shared = Ledger.read_status(self.ledger) if self.ledger is not None else None
         except (BudgetError, sqlite3.Error):
             shared = None
-        return {"observed_at": int(time.time()), "counts": counts, "tasks": tasks,
+        return {"observed_at": now, "counts": counts, "tasks": tasks,
+                "throughput": {"reviewed_total": counts.get("completed", 0),
+                               "reviewed_last_hour": completed_last_hour},
                 "errors": errors, "models": self.scheduler.scores(),
                 "reviewed_by_model": reviewed_by_model,
                 "worker": self.scheduler.status(),
@@ -301,21 +322,36 @@ def main():
         state = "blocked"
         try:
             scheduler.set_status("running")
-            github.authenticate()
-            if reviewer is not None and (review_run is None or review_run.done()):
+            # Do not consume a lease while local inference is unavailable.
+            require_local_models(scheduler)
+            pending = queue.pending_review()
+            if pending is not None:
+                github.authenticate()
+            if pending is not None and reviewer is not None and (review_run is None or review_run.done()):
                 if review_run is not None and review_run.exception() is not None:
                     queue.record_event("haru-dev", "review_lane_error",
                                        {"error_type": type(review_run.exception()).__name__})
                 review_run = reviewer.submit(service.review_tick)
-            result = service.tick(args.catalog, args.approvals, args.state / "work",
-                                  args.state / "evidence", finish_review=args.once)
+            if args.once and pending is not None:
+                service.review_tick()
+            try:
+                result = service.tick(args.catalog, args.approvals, args.state / "work",
+                                      args.state / "evidence", finish_review=False,
+                                      prepare_author=github.authenticate if pending is None else None)
+            except FileNotFoundError as exc:
+                if str(exc.filename) not in (str(args.catalog), str(args.approvals)):
+                    raise
+                raise WorkerPrerequisite("catalog_or_approval_manifest_missing") from exc
             print(json.dumps(result), flush=True)
             state = result["state"]
             scheduler.set_status(state)
         except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
-            queue.record_event("haru-dev", "service_error", {"error_type": type(exc).__name__})
+            detail = {"error_type": type(exc).__name__}
+            if isinstance(exc, WorkerPrerequisite):
+                detail["reason"] = str(exc)
+            queue.record_event("haru-dev", "service_error", detail)
             scheduler.set_status("blocked")
-            print(json.dumps({"state": "blocked", "error_type": type(exc).__name__}), flush=True)
+            print(json.dumps({"state": "blocked", **detail}), flush=True)
             if args.once:
                 return 1
         if args.once:

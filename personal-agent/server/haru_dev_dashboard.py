@@ -51,7 +51,10 @@ async function refresh() {
     updated.textContent = latest
       ? `워커 ${states[latest.state] || latest.state} · 최근 기록 ${new Date(latest.observed_at * 1000).toLocaleTimeString("ko")}`
       : "워커 실행 기록 없음";
-    render("counts", Object.entries(status.counts).map(([state,n]) => `${states[state] || state} ${n}건`));
+    render("counts", [
+      `독립 검수 완료 ${status.throughput.reviewed_total}건 · 최근 1시간 ${status.throughput.reviewed_last_hour}건`,
+      ...Object.entries(status.counts).filter(([state]) => state !== "completed")
+        .map(([state,n]) => `${states[state] || state} ${n}건`)]);
     render("tasks", status.tasks.map(t => `${t.id} · ${states[t.state] || t.state}`));
     render("errors", status.errors.map(e => `${e.task} · ${e.kind}`));
     render("models", status.models.map(m =>

@@ -33,12 +33,28 @@ class RunnerTests(unittest.TestCase):
             (root/"approved.json").write_text(json.dumps(approve))
             with self.assertRaisesRegex(ValueError,"approval_catalog_mismatch"):
                 admit_approved(q,root/"catalog.json",root/"approved.json")
+    def test_revoked_ready_tasks_do_not_fill_approved_admission_capacity(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            queue = DurableQueue(root / "queue.db")
+            revoked = [{"id": f"revoked-{i}", "state": "candidate"} for i in range(50)]
+            self.assertEqual(len(queue.admit(revoked, {t["id"] for t in revoked}, set())), 50)
+            raw = json.dumps({"items": [{"id": "approved", "state": "candidate"}]}).encode()
+            catalog, approvals = root / "catalog.json", root / "approvals.json"
+            catalog.write_bytes(raw)
+            approvals.write_text(json.dumps({"catalog_sha256": hashlib.sha256(raw).hexdigest(),
+                                             "approved": [{"id": "approved", "approved": True,
+                                                           "paths": ["personal-agent/server/example.py"],
+                                                           "tests": ["test_example.py"]}]}))
+            self.assertEqual(admit_approved(queue, catalog, approvals), ["approved"])
+
     def test_only_reserved_source_and_fixed_tests(self):
         self.assertTrue(safe_path("personal-agent/server/sample.py"))
         for path in ("../.env", "/etc/passwd", "personal-agent/server/data/key.py",
                      "personal-agent/server/../.env", ".github/workflows/ci.yml"):
             self.assertFalse(safe_path(path))
-        with patch("autonomous_code_runner.shutil.which", return_value="/usr/bin/bwrap"):
+        with (patch("autonomous_code_runner.sys.platform", "linux"),
+              patch("autonomous_code_runner.shutil.which", return_value="/usr/bin/bwrap")):
             argv = test_command(Path("/tmp/a"), "test_durable_task_queue.py")
         self.assertIn("--unshare-all", argv)
         self.assertIn("--clearenv", argv)
@@ -70,7 +86,8 @@ class RunnerTests(unittest.TestCase):
                 "    @unittest.skip('fixture is skipped')\n"
                 "    def test_example(self): pass\n"
             )
-            with patch("autonomous_code_runner.shutil.which", return_value="/usr/bin/bwrap"):
+            with (patch("autonomous_code_runner.sys.platform", "linux"),
+              patch("autonomous_code_runner.shutil.which", return_value="/usr/bin/bwrap")):
                 argv = test_command(root, "test_fixture.py")
             python_args = argv[argv.index("/usr/bin/python3") + 1:]
             result = subprocess.run([sys.executable, *python_args], cwd=root,
@@ -129,7 +146,8 @@ class RunnerTests(unittest.TestCase):
                 stdout = pr + "\n"
             return subprocess.CompletedProcess(args, 0, stdout, stderr)
 
-        with (patch("autonomous_code_runner.shutil.which", return_value="/usr/bin/bwrap"),
+        with (patch("autonomous_code_runner.sys.platform", "linux"),
+              patch("autonomous_code_runner.shutil.which", return_value="/usr/bin/bwrap"),
               patch("autonomous_code_runner.command", side_effect=command)):
             result = runner.run_once("fixture-worker")
         receipt = json.loads((root / "evidence" / "UX-01-1.json").read_text())

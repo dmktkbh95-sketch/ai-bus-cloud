@@ -149,6 +149,7 @@ class IndependentServiceTests(unittest.TestCase):
                                       pr_lookup=published.__getitem__, diff_lookup=lambda *_: "diff")
 
         with (patch("autonomous_code_runner.command", side_effect=fake_command),
+              patch("autonomous_code_runner.sys.platform", "linux"),
               patch("autonomous_code_runner.shutil.which", return_value="/usr/bin/bwrap")):
             with patch.dict(os.environ, {}, clear=True):
                 self.assertEqual(service().tick(catalog, approval, work, evidence).get("task_id"), "task-1")
@@ -164,6 +165,12 @@ class IndependentServiceTests(unittest.TestCase):
         self.assertEqual([m for m, _ in self.requests],
                          ["code-model", "review-model", "code-model", "review-model"])
         self.assertEqual(service().snapshot()["reviewed_by_model"], {"code-model": 2})
+        self.assertEqual(service().snapshot()["throughput"],
+                         {"reviewed_total": 2, "reviewed_last_hour": 2})
+        with closing(sqlite3.connect(self.queue.path)) as db, db:
+            db.execute("UPDATE development_completions SET reviewed_at=0")
+        self.assertEqual(service().snapshot()["throughput"],
+                         {"reviewed_total": 2, "reviewed_last_hour": 0})
         self.assertEqual(len(published), 2)
         with sqlite3.connect(self.queue.path) as db:
             events = db.execute("SELECT task_id,kind FROM events WHERE kind IN "

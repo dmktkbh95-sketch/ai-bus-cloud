@@ -28,6 +28,8 @@ class DurableQueue:
             c.execute("""CREATE TABLE IF NOT EXISTS events(
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
                 kind TEXT NOT NULL, detail TEXT NOT NULL)""")
+            c.execute("""CREATE TABLE IF NOT EXISTS development_completions(
+                task_id TEXT PRIMARY KEY, reviewed_at INTEGER NOT NULL)""")
     def admit(self, tasks, approved_ids, completed_ids, limit=50, *, count_only_approved=False):
         approved, completed = set(approved_ids), set(completed_ids)
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
@@ -229,6 +231,9 @@ class DurableQueue:
                     or receipt.get('pr_url') != pr_url):
                 return False
             c.execute("UPDATE tasks SET state=? WHERE id=?", ('completed' if approved else 'review_required', tid))
+            if approved:
+                c.execute("""INSERT INTO development_completions(task_id,reviewed_at)
+                    VALUES(?,CAST(strftime('%s','now') AS INTEGER))""", (tid,))
             c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'independent_review',?)",
                       (tid, json.dumps({'approved': approved, 'evidence': evidence, 'reviewer': reviewer,
                                         'commit_sha': commit_sha, 'pr_url': pr_url, 'lease_token': token})))

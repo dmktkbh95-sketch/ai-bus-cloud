@@ -24,3 +24,13 @@ The automated review is a HARU review recorded against the GitHub artifact in th
 5. With installation approval, start the dedicated unit and use the pinned probe. Observe the actual bwrap execution, one approved task, the GitHub Draft, model evidence, tests, independent receipt and follow-up assignment. An absent service account or binary is reported separately from a rejected namespace. Confirm the observed last tick, costs and worker errors on the dashboard at `127.0.0.1:8790` from the authenticated host. No public listener is required.
 
 Request operational approval after isolated validation. Start the 24-hour observation window only after that approval. Record UTC start and end, availability, stuck leases, reviewed results and reserved or actual costs. A restart does not erase queue state or model dispatch reservations.
+
+## macOS verification
+
+Use a dedicated development checkout with the reviewed candidate, an existing private GitHub App installation, and the same catalog and scoped approval format as the Linux worker. Use a Python.org framework installation and the existing local Ollama models. The macOS runner starts only if its sandbox blocks loopback sockets, checkout writes and reads outside its allowed directories. Tests run with a cleared environment and the approved test file pattern. Linux still runs tests under bubblewrap.
+
+The LaunchAgent template under `deploy/macos` uses the installed Ollama app. Install `ollama-login.sh` outside the source checkout, substitute its absolute path for `OLLAMA_LOGIN_SCRIPT`, and load the plist into the user's GUI launchd domain. It checks the fixed local Ollama endpoint at login and every minute. It does not change any model downloads or expose a network listener.
+
+The development service checks for both configured models before it claims work. With an empty digest-bound approval manifest it stays idle. A missing manifest leaves it blocked. Previously revoked rows remain available for inspection but do not consume the capacity reserved for approved tasks. A pending review retains its file scope while unrelated approved work can start. Keep one owner of the SQLite queue on local storage. The Mac and EC2 service databases remain separate until an authenticated shared queue is provisioned.
+
+The dashboard's completed count includes only tasks with recorded independent approval. The hourly count uses approved reviews recorded during the preceding 60 minutes. Earlier completed rows are preserved in the total and lack a timestamp for the hourly rate.

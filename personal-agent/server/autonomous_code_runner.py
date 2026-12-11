@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -46,10 +47,62 @@ def safe_path(name):
             and not name.startswith("personal-agent/server/data/"))
 
 
+def _mac_sandbox(worktree, python_args):
+    runtime = Path(sys.base_prefix).resolve()
+    if not runtime.is_relative_to(Path("/Library/Frameworks/Python.framework/Versions")):
+        raise RuntimeError("trusted_macos_python_framework_required")
+    python = runtime / "Resources/Python.app/Contents/MacOS/Python"
+    sandbox = Path("/usr/bin/sandbox-exec")
+    profile = Path(__file__).resolve().parents[1] / "deploy/macos/offline-tests.sb"
+    if not (python.is_file() and sandbox.is_file() and profile.is_file()):
+        raise RuntimeError("sandbox_unavailable")
+    return ["/usr/bin/env", "-i", "PATH=/usr/bin:/bin", "HOME=/var/empty", "TZ=UTC",
+            str(sandbox), "-D", f"PYTHON={python}", "-D", f"RUNTIME={runtime}",
+            "-D", f"WORKTREE={Path(worktree).resolve()}", "-f", str(profile),
+            str(python), "-I", "-S", "-B", *python_args]
+
+
+def sandbox_probe(worktree, pattern):
+    if sys.platform == "darwin":
+        probe = """
+import errno
+import socket
+import sys
+from pathlib import Path
+
+for operation in (lambda: socket.socket().bind(('127.0.0.1', 0)),
+                  lambda: Path(sys.argv[1]).open('r+b').close(),
+                  lambda: Path(sys.argv[2]).read_bytes()):
+    try:
+        operation()
+    except OSError as exc:
+        if exc.errno not in (errno.EPERM, errno.EACCES):
+            raise
+    else:
+        raise RuntimeError('sandbox_policy_missing')
+"""
+        with tempfile.NamedTemporaryFile() as outside:
+            if Path(outside.name).resolve().is_relative_to(Path(worktree).resolve()):
+                raise RuntimeError("sandbox_probe_outside_path_required")
+            # Use an existing file and do not truncate it if the sandbox is broken.
+            reference = Path(worktree) / ".git"
+            if reference.is_dir():
+                reference = reference / "HEAD"
+            if not reference.is_file():
+                raise RuntimeError("sandbox_probe_checkout_required")
+            command(_mac_sandbox(worktree, ["-c", probe, str(reference), outside.name]), timeout=10)
+        return
+    argv = test_command(worktree, pattern)
+    command(argv[:argv.index("/usr/bin/python3")] + ["/usr/bin/true"], timeout=10)
+
+
 def test_command(worktree, pattern):
-    """Bwrap must supply an offline, read-only filesystem; fail closed."""
+    """Require an offline, read-only test sandbox on the current host."""
     if not isinstance(pattern, str) or not TEST_PATTERN.fullmatch(pattern):
         raise ValueError("invalid_test_pattern")
+    python_args = ["-c", TEST_HARNESS, "-s", "personal-agent/tests", "-p", pattern]
+    if sys.platform == "darwin":
+        return _mac_sandbox(worktree, python_args)
     if not shutil.which("bwrap"):
         raise RuntimeError("sandbox_unavailable")
     args = ["bwrap", "--unshare-all", "--die-with-parent", "--clearenv"]
@@ -60,8 +113,7 @@ def test_command(worktree, pattern):
              "--ro-bind", str(worktree), "/work", "--chdir", "/work",
              "--setenv", "HOME", "/tmp", "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
              "--setenv", "PATH", "/usr/bin:/bin",
-             "/usr/bin/python3", "-c", TEST_HARNESS,
-             "-s", "personal-agent/tests", "-p", pattern]
+             "/usr/bin/python3", *python_args]
     return args
 
 
@@ -126,8 +178,7 @@ class CodeRunner:
         if not patterns:
             raise ValueError("approved_test_required")
         # This check precedes patch generation, calls and Git side effects.
-        probe = test_command(self.repo_root, patterns[0])
-        command(probe[:probe.index("/usr/bin/python3")] + ["/usr/bin/true"], timeout=10)
+        sandbox_probe(self.repo_root, patterns[0])
         for options in ([], ["--push"]):
             remote = command(["git", "remote", "get-url", *options, "origin"],
                              cwd=self.repo_root).stdout.strip()
