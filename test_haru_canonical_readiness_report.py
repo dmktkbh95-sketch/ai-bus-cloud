@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT/"personal-agent"/"server"))
 from canonical_backlog_intake import canonical_tasks
 from durable_task_queue import DurableQueue
-from canonical_readiness_report import readiness
+from canonical_readiness_report import readiness, _hourly_evidence
 
 CAT=ROOT/"personal-agent"/"backlog"
 
@@ -99,6 +99,49 @@ class ReadinessTests(unittest.TestCase):
     def test_report_contains_no_prompt_or_receipt_text(self):
         self.scopes(["UX-01-1"])
         self.assertNotIn(self.tasks["UX-01-1"]["text"],json.dumps(self.report()))
+
+    def test_hourly_bins_exclusive_boundary_and_cumulative(self):
+        now=100000
+        report=_hourly_evidence([now-86401,now-86400,now-86399,
+                                 now-3600,now-3599,now],now)
+        self.assertEqual(len(report["hours"]),24)
+        self.assertEqual(report["before_window"],2)
+        self.assertEqual(report["last_24h"],4)
+        self.assertEqual(report["hours"][0]["recorded"],1)
+        self.assertEqual(report["hours"][-2]["recorded"],1)
+        self.assertEqual(report["hours"][-1]["recorded"],2)
+        self.assertEqual(report["hours"][-1]["cumulative"],6)
+
+    def test_hourly_evidence_rejects_future_or_noninteger(self):
+        for stamp in (True,-1,100001,1.5):
+            with self.subTest(stamp=stamp):
+                with self.assertRaises(ValueError):
+                    _hourly_evidence([stamp],100000)
+
+    def test_dependency_completion_time_uses_latest_predecessor(self):
+        tasks=self.scopes(["UX-01-1","UX-01-2"])
+        self.complete(tasks[0])
+        self.complete(tasks[1],["UX-01-1"])
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE development_completions SET reviewed_at=10000 WHERE task_id='UX-01-1'")
+            db.execute("UPDATE development_completions SET reviewed_at=100 WHERE task_id='UX-01-2'")
+        before=self.db.read_bytes()
+        r=readiness(CAT,self.db,self.catalog,self.approval,now=10100)
+        self.assertEqual(r["recorded_review_chain_count"],2)
+        self.assertEqual(r["recorded_review_last_hour"],2)
+        self.assertEqual(r["recorded_task_throughput"]["hours"][-1]["recorded"],2)
+        self.assertEqual(r["recorded_task_throughput"]["hours"][-1]["cumulative"],2)
+        self.assertEqual(before,self.db.read_bytes())
+
+    def test_empty_review_series_and_no_false_package_completion(self):
+        self.scopes(["UX-01-1"])
+        r=self.report()
+        self.assertEqual(r["recorded_package_chain_count"],0)
+        self.assertEqual(r["recorded_task_throughput"]["last_24h"],0)
+        self.assertEqual(r["recorded_package_throughput"]["hours"][-1]["cumulative"],0)
+        self.assertFalse(r["independent_reverification_performed"])
+        self.assertFalse(r["dispatch_authorized"])
+
 
 if __name__=="__main__":
     unittest.main()
