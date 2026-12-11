@@ -98,6 +98,7 @@ import pwa
 import tools
 import web_search
 import oss_public_reader
+import oss_web_research
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT.parent / 'app'
@@ -1372,6 +1373,7 @@ class Handler(BaseHTTPRequestHandler):
             'tools': tools.health_list(),
             'webSearch': web_search.status(),
             'publicReader': oss_public_reader.status(),
+            'webResearch': {'explicitUserQueryOnly': True, 'maxPages': 1, 'liveVerified': False},
             'db': db,
         })
 
@@ -1812,6 +1814,31 @@ class Handler(BaseHTTPRequestHandler):
             'duplicated': not created,
         }, None
 
+    def _handle_web_research(self, query, message, conversation_id, id_generated):
+        owner = conversation_owner()
+        try:
+            with closing(connect()) as con, con:
+                owner, _ = claim_conversation(con, conversation_id, owner)
+                continued = v1_conversation_has_messages(con, conversation_id)
+            outcome = oss_web_research.run(query)
+            reply = oss_web_research.format_reply(outcome)
+            save_exchange(conversation_id, message, reply, 'web-research', 'search-reader', owner=owner)
+        except ConversationOwnerError as err:
+            self._error(400, str(err), code='conversation_owner_mismatch')
+            return
+        except web_search.SearchError as err:
+            self._error(err.status, str(err), code=err.code)
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '웹 조사 기록 저장')
+            return
+        self._json(200, {'ok': True, 'conversationId': conversation_id,
+                         'conversationIdGenerated': id_generated,
+                         'context_continued': continued, 'reply': reply,
+                         'provider': 'web-research', 'model': 'search-reader',
+                         'memoryUsed': 0, 'toolCalls': [], 'toolErrors': [],
+                         'toolResults': [{'name': 'web_research', **outcome}]})
+
     def _handle_public_reader(self, url, message, conversation_id, id_generated):
         owner = conversation_owner()
         try:
@@ -1897,6 +1924,11 @@ class Handler(BaseHTTPRequestHandler):
             wanted = requested_id.strip()[:MAX_CONVERSATION_ID]
             # 이상한 문자(공백·경로·제어문자)가 섞인 id는 받지 않고 새로 만든다.
             conversation_id = wanted if CONVERSATION_ID_OK.match(wanted) else 'conv_' + uuid.uuid4().hex[:16]
+
+        research_query = oss_web_research.explicit_query(message)
+        if research_query is not None:
+            self._handle_web_research(research_query, message, conversation_id, id_generated)
+            return
 
         # Public reading uses an explicit user URL only, not model-generated actions.
         read_url = oss_public_reader.explicit_url(message)
