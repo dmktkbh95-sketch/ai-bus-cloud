@@ -170,6 +170,38 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
         self.assertEqual(self.q.admit([task], {"a"}, set()), [])
         self.assertEqual(self.q.admit([task], {"a"}, {"b"}), ["a"])
 
+    def test_admission_waits_for_independent_review_of_every_dependency(self):
+        prereq = {"id": "p", "state": "candidate", "paths": ["p.py"]}
+        next_task = {"id": "n", "state": "candidate", "paths": ["n.py"],
+                     "depends_on": ["p", "legacy"]}
+        self.q.admit([prereq], {"p"})
+        self.assertEqual(self.q.claim("w", 100, approved_tasks=[prereq]), ("p", 1))
+        receipt = {"publication": "local_only", "commit_sha": "a" * 40,
+                   "model": {"model": "author"}}
+        self.assertTrue(self.q.finish("p", "w", 1, 101, receipt))
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO tasks(id,state) VALUES('legacy','completed')")
+        self.assertEqual(self.q.admit([next_task], {"n"}), [])
+        self.assertTrue(self.q.review_local("p", True, "checked", commit_sha="a" * 40,
+                                           reviewer="reviewer"))
+        self.assertEqual(self.q.admit([next_task], {"n"}), [])
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO development_completions VALUES('legacy',102)")
+        self.assertEqual(self.q.admit([next_task], {"n"}), ["n"])
+        self.assertEqual(self.q.claim("w", 103, approved_tasks=[next_task]), ("n", 1))
+
+    def test_approved_claim_rechecks_review_evidence_for_already_ready_task(self):
+        dependent = {"id": "n", "state": "candidate", "paths": ["shared.py"],
+                     "depends_on": ["p"]}
+        independent = {"id": "i", "state": "candidate", "paths": ["shared.py"]}
+        self.assertEqual(self.q.admit([dependent, independent], {"n", "i"}, {"p"}), ["n", "i"])
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO tasks(id,state) VALUES('p','completed')")
+            # A retry whose prerequisite is unverified must not reserve the shared path.
+            db.execute("UPDATE tasks SET attempts=1, retry_after=200 WHERE id='n'")
+        self.assertEqual(self.q.claim("w", 100, approved_tasks=[dependent, independent]), ("i", 1))
+        self.assertIsNone(self.q.claim("other", 201, approved_tasks=[dependent]))
+
     def test_nonfinite_leases_rejected(self):
         self.admit([("a", "a.py")])
         for ttl in (True, float("nan"), float("inf"), 0):
