@@ -2,12 +2,8 @@ name: HARU integration regression
 on:
   push:
     branches: [staging/haru-p0-main-reconciled-20261207, haru/staging]
+  # Required integration gate must run for every PR, even root-only changes.
   pull_request:
-    paths:
-      - 'personal-agent/server/**'
-      - 'personal-agent/tests/**'
-      - 'haru-tools/pr-integration/**'
-      - '.github/workflows/haru-pr35-regression.yml'
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
