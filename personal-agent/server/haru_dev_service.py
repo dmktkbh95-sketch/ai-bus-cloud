@@ -33,16 +33,17 @@ class ReviewInputBlocked(ValueError):
     """The candidate or its known review attempts require independent reconciliation."""
 
 
-def ollama_request(model, messages):
+def ollama_request(model, messages, *, options=None, response_format="json", timeout=120):
     data = json.dumps({
         "model": model, "messages": messages, "stream": False,
-        "options": {"num_predict": 4096}, "format": "json",
+        "options": {"num_predict": 4096} if options is None else options,
+        "format": response_format,
     }).encode()
     if len(data) > MAX_INPUT:
         raise ValueError("model_input_limit")
     request = Request("http://127.0.0.1:11434/api/chat", data=data,
                       headers={"Content-Type": "application/json"})
-    with providers.local_opener().open(request, timeout=120) as response:
+    with providers.local_opener().open(request, timeout=timeout) as response:
         raw = response.read(MAX_RESPONSE + 1)
     if len(raw) > MAX_RESPONSE:
         raise ValueError("model_response_limit")

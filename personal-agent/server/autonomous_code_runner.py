@@ -270,7 +270,7 @@ class CodeRunner:
             command(["git", "worktree", "remove", "--force", str(dest)], cwd=self.repo_root)
 
     def run_once(self, worker, *, require_review=False, approved_tasks=None,
-                 allow_unrelated_review=False):
+                 allow_unrelated_review=False, independent_author_slots=1):
         def valid(tid, token, receipt):
             if not (isinstance(receipt, dict) and receipt.get("task_id") == tid
                     and receipt.get("lease_token") == token
@@ -285,4 +285,5 @@ class CodeRunner:
         return run_once(self.queue, worker, self.clock,
                         lambda task_id, token: self.execute(task_id, token, worker), valid,
                         require_review=require_review, approved_tasks=approved_tasks,
-                        allow_unrelated_review=allow_unrelated_review)
+                        allow_unrelated_review=allow_unrelated_review,
+                        independent_author_slots=independent_author_slots)
