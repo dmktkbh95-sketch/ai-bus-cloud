@@ -248,5 +248,44 @@ class DispatchEfficiencyTests(unittest.TestCase):
             d.collab_tick(self.con,Worker(),Calls(),lambda *a:True,focus="all")
 
 
+
+    def test_capacity_snapshot_classifies_routes_once(self):
+        registry={"p":["a","b","c","d","e","a"]}
+        self.add("p","a",[d.TASKS[6],d.INTEGRATION_TASKS[0]])
+        self.add("p","b",[d.INTEGRATION_TASKS[0]])
+        self.add("p","c",d.INTEGRATION_TASKS)
+        self.add("p","d",[d.INTEGRATION_TASKS[0]])
+        self.add("ignored","outside",[d.INTEGRATION_TASKS[0]])
+        with self.con:
+            self.con.execute("UPDATE ai_work_orders SET state='in_flight' WHERE model='a' AND task=?",(d.TASKS[6],))
+            self.con.execute("UPDATE ai_work_orders SET state='returned' WHERE model='c'")
+            self.con.execute("INSERT INTO ai_route_holds VALUES('p','b',200,'rate_limited')")
+        before=self.con.total_changes
+        report=d.capacity_snapshot(self.con,registry,focus="integration",now=100)
+        self.assertEqual(report["registered_routes"],5)
+        self.assertEqual(report["route_counts"],{"in_flight":1,"held":1,"waiting":1,"refill_candidate":1,"catalog_exhausted":1})
+        self.assertEqual(report["waiting_orders"],3)
+        self.assertEqual(report["parked_orders"],0)
+        self.assertFalse(report["entitlement_verified"])
+        self.assertFalse(report["quota_verified"])
+        self.assertFalse(report["worker_liveness_verified"])
+        self.assertEqual(self.con.total_changes,before)
+
+    def test_capacity_snapshot_hold_without_orders_expires(self):
+        with self.con:
+            self.con.execute("INSERT INTO ai_route_holds VALUES('p','m',200,'rate_limited')")
+        registry={"p":["m"]}
+        self.assertEqual(d.capacity_snapshot(self.con,registry,now=199)["route_counts"]["held"],1)
+        self.assertEqual(d.capacity_snapshot(self.con,registry,now=200)["route_counts"]["refill_candidate"],1)
+
+    def test_capacity_snapshot_parked_orders_do_not_claim_utilization(self):
+        self.add("p","m",[d.TASKS[6]])
+        report=d.capacity_snapshot(self.con,{"p":["m"]},focus="integration",now=100)
+        self.assertEqual(report["parked_orders"],1)
+        self.assertEqual(report["waiting_orders"],0)
+        self.assertEqual(report["route_counts"]["refill_candidate"],1)
+        with self.assertRaises(ValueError):
+            d.capacity_snapshot(self.con,{"p":["m"]},focus="unknown",now=100)
+
 if __name__ == "__main__":
     unittest.main()
