@@ -209,7 +209,15 @@ def review_tick(queue, scheduler, repo, base):
         if not isinstance(receipt, dict) or receipt.get("publication") != "local_only":
             raise ValueError("local_review_artifact_required")
         sha = receipt.get("commit_sha", "")
-        author = (receipt.get("model") or {}).get("model")
+        model = receipt.get("model")
+        if not isinstance(model, dict):
+            raise ValueError("local_review_receipt_invalid")
+        author = model.get("model")
+        reviewer = scheduler.review_model.strip().casefold()
+        for identity in (author, receipt.get("author", author)):
+            if (not isinstance(identity, str) or not identity.strip()
+                    or identity.strip().casefold() == reviewer):
+                raise ValueError("local_review_receipt_invalid")
         branch = receipt.get("branch", "")
         if (not COMMIT_SHA.fullmatch(sha) or author not in scheduler.author_models
                 or branch != f"haru/dev-{task_id.lower()}-{receipt['lease_token']}"
@@ -263,17 +271,41 @@ def _queue_counts(db):
     return dict(db.execute("SELECT state, COUNT(*) FROM tasks GROUP BY state"))
 
 
+def _admission_snapshot(db, canonical_ids):
+    # Keep counts and per-ID evidence on the same SQLite read snapshot.
+    with db:
+        db.execute("BEGIN")
+        counts = _queue_counts(db)
+        evidence = {"counts": counts}
+        if canonical_ids:
+            placeholders = ",".join("?" for _ in canonical_ids)
+            rows = db.execute(
+                f"SELECT id, state FROM tasks WHERE id IN ({placeholders}) "
+                "AND state IN ('ready', 'completed') ORDER BY id",
+                tuple(canonical_ids),
+            )
+            evidence["ready_canonical_ids"] = []
+            evidence["completed_canonical_ids"] = []
+            for ident, state in rows:
+                evidence[f"{state}_canonical_ids"].append(ident)
+    return evidence
+
+
 def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
          canonical_dir=None, admit_only=False):
     coverage = {}
     policy = state / "development-policy.json"
     if canonical_dir is not None and not policy.is_file():
         return {"state": "waiting_for_development_policy", "local_validation": True}
+    canonical_ids = ()
     if policy.is_file():
         if canonical_dir is None:
             catalog, approvals, coverage = refresh(state, policy)
         else:
-            catalog, approvals, coverage = refresh(state, policy, canonical_dir=canonical_dir)
+            catalog, approvals, coverage = refresh(
+                state, policy, canonical_dir=canonical_dir, include_canonical_ids=admit_only
+            )
+            canonical_ids = coverage.pop('_canonical_ids', ())
     if not approvals.is_file():
         return {"state": "waiting_for_approval_manifest", "local_validation": True}
     state.mkdir(parents=True, exist_ok=True)
@@ -285,9 +317,9 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
         coverage["admitted_now"] = len(added)
         if admit_only:
             with closing(sqlite3.connect(queue.path)) as db:
-                counts = _queue_counts(db)
+                snapshot = _admission_snapshot(db, canonical_ids)
             return {"state": "admission_only", "local_validation": True,
-                    "counts": counts, **coverage}
+                    "admitted_ids": sorted(added), **snapshot, **coverage}
     scheduler, inventory = prepare_scheduler(state / "model-calls.db",
                                              roster or MacModelRoster(), runtime)
     slots = min(author_slots(), len(scheduler.available_author_models))
