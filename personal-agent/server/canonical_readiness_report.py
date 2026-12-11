@@ -1,0 +1,161 @@
+"""Read-only readiness diagnostics for the exact original HARU backlog.
+
+Never modifies approval manifests, claims leases or treats a report as approval.
+Local task definitions and receipt contents are not included in the output.
+"""
+import argparse
+from collections import Counter, defaultdict
+from contextlib import closing
+import json
+from pathlib import Path
+import sqlite3
+import time
+
+from autonomous_code_loop import _approved_tasks
+from backlog_progress_snapshot import _read_json, _record_matches
+from canonical_backlog_intake import canonical_tasks, FIELDS, PACKAGE_FILE, _read
+from development_approval_policy import PROTECTED_FILENAMES
+from durable_task_queue import _path_key
+
+
+def _original_matches(task, original):
+    return (all(task.get(key) == original[key] for key in FIELDS if key != "text")
+            and isinstance(task.get("text"), str)
+            and (task["text"] == original["text"] or
+                 task["text"].startswith(original["text"] + "\nImplementation constraints: ")))
+
+
+def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
+    if type(now) is not int or now < 0:
+        raise ValueError("invalid_observation_time")
+    originals = canonical_tasks(catalog_dir)
+    packages = _read(catalog_dir, PACKAGE_FILE)["packages"]
+    mapping = {}
+    for package in packages:
+        for item in package["items"]:
+            ident = item["id"]
+            if ident in mapping or ident not in originals or any(
+                    item.get(key) != originals[ident][key] for key in FIELDS):
+                raise ValueError("package_mapping_changed")
+            mapping[ident] = package["package_id"]
+    if set(mapping) != set(originals):
+        raise ValueError("package_coverage_changed")
+    approved = {}
+    for task in _approved_tasks(dispatch_catalog, approvals):
+        ident = task["id"]
+        if ident in approved:
+            raise ValueError("duplicate_scope")
+        approved[ident] = task
+    path = Path(db_path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("existing_queue_database_required")
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        marks = ",".join("?" for _ in originals)
+        rows = {row[0]: row[1:] for row in db.execute(f"""
+            SELECT t.id,t.state,t.payload,t.token,t.receipt,t.retry_after,c.reviewed_at,
+              (SELECT e.detail FROM events e WHERE e.task_id=t.id AND e.kind='independent_review'
+               ORDER BY e.seq DESC LIMIT 1)
+            FROM tasks t LEFT JOIN development_completions c ON c.task_id=t.id
+            WHERE t.id IN ({marks})
+        """, tuple(originals))}
+        active_paths = [row[0] for row in db.execute(
+            "SELECT paths FROM tasks WHERE state IN ('leased','awaiting_review','review_required')")]
+        unknown_hold = db.execute("""SELECT 1 FROM tasks WHERE
+            (state='review_required' AND receipt IS NULL AND publication_ref IS NULL)
+            OR (state='leased' AND (expires IS NULL OR expires<=?)) LIMIT 1""",
+            (now,)).fetchone() is not None
+
+    occupied = set()
+    empty_reservation = False
+    for raw in active_paths:
+        paths = json.loads(raw)
+        if not isinstance(paths, list) or any(not isinstance(p, str) for p in paths):
+            raise ValueError("invalid_reserved_paths")
+        empty_reservation |= not paths
+        occupied.update(_path_key(p) for p in paths)
+
+    scopes = {}
+    recorded = set()
+    for ident, original in originals.items():
+        task = approved.get(ident)
+        if task is None:
+            scopes[ident] = "missing_scope"
+        elif not _original_matches(task, original):
+            scopes[ident] = "definition_mismatch"
+        elif any(Path(p).name in PROTECTED_FILENAMES for p in task["paths"]):
+            scopes[ident] = "protected_scope"
+        else:
+            scopes[ident] = "matched_scope"
+        if ident not in rows:
+            continue
+        state, payload, token, receipt, _, stamp, review = rows[ident]
+        body, evidence = _read_json(receipt), _read_json(review)
+        if (state == "completed" and scopes[ident] == "matched_scope"
+                and _read_json(payload) == task and type(stamp) is int and 0 <= stamp <= now
+                and body.get("task_id") == ident and body.get("lease_token") == token
+                and _record_matches(body, evidence, token)):
+            recorded.add(ident)
+
+    # Evidence-backed dependency frontier; a legacy completed bit is insufficient.
+    # Canonical tasks were already validated as an acyclic graph.
+    accepted = set()
+    while True:
+        new = {ident for ident in recorded - accepted
+               if set(originals[ident]["depends_on"]) <= accepted}
+        if not new:
+            break
+        accepted.update(new)
+    reasons, by_package = {}, defaultdict(Counter)
+    for ident, original in originals.items():
+        row = rows.get(ident)
+        if ident in accepted:
+            reason = "recorded_review_chain"
+        elif ident in recorded:
+            reason = "reviewed_but_predecessor_evidence_missing"
+        elif row and row[0] == "completed":
+            reason = "completion_evidence_missing"
+        elif scopes[ident] != "matched_scope":
+            reason = scopes[ident]
+        elif row and _read_json(row[1]) != approved[ident]:
+            reason = "queue_scope_drift"
+        elif not set(original["depends_on"]) <= accepted:
+            reason = "dependency_evidence_missing"
+        elif row and row[0] not in ("ready",):
+            reason = row[0] if row[0] in ("leased","awaiting_review","review_required","failed") else "unknown_state"
+        elif unknown_hold:
+            reason = "reconciliation_required"
+        elif row and row[4] > now:
+            reason = "retry_not_due"
+        elif active_paths and (empty_reservation or occupied.intersection(
+                _path_key(p) for p in approved[ident]["paths"])):
+            reason = "path_reserved"
+        else:
+            reason = "ready_candidate" if row else "unadmitted_candidate"
+        reasons[ident] = reason
+        by_package[mapping[ident]][reason] += 1
+    return {"observed_at": now, "original_tasks": len(originals), "packages": len(by_package),
+            "scope_counts": dict(Counter(scopes.values())),
+            "reason_counts": dict(Counter(reasons.values())),
+            "recorded_review_chain_count": len(accepted),
+            "recorded_review_last_hour": sum(rows[i][5] > now-3600 for i in accepted),
+            "package_counts": {k: dict(v) for k,v in sorted(by_package.items())},
+            "task_reasons": reasons,
+            "next_candidate_ids": [i for i,r in reasons.items() if r in
+                                   ("ready_candidate","unadmitted_candidate")][:50],
+            "independent_reverification_performed": False, "dispatch_authorized": False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for flag in ("canonical-dir","queue-db","dispatch-catalog","approvals"):
+        parser.add_argument("--"+flag, required=True, type=Path)
+    args = parser.parse_args()
+    report = readiness(args.canonical_dir,args.queue_db,args.dispatch_catalog,args.approvals,
+                       now=int(time.time()))
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
