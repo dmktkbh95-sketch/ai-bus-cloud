@@ -9,6 +9,8 @@ import sqlite3
 import unicodedata
 from contextlib import closing
 
+DEDUP_KEY = re.compile(r"[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
+
 def _path_key(path):
     # Mac volumes may be case-insensitive and Unicode-normalizing.
     # Treat aliases conservatively on all hosts; do not change actual Git paths.
@@ -35,7 +37,8 @@ def _positive_number(value):
 class DurableQueue:
     def __init__(self, path):
         self.path = path
-        with closing(sqlite3.connect(path)) as c, c:
+        with closing(sqlite3.connect(path, timeout=10)) as c, c:
+            c.execute("BEGIN IMMEDIATE")
             c.execute("""CREATE TABLE IF NOT EXISTS tasks(
                 id TEXT PRIMARY KEY, state TEXT NOT NULL, token INTEGER NOT NULL DEFAULT 0,
                 worker TEXT, expires INTEGER, payload TEXT NOT NULL DEFAULT '{}',
@@ -48,9 +51,12 @@ class DurableQueue:
                                      ("retry_after", "INTEGER NOT NULL DEFAULT 0"),
                                      ("review_after", "INTEGER NOT NULL DEFAULT 0"),
                                      ("publication_ref", "TEXT"),
-                                     ("receipt", "TEXT"), ("failure", "TEXT")):
+                                     ("receipt", "TEXT"), ("failure", "TEXT"),
+                                     ("dedup_key", "TEXT")):
                 if name not in columns:
                     c.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
+            c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS tasks_dedup_key_unique
+                ON tasks(dedup_key) WHERE dedup_key IS NOT NULL""")
             c.execute("""CREATE TABLE IF NOT EXISTS events(
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
                 kind TEXT NOT NULL, detail TEXT NOT NULL)""")
@@ -79,12 +85,33 @@ class DurableQueue:
                     not _valid_path(p) for p in paths
                 ):
                     raise ValueError("invalid_reserved_paths")
+                dedup_key = task.get("dedup_key")
+                if dedup_key is not None and (
+                    not isinstance(dedup_key, str) or not DEDUP_KEY.fullmatch(dedup_key)
+                ):
+                    raise ValueError("invalid_task_dedup_key")
                 raw = json.dumps(task, sort_keys=True, ensure_ascii=False)
                 old = c.execute("SELECT payload FROM tasks WHERE id=?", (tid,)).fetchone()
-                if old and old[0] != raw:
-                    raise ValueError("task_definition_changed:" + tid)
-                if c.execute("INSERT OR IGNORE INTO tasks(id,state,payload,paths) VALUES(?,'ready',?,?)",
-                             (tid, raw, json.dumps(sorted(set(paths))))).rowcount:
+                if old:
+                    if old[0] != raw:
+                        raise ValueError("task_definition_changed:" + tid)
+                    continue
+                if dedup_key is not None:
+                    owner = c.execute(
+                        "SELECT id, payload FROM tasks WHERE dedup_key=?", (dedup_key,)
+                    ).fetchone()
+                    if owner:
+                        previous = json.loads(owner[1])
+                        previous["id"] = tid
+                        previous_raw = json.dumps(previous, sort_keys=True, ensure_ascii=False)
+                        code = ("task_duplicate_key:" if previous_raw == raw
+                                else "task_dedup_key_conflict:")
+                        raise ValueError(code + owner[0])
+                if c.execute(
+                    """INSERT INTO tasks(id,state,payload,paths,dedup_key)
+                       VALUES(?,'ready',?,?,?)""",
+                    (tid, raw, json.dumps(sorted(set(paths))), dedup_key),
+                ).rowcount:
                     added.append(tid)
                     ready += 1
                     c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'admitted','{}')", (tid,))
