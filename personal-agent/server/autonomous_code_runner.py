@@ -210,6 +210,8 @@ class CodeRunner:
                 target.write_text(contents)
             changed = set(command(["git", "diff", "--name-only"], cwd=dest).stdout.splitlines())
             untracked = set(command(["git", "ls-files", "--others", "--exclude-standard"], cwd=dest).stdout.splitlines())
+            if not changed | untracked and self.local_validation and retryable_model:
+                raise SafeRetry("local_model_generated_no_changes")
             if not changed | untracked or (changed | untracked) - set(paths):
                 raise ValueError("unexpected_or_empty_changes")
             evidence["status"] = "patch_applied"
