@@ -65,8 +65,14 @@ def _public_ip(host, resolve=socket.getaddrinfo):
         raise ReaderError("reader_dns_denied", 400)
     addresses = []
     for row in rows:
-        ip = ipaddress.ip_address(row[4][0])
-        if (not ip.is_global or ip.is_multicast or ip.is_loopback or ip.is_link_local
+        try:
+            address = row[4][0]
+            if not isinstance(address, str) or "%" in address:
+                raise ValueError("invalid DNS address")
+            ip = ipaddress.ip_address(address)
+        except (IndexError, TypeError, ValueError):
+            raise ReaderError("reader_dns_denied", 400) from None
+        if (not ip.is_global or ip.is_private or ip.is_multicast or ip.is_loopback or ip.is_link_local
                 or ip.is_reserved or getattr(ip, "ipv4_mapped", None) is not None
                 or getattr(ip, "is_site_local", False)):
             raise ReaderError("reader_dns_denied", 400)
@@ -101,7 +107,7 @@ def fetch_public_html(url, *, max_bytes, timeout, allow_redirects, allowed=None,
             if response.status != 200:
                 raise ReaderError("reader_http_error", 502)
             content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
-            if content_type != "text/html" or response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            if content_type != "text/html" or response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
                 raise ReaderError("reader_content_type_denied", 502)
             data = response.read(max_bytes + 1, decode_content=False)
             if len(data) > max_bytes:
