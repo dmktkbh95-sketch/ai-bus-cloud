@@ -2,6 +2,7 @@
 
 import importlib.util
 import pathlib
+import threading
 import unittest
 
 
@@ -23,6 +24,40 @@ def pr(number, head, base="main", sha="sha", draft=False):
 
 
 class PreflightTest(unittest.TestCase):
+    def test_batch_inventory_matches_serial_order_and_conflicts(self):
+        class API:
+            def changed_files(self, number):
+                return ["shared.py"] if number != 3 else ["other.py"]
+        prs = [pr(2, "two"), pr(1, "one"), pr(3, "three")]
+        serial = preflight.changed_files_batch(API(), prs, workers=1)
+        concurrent = preflight.changed_files_batch(API(), prs, workers=4)
+        self.assertEqual(serial, concurrent)
+        self.assertEqual(list(concurrent), [2, 1, 3])
+        self.assertEqual(preflight.overlaps(concurrent, []),
+                         [{"prs": [1, 2], "files": ["shared.py"]}])
+
+    def test_batch_inventory_really_runs_four_independent_reads(self):
+        barrier = threading.Barrier(4, timeout=10)
+        class API:
+            def changed_files(self, number):
+                barrier.wait()
+                return [str(number) + ".py"]
+        self.assertEqual(len(preflight.changed_files_batch(
+            API(), [pr(i, str(i)) for i in range(1, 9)], workers=4)), 8)
+
+    def test_batch_inventory_fails_closed_on_missing_listing(self):
+        class API:
+            def changed_files(self, number):
+                if number == 2:
+                    raise ValueError("incomplete pagination")
+                return []
+        with self.assertRaisesRegex(ValueError, "incomplete pagination"):
+            preflight.changed_files_batch(API(), [pr(1, "one"), pr(2, "two")])
+        with self.assertRaises(ValueError):
+            preflight.changed_files_batch(API(), [pr(1, "one")], workers=5)
+        with self.assertRaises(ValueError):
+            preflight.changed_files_batch(API(), [pr(1, "one"), pr(1, "other")])
+
     def test_branch_ancestry_and_independent_roots(self):
         found = preflight.graph([pr(35, "staging"), pr(36, "recover", "staging"),
                                  pr(37, "verify", "staging"), pr(41, "budget")])

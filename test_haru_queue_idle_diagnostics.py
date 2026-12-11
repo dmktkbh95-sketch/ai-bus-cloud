@@ -1,6 +1,7 @@
 """Regression fixtures for H300-041/046/056 inventory diagnostics."""
 import hashlib
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -71,6 +72,20 @@ class QueueDiagnosticsTests(unittest.TestCase):
         self.assertEqual(self.inspect(102)["ready_block_reasons"],
                          {"retry_not_due": 1, "path_reserved": 1})
         self.assertEqual(self.inspect(131)["eligible_ready_ids"], ["A", "B"])
+
+    def test_unreviewed_completion_does_not_unlock_dependency(self):
+        tasks = self.configure(["A", "B"], {"B": ["A"]})
+        # Legacy caller can explicitly admit a dependent using a supplied
+        # completion snapshot. Current claim still requires DB review evidence.
+        self.q.admit(tasks, {"A", "B"}, {"A"})
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO tasks(id,state) VALUES('A','completed')")
+        self.assertEqual(self.inspect()["ready_block_reasons"], {"dependency_review_missing": 1})
+        self.assertIsNone(self.q.claim("worker", 100, approved_tasks=tasks,
+                                     require_review=True, allow_unrelated_review=True))
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO development_completions(task_id,reviewed_at) VALUES('A',99)")
+        self.assertEqual(self.inspect()["eligible_ready_ids"], ["B"])
 
     def test_revoked_scope_is_not_eligible(self):
         tasks = self.configure(["A", "B"])

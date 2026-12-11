@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from autonomous_code_loop import _approved_tasks
-from durable_task_queue import _path_key
+from durable_task_queue import _path_key, _dependencies, _reviewed_completed_ids
 
 
 def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
@@ -28,18 +28,21 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
         rows = list(db.execute(
             "SELECT id,state,payload,paths,attempts,retry_after,expires,"
             "receipt,publication_ref FROM tasks ORDER BY rowid"))
-    completed = {r[0] for r in rows if r[1] == "completed"}
+        # Match the current queue's reviewed prerequisite rule in the same
+        # read transaction. A raw completed state alone is not enough.
+        completed = _reviewed_completed_ids(db)
+    eligible_scope = {t["id"] for t in tasks if _dependencies(t).issubset(completed)}
     existing = {r[0] for r in rows}
     missing = [t["id"] for t in tasks if t["id"] not in existing
-               and set(t.get("depends_on", [])).issubset(completed)]
+               and t["id"] in eligible_scope]
     blocked_deps = [t["id"] for t in tasks if t["id"] not in existing
-                    and not set(t.get("depends_on", [])).issubset(completed)]
+                    and t["id"] not in eligible_scope]
     active = [r for r in rows if r[1] == "leased"]
     expired = any(r[6] is None or r[6] <= now for r in active)
     unknown = any(r[1] == "review_required" and r[7] is None and r[8] is None for r in rows)
     reserved = [r for r in rows if r[1] in ("leased", "awaiting_review", "review_required")]
     delayed = [r for r in rows if r[1] == "ready" and r[4] > 0 and r[5] > now
-               and approved.get(r[0]) == r[2]]
+               and r[0] in eligible_scope and approved.get(r[0]) == r[2]]
     def paths(r):
         return {_path_key(p) for p in json.loads(r[3])}
     reserved_paths = [paths(r) for r in reserved + delayed]
@@ -51,6 +54,8 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
             continue
         if approved.get(tid) != payload:
             reasons["scope_missing_or_changed"] += 1
+        elif tid not in eligible_scope:
+            reasons["dependency_review_missing"] += 1
         elif retry_after > now:
             reasons["retry_not_due"] += 1
         elif expired or unknown:

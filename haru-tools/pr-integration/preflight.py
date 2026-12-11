@@ -7,9 +7,11 @@ deployment conditions independently.
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -209,6 +211,28 @@ class GitHub:
             "/repos/" + self.repo + "/pulls/" + str(number) + "/files")]
 
 
+def changed_files_batch(api, prs, *, workers=4):
+    """Fetch read-only file inventories concurrently with a strict small bound.
+
+    Every PR must return a complete listing; a failed request aborts the
+    batch instead of silently omitting a possible conflict. No write calls.
+    """
+    if type(workers) is not int or not 1 <= workers <= 4:
+        raise ValueError("invalid_inventory_workers")
+    numbers = [p["number"] for p in prs]
+    if (any(type(n) is not int or n <= 0 for n in numbers)
+            or len(set(numbers)) != len(numbers)):
+        raise ValueError("invalid_inventory_pr_numbers")
+    def one(number):
+        paths = api.changed_files(number)
+        if not isinstance(paths, list) or any(
+                not isinstance(path, str) or not path for path in paths):
+            raise ValueError("invalid_inventory_result")
+        return number, paths
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return dict(pool.map(one, numbers))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default="dmktkbh95-sketch/ai-bus-cloud")
@@ -218,6 +242,8 @@ def main(argv=None):
     parser.add_argument("--trusted-reviewer", action="append", required=True,
                         help="GitHub login from operator-approved reviewer policy")
     parser.add_argument("--required-workflow", action="append", default=[])
+    parser.add_argument("--inventory-workers", type=int, choices=(1, 2, 3, 4), default=4,
+                        help="Bounded concurrent read-only PR file inventory requests")
     args = parser.parse_args(argv)
     if any(not login.strip() for login in args.trusted_reviewer):
         parser.error("trusted reviewer logins must not be blank")
@@ -236,7 +262,9 @@ def main(argv=None):
         if pr["base"]["sha"] != args.expected_base:
             problems.append("base_changed")
         graph_result = graph(prs)
-        files = {p["number"]: api.changed_files(p["number"]) for p in prs}
+        inventory_started = time.monotonic()
+        files = changed_files_batch(api, prs, workers=args.inventory_workers)
+        inventory_ms = round((time.monotonic() - inventory_started) * 1000)
         conflicts = overlaps(files, graph_result["edges"])
         final_pr = api.get(base + "/pulls/" + str(args.pr))
         problems.extend(final_snapshot_blockers(
@@ -244,6 +272,8 @@ def main(argv=None):
         result = {"repo": args.repo, "pr": args.pr, "head": pr["head"]["sha"],
                   "open_count": len(prs), "draft_count": sum(bool(p["draft"]) for p in prs),
                   "dependency_graph": graph_result,
+                  "inventory_workers": args.inventory_workers,
+                  "inventory_elapsed_ms": inventory_ms,
                   "file_overlaps": [{"prs": c["prs"], "file_count": len(c["files"]),
                                      "first_files": c["files"][:12]} for c in conflicts],
                   "blockers": problems,
