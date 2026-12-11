@@ -14,6 +14,7 @@ CATALOGS = ("catalog.json", "backlog.json")
 PROTECTED_FILENAMES = {
     "app.py", "autonomous_code_loop.py", "autonomous_code_runner.py", "budget_ledger.py",
     "budgeted_model_patch.py", "development_approval_policy.py", "durable_task_queue.py",
+    "canonical_backlog_intake.py", "free_quota_reservation.py",
     "durable_worker_adapter.py", "haru_dev_service.py", "haru_dev_github.py",
     "haru_mac_development.py", "macos_dev_sandbox.py", "providers.py", "tools.py",
 }
@@ -26,20 +27,28 @@ def task_digest(task):
 
 
 def atomic_json(path, value):
+    if path.is_symlink():
+        raise ValueError("symlink_target_forbidden")
     raw = (json.dumps(value, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode()
     if path.is_file() and path.read_bytes() == raw:
         return raw
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
-        output.write(raw)
-        output.flush()
-        os.fsync(output.fileno())
-    os.replace(output.name, path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+            temporary = Path(output.name)
+            output.write(raw)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return raw
 
 
-def refresh(state, policy_path, *, canonical_dir=None):
+def refresh(state, policy_path, *, canonical_dir=None, include_canonical_ids=False):
     policy = json.loads(policy_path.read_bytes())
-    if (policy.get("policy") != POLICY_NAME or policy.get("catalogs") != list(CATALOGS)
+    if (not isinstance(policy, dict) or policy.get("policy") != POLICY_NAME or policy.get("catalogs") != list(CATALOGS)
             or not isinstance(policy.get("scopes"), dict)):
         raise ValueError("invalid_development_policy")
 
@@ -51,7 +60,7 @@ def refresh(state, policy_path, *, canonical_dir=None):
                 raise ValueError("invalid_or_duplicate_catalog_id")
             items[ident] = task
 
-    canonical, conflicts = {}, set()
+    conflicts = set()
     if canonical_dir is not None:
         canonical = canonical_tasks(canonical_dir)
         for ident, task in canonical.items():
@@ -65,14 +74,18 @@ def refresh(state, policy_path, *, canonical_dir=None):
 
     dispatch, manifest, needs_rescoping = [], [], []
     for ident, scope in policy["scopes"].items():
+        if not isinstance(scope, dict) or not isinstance(scope.get("task_sha256"), str):
+            raise ValueError("unsafe_development_scope")
         task = items.get(ident)
         if ident in conflicts or task is None or task_digest(task) != scope["task_sha256"]:
             needs_rescoping.append(ident)
             continue
-        paths, tests, brief = scope["paths"], scope["tests"], scope["brief"]
-        if (not paths or any(not safe_path(path) or Path(path).name in PROTECTED_FILENAMES
+        paths, tests, brief = (scope.get(key) for key in ("paths", "tests", "brief"))
+        if (not isinstance(paths, list) or not paths
+                or any(not isinstance(path, str) or not safe_path(path) or Path(path).name in PROTECTED_FILENAMES
                              for path in paths)
-                or not tests or any(not TEST_PATTERN.fullmatch(test) for test in tests)
+                or not isinstance(tests, list) or not tests
+                or any(not isinstance(test, str) or not TEST_PATTERN.fullmatch(test) for test in tests)
                 or not isinstance(brief, str) or not brief or len(brief) > 4000):
             raise ValueError("unsafe_development_scope")
         dispatch.append({**task, "text": task["text"] + "\nImplementation constraints: " + brief})
@@ -95,4 +108,6 @@ def refresh(state, policy_path, *, canonical_dir=None):
             "conflicting_definition_ids": sorted(conflicts),
             "rescope_ids": sorted(set(needs_rescoping) & canonical.keys()),
         }
+        if include_canonical_ids:
+            coverage['_canonical_ids'] = tuple(canonical)
     return catalog_path, approvals_path, coverage
