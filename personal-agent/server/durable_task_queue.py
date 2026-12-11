@@ -7,8 +7,12 @@ import json
 import math
 import re
 import sqlite3
+import time
 import unicodedata
 from contextlib import closing
+
+MAX_PRIORITY = 10
+PRIORITY_AGING_SECONDS = 60
 
 DEDUP_KEY = re.compile(r"[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 
@@ -72,7 +76,9 @@ class DurableQueue:
                                      ("review_after", "INTEGER NOT NULL DEFAULT 0"),
                                      ("publication_ref", "TEXT"),
                                      ("receipt", "TEXT"), ("failure", "TEXT"),
-                                     ("dedup_key", "TEXT")):
+                                     ("dedup_key", "TEXT"),
+                                     ("base_priority", "INTEGER NOT NULL DEFAULT 0"),
+                                     ("ready_since", "REAL")):
                 if name not in columns:
                     c.execute(f"ALTER TABLE tasks ADD COLUMN {name} {definition}")
             c.execute("""CREATE UNIQUE INDEX IF NOT EXISTS tasks_dedup_key_unique
@@ -82,11 +88,14 @@ class DurableQueue:
                 kind TEXT NOT NULL, detail TEXT NOT NULL)""")
             c.execute("""CREATE TABLE IF NOT EXISTS development_completions(
                 task_id TEXT PRIMARY KEY, reviewed_at INTEGER NOT NULL)""")
-    def admit(self, tasks, approved_ids, completed_ids=None, limit=50, *, count_only_approved=False):
+    def admit(self, tasks, approved_ids, completed_ids=None, limit=50, *, count_only_approved=False, now=None):
         """Use verified database completions unless the caller supplies a completion snapshot."""
+        if now is not None and (type(now) not in (int, float) or not math.isfinite(now)):
+            raise ValueError("invalid_admission_time")
         approved = set(approved_ids)
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
+            ready_since = time.time() if now is None else now
             completed = (_reviewed_completed_ids(c) if completed_ids is None else set(completed_ids))
             if count_only_approved:
                 ready = sum(tid in approved for (tid,) in
@@ -104,6 +113,9 @@ class DurableQueue:
                     continue
                 if not _dependencies(task).issubset(completed):
                     continue
+                priority = task.get("priority", 0)
+                if type(priority) is not int or not 0 <= priority <= MAX_PRIORITY:
+                    raise ValueError("invalid_task_priority:" + tid)
                 paths = task.get("paths", [])
                 if not isinstance(paths, list) or any(
                     not _valid_path(p) for p in paths
@@ -132,9 +144,9 @@ class DurableQueue:
                                 else "task_dedup_key_conflict:")
                         raise ValueError(code + owner[0])
                 if c.execute(
-                    """INSERT INTO tasks(id,state,payload,paths,dedup_key)
-                       VALUES(?,'ready',?,?,?)""",
-                    (tid, raw, json.dumps(sorted(set(paths))), dedup_key),
+                    """INSERT INTO tasks(id,state,payload,paths,dedup_key,base_priority,ready_since)
+                       VALUES(?,'ready',?,?,?,?,?)""",
+                    (tid, raw, json.dumps(sorted(set(paths))), dedup_key, priority, ready_since),
                 ).rowcount:
                     added.append(tid)
                     ready += 1
@@ -219,8 +231,14 @@ class DurableQueue:
                        if approved is None or approved.get(row[0]) == row[1]]
             delayed_paths = set().union(*({_path_key(p) for p in json.loads(r[0])} for r in delayed))
             delayed_empty = any(not json.loads(r[0]) for r in delayed)
+            # Older databases have no trustworthy enqueue time for existing rows.
+            c.execute("""UPDATE tasks SET ready_since=? WHERE state='ready'
+                         AND ready_since IS NULL AND retry_after<=?""", (now, now))
             for candidate in c.execute("""SELECT id,token,paths,payload FROM tasks
-                WHERE state='ready' AND retry_after<=? ORDER BY rowid""", (now,)):
+                WHERE state='ready' AND retry_after<=?
+                ORDER BY MIN(?, base_priority +
+                    CAST(MAX(0, ? - ready_since) / ? AS INTEGER)) DESC, rowid""",
+                (now, MAX_PRIORITY, now, PRIORITY_AGING_SECONDS)):
                 if approved is not None and approved.get(candidate[0]) != candidate[3]:
                     continue
                 paths = {_path_key(p) for p in json.loads(candidate[2])}
@@ -352,8 +370,9 @@ class DurableQueue:
                     exponent = min(max(row[0] - 1, 0), retry_delay_cap.bit_length())
                     delay = min(retry_delay_cap, delay << exponent)
                 retry_after = now + delay
-            c.execute("""UPDATE tasks SET state=?,worker=NULL,expires=NULL,failure=?,retry_after=?
-                      WHERE id=?""", (state,str(reason)[:300],retry_after,tid))
+            c.execute("""UPDATE tasks SET state=?,worker=NULL,expires=NULL,failure=?,retry_after=?,ready_since=?
+                      WHERE id=?""", (state,str(reason)[:300],retry_after,
+                                     retry_after if state == "ready" else None,tid))
             c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'failed',?)",
                       (tid,json.dumps({'reason':str(reason)[:300],'retryable':state=='ready'})))
             return state if return_state else True
