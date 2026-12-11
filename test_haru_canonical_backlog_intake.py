@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "personal-agent" / "server"))
 from canonical_backlog_intake import canonical_tasks
 from development_approval_policy import CATALOGS, POLICY_NAME, atomic_json, refresh, task_digest
 from autonomous_code_loop import _approved_tasks
+from autonomous_code_runner import CodeRunner, REPO
 from durable_task_queue import DurableQueue
 import dev_followup
 from haru_mac_development import main, resource_block, review_tick, tick
@@ -246,6 +247,21 @@ class CanonicalIntakeTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue()),
                          {"state": "followup_handoff", "proposed": ["regression_gate"]})
         self.assertEqual(queue.completed_ids(), {"source"})
+
+    def test_runner_rejects_wrong_receipt_identity_and_malformed_artifacts(self):
+        base = {"task_id": "source", "lease_token": 1, "status": "awaiting_review",
+                "commit_sha": "a" * 40, "pr_url": f"https://github.com/{REPO}/pull/1"}
+        for index, overrides in enumerate(({"lease_token": True}, {"task_id": "other"},
+                                           {"commit_sha": []}, {"pr_url": 7}, {})):
+            with self.subTest(overrides=overrides):
+                queue = DurableQueue(self.state / f"worker-{index}.db")
+                queue.admit([{"id": "source", "state": "candidate", "paths": ["a.py"]}], {"source"})
+                runner = CodeRunner(queue, self.state, self.state, self.state, None, clock=lambda: 100)
+                with patch.object(runner, "execute", return_value={**base, **overrides}):
+                    result = runner.run_once("worker")
+                expected = "invalid_receipt" if overrides else "awaiting_review"
+                self.assertEqual(result["state"], expected)
+                self.assertEqual(queue.pending_review() is not None, not overrides)
 
     def test_changed_host_definition_never_inherits_approval(self):
         self.write_policy(["UX-01-1", "H300-001"])
