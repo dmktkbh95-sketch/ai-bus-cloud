@@ -149,7 +149,10 @@ def _routes(registered):
 def _route_candidates(con, provider, model, *, focus='general'):
     rows = list(con.execute("SELECT task,state FROM ai_work_orders WHERE provider=? AND model=?",
                             (provider, model)))
-    eligible = _focus_tasks(focus)
+    return _candidates_from_rows(rows, _focus_tasks(focus))
+
+
+def _candidates_from_rows(rows, eligible):
     # Park unrelated waiting work without cancelling or rewriting it.
     # Any in-flight order still fences the entire route.
     if any(state == "in_flight" or (task in eligible and state in OUTSTANDING)
@@ -168,10 +171,15 @@ def refill_registered(con, registered, verified_free, *, now=None, focus='genera
     eligible = _focus_tasks(focus)
     rank = {task: i for i, task in enumerate(eligible)}
     verified = []
-    for provider, model in _routes(registered):
-        if _held(con, (provider, model), _clock(now)):
+    routes = _routes(registered)
+    # One consistent initial read replaces two queries per route. This is
+    # advisory only: every route is checked again under BEGIN IMMEDIATE.
+    grouped, holds = _route_inventory(con)
+    for provider, model in routes:
+        route = (provider, model)
+        if route in holds and (type(holds[route]) is not int or holds[route] > _clock(now)):
             continue
-        if not _route_candidates(con, provider, model, focus=focus):
+        if not _candidates_from_rows(grouped.get(route, ()), eligible):
             continue
         try:
             if verified_free(provider, model) is True:
@@ -339,22 +347,7 @@ def capacity_snapshot(con, registered, *, focus="general", now=None):
     stamp = _clock(now)
     eligible = set(_focus_tasks(focus))
     routes = _routes(registered)
-    rows = con.execute("""
-        SELECT o.provider,o.model,o.task,o.state,h.until
-        FROM ai_work_orders o LEFT JOIN ai_route_holds h
-        ON o.provider=h.provider AND o.model=h.model
-        UNION ALL
-        SELECT h.provider,h.model,NULL,NULL,h.until FROM ai_route_holds h
-        WHERE NOT EXISTS (SELECT 1 FROM ai_work_orders o
-                          WHERE o.provider=h.provider AND o.model=h.model)
-    """).fetchall()
-    grouped, holds = {}, {}
-    for provider, model, task, state, until in rows:
-        route = (provider, model)
-        if task is not None:
-            grouped.setdefault(route, []).append((task, state))
-        if until is not None:
-            holds[route] = until
+    grouped, holds = _route_inventory(con)
     counts = {key: 0 for key in ("in_flight", "held", "waiting",
                                  "refill_candidate", "catalog_exhausted")}
     waiting_orders = parked_orders = 0
@@ -382,6 +375,26 @@ def capacity_snapshot(con, registered, *, focus="general", now=None):
             "worker_liveness_verified": False}
 
 
+def _route_inventory(con):
+    rows = con.execute("""
+        SELECT o.provider,o.model,o.task,o.state,h.until
+        FROM ai_work_orders o LEFT JOIN ai_route_holds h
+        ON o.provider=h.provider AND o.model=h.model
+        UNION ALL
+        SELECT h.provider,h.model,NULL,NULL,h.until FROM ai_route_holds h
+        WHERE NOT EXISTS (SELECT 1 FROM ai_work_orders o
+                          WHERE o.provider=h.provider AND o.model=h.model)
+    """).fetchall()
+    grouped, holds = {}, {}
+    for provider, model, task, state, until in rows:
+        route = (provider, model)
+        if task is not None:
+            grouped.setdefault(route, []).append((task, state))
+        if until is not None:
+            holds[route] = until
+    return grouped, holds
+
+
 def status(con):
     return dict(con.execute("SELECT state,COUNT(*) FROM ai_work_orders GROUP BY state"))
 
@@ -396,9 +409,12 @@ def collab_tick(con, worker, calls, verified_free, *, max_calls=1, refill=False,
     free_quota_allow method is not a durability guarantee and is not used.
     """
     _focus_tasks(focus)
+    if type(max_calls) is not int or not 1 <= max_calls <= 4:
+        raise ValueError("invalid_call_limit")
     registered = worker.free_pools()
     reserve_durable = getattr(worker, "reserve_free_quota", None)
-    added = refill_registered(con, registered, verified_free, focus=focus) if refill is True else 0
+    added = (refill_registered(con, registered, verified_free, focus=focus)
+             if refill is True and callable(reserve_durable) else 0)
     result = tick(con, registered=registered, verified_free=verified_free,
                 reserve=lambda provider, model:
                     reserve_durable(provider) if callable(reserve_durable) else False,
