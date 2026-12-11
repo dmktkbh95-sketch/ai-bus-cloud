@@ -108,5 +108,86 @@ class DispatchEfficiencyTests(unittest.TestCase):
         self.assertEqual(result["attempted"],0)
         self.assertFalse(self.calls)
 
+    def test_rate_limit_hold_persists_and_other_route_continues(self):
+        self.add("p","m",d.TASKS[:3])
+        self.add("q","n",[d.TASKS[0]])
+        calls, checks = [], []
+        def call(p,m,s,t):
+            calls.append((p,m,t))
+            if p == "p":
+                raise d.FreeRouteFailure(429)
+            return "fixture"
+        def run(now, verify=lambda p,m: True):
+            return d.tick(self.con,registered=self.registry,verified_free=verify,
+                          reserve=lambda p,m:True,call=call,max_calls=4,now=now)
+        result=run(100)
+        self.assertEqual(result["attempted"],2)
+        self.assertEqual(result["returned"],1)
+        self.assertEqual(result["active_route_holds"],{"rate_limited":1})
+        with d.connect(Path(self.temp.name)/"orders.db") as other:
+            self.assertEqual(other.execute("SELECT until FROM ai_route_holds").fetchone(),(400,))
+        self.assertEqual(run(399,lambda p,m: checks.append((p,m)) or True)["attempted"],0)
+        self.assertFalse(checks)
+        self.assertEqual(run(400)["attempted"],1)
+        self.assertEqual(len(set(calls)),len(calls))
+
+    def test_credits_and_timeout_hold_before_refill(self):
+        for failure, reason, duration in [(d.FreeRouteFailure(402),"credits_required",86400),
+                                           (TimeoutError(),"timeout",120)]:
+            with self.subTest(reason=reason):
+                self.con.execute("DELETE FROM ai_work_orders")
+                self.con.execute("DELETE FROM ai_route_holds")
+                self.con.commit()
+                self.add("p","m",[d.TASKS[0]])
+                def call(*args): raise failure
+                result=d.tick(self.con,registered=self.registry,verified_free=lambda *a:True,
+                              reserve=lambda *a:True,call=call,now=100)
+                self.assertEqual(result["active_route_holds"],{reason:1})
+                self.assertEqual(d.refill_registered(self.con,{"p":["m"]},
+                    lambda *a:self.fail("held route verified"),now=100+duration-1),0)
+                self.assertEqual(d.refill_registered(self.con,{"p":["m"]},
+                    lambda *a:True,now=100+duration),1)
+
+    def test_empty_candidate_holds_route_without_replay(self):
+        self.add("p","m",d.TASKS[:2])
+        result=d.tick(self.con,registered=self.registry,verified_free=lambda *a:True,
+                      reserve=lambda *a:True,call=lambda *a:" ",max_calls=4,now=100)
+        self.assertEqual(result["attempted"],1)
+        self.assertEqual(result["returned"],0)
+        self.assertEqual(result["active_route_holds"],{"invalid_candidate":1})
+
+    def test_hold_rechecked_after_verification(self):
+        self.add("p","m",[d.TASKS[0]])
+        def verify(p,m):
+            with self.con:
+                self.con.execute("INSERT INTO ai_route_holds VALUES(?,?,?,?)",
+                                 (p,m,500,"rate_limited"))
+            return True
+        result=d.tick(self.con,registered=self.registry,verified_free=verify,
+                      reserve=lambda *a:self.fail("held route reserved"),
+                      call=lambda *a:self.fail("held route called"),now=100)
+        self.assertEqual(result["attempted"],0)
+
+    def test_reservation_exception_holds_across_ticks(self):
+        self.add("p","m",d.TASKS[:2])
+        def reserve(*args): raise OSError()
+        result=d.tick(self.con,registered=self.registry,verified_free=lambda *a:True,
+                      reserve=reserve,call=lambda *a:self.fail("unreserved call"),now=100)
+        self.assertEqual(result["active_route_holds"],{"reservation_uncertain":1})
+        result=d.tick(self.con,registered=self.registry,verified_free=lambda *a:True,
+                      reserve=lambda *a:self.fail("held route reserved"),
+                      call=lambda *a:self.fail("held route called"),now=101)
+        self.assertEqual(result["attempted"],0)
+
+    def test_expired_hold_never_bypasses_free_verification(self):
+        self.add("p","m",[d.TASKS[0]])
+        with self.con:
+            self.con.execute("INSERT INTO ai_route_holds VALUES('p','m',100,'credits_required')")
+        result=d.tick(self.con,registered=self.registry,verified_free=lambda *a:False,
+                      reserve=lambda *a:self.fail("unverified route reserved"),
+                      call=lambda *a:self.fail("unverified route called"),now=101)
+        self.assertEqual(result["attempted"],0)
+
+
 if __name__ == "__main__":
     unittest.main()
