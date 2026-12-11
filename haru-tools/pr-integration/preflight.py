@@ -7,6 +7,8 @@ deployment conditions independently.
 """
 
 import argparse
+from collections import defaultdict
+from itertools import combinations
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -32,23 +34,33 @@ def graph(prs):
 
 
 def overlaps(files_by_pr, edges):
-    """File overlaps between independent PRs; ancestry is not a conflict."""
-    descendants = set(edges)
-    for _ in range(len(files_by_pr)):
-        expanded = descendants | {(a, c) for a, b in descendants for d, c in descendants if b == d}
-        if expanded == descendants:
-            break
-        descendants = expanded
-    changed = []
-    numbers = sorted(files_by_pr)
-    for i, left in enumerate(numbers):
-        for right in numbers[i + 1:]:
-            if (left, right) in descendants or (right, left) in descendants:
-                continue
-            shared = sorted(set(files_by_pr[left]) & set(files_by_pr[right]))
-            if shared:
-                changed.append({"prs": [left, right], "files": shared})
-    return changed
+    """Index shared paths once; exclude only proven ancestor/descendant pairs."""
+    children = defaultdict(set)
+    for parent, child in edges:
+        children[parent].add(child)
+    descendants = {}
+    for root in files_by_pr:
+        seen, pending = set(), list(children[root])
+        while pending:
+            node = pending.pop()
+            if node == root:
+                raise ValueError("cyclic_pr_dependency")
+            if node not in seen:
+                seen.add(node)
+                pending.extend(children[node] - seen)
+        descendants[root] = seen
+
+    by_path = defaultdict(set)
+    for number, paths in files_by_pr.items():
+        for path in paths:
+            by_path[path].add(number)
+    shared = defaultdict(list)
+    for path, numbers in by_path.items():
+        for left, right in combinations(sorted(numbers), 2):
+            if right not in descendants[left] and left not in descendants[right]:
+                shared[left, right].append(path)
+    return [{"prs": list(pair), "files": sorted(paths)}
+            for pair, paths in sorted(shared.items())]
 
 
 def latest_workflow_success(runs):
@@ -207,8 +219,18 @@ class GitHub:
         raise ValueError("More than 2000 review threads; incomplete result refused")
 
     def changed_files(self, number):
-        return [item["filename"] for item in self.pages(
-            "/repos/" + self.repo + "/pulls/" + str(number) + "/files")]
+        rows = self.pages("/repos/" + self.repo + "/pulls/" + str(number) + "/files")
+        paths = set()
+        for item in rows:
+            paths.add(item["filename"])
+            previous = item.get("previous_filename")
+            if item.get("status") == "renamed" and not previous:
+                raise ValueError("missing_rename_source")
+            if previous is not None:
+                paths.add(previous)
+        if any(not isinstance(path, str) or not path for path in paths):
+            raise ValueError("invalid_changed_path")
+        return sorted(paths)
 
 
 def changed_files_batch(api, prs, *, workers=4):
@@ -233,6 +255,19 @@ def changed_files_batch(api, prs, *, workers=4):
         return dict(pool.map(one, numbers))
 
 
+def preflight_inputs(api, base, number, expected_head, *, workers=4):
+    """Read independent inventories concurrently; await every result or fail."""
+    if type(workers) is not int or not 1 <= workers <= 4:
+        raise ValueError("invalid_metadata_workers")
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        prs = pool.submit(api.pages, base + "/pulls?state=open")
+        pr = pool.submit(api.get, base + "/pulls/" + str(number))
+        runs = pool.submit(api.pages, base + "/actions/runs?head_sha=" + expected_head,
+                           "workflow_runs")
+        review = pool.submit(api.review_state, number)
+        return prs.result(), pr.result(), runs.result(), *review.result()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default="dmktkbh95-sketch/ai-bus-cloud")
@@ -250,10 +285,10 @@ def main(argv=None):
     try:
         api = GitHub(os.environ.get("GH_TOKEN"), args.repo)
         base = "/repos/" + urllib.parse.quote(args.repo, safe="/")
-        prs = api.pages(base + "/pulls?state=open")
-        pr = api.get(base + "/pulls/" + str(args.pr))
-        runs = api.pages(base + "/actions/runs?head_sha=" + args.expected_head, "workflow_runs")
-        threads, reviews = api.review_state(args.pr)
+        metadata_started = time.monotonic()
+        prs, pr, runs, threads, reviews = preflight_inputs(
+            api, base, args.pr, args.expected_head, workers=args.inventory_workers)
+        metadata_ms = round((time.monotonic() - metadata_started) * 1000)
         problems = blockers(pr, args.expected_head, runs, threads, reviews,
                             (*REQUIRED_WORKFLOWS, *args.required_workflow),
                             trusted_reviewers=args.trusted_reviewer)
@@ -274,6 +309,7 @@ def main(argv=None):
                   "dependency_graph": graph_result,
                   "inventory_workers": args.inventory_workers,
                   "inventory_elapsed_ms": inventory_ms,
+                  "metadata_elapsed_ms": metadata_ms,
                   "file_overlaps": [{"prs": c["prs"], "file_count": len(c["files"]),
                                      "first_files": c["files"][:12]} for c in conflicts],
                   "blockers": problems,

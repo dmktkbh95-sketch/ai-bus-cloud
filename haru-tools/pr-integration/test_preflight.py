@@ -58,6 +58,71 @@ class PreflightTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             preflight.changed_files_batch(API(), [pr(1, "one"), pr(1, "other")])
 
+    def test_inverted_path_index_matches_pairwise_reference(self):
+        import random
+        rng = random.Random(412)
+        for _ in range(40):
+            files = {n: [str(rng.randrange(8)) + ".py" for _ in range(5)]
+                     for n in range(1, 14)}
+            edges = [(a, b) for a in files for b in files if a < b and rng.random() < .08]
+            reach = set(edges)
+            while True:
+                expanded = reach | {(a, c) for a, b in reach for d, c in reach if b == d}
+                if expanded == reach:
+                    break
+                reach = expanded
+            expected = []
+            for left in files:
+                for right in files:
+                    if left >= right or (left, right) in reach or (right, left) in reach:
+                        continue
+                    shared = sorted(set(files[left]) & set(files[right]))
+                    if shared:
+                        expected.append({"prs": [left, right], "files": shared})
+            self.assertEqual(preflight.overlaps(files, edges), expected)
+        with self.assertRaisesRegex(ValueError, "cyclic"):
+            preflight.overlaps({1: [], 2: []}, [(1, 2), (2, 1)])
+
+    def test_rename_source_and_destination_both_reserved(self):
+        api = preflight.GitHub("fixture-token", "owner/repo")
+        api.pages = lambda route: [{"filename": "new.py", "status": "renamed",
+                                    "previous_filename": "old.py"},
+                                   {"filename": "modified.py", "status": "modified"}]
+        self.assertEqual(api.changed_files(1), ["modified.py", "new.py", "old.py"])
+        self.assertEqual(preflight.overlaps({1: api.changed_files(1), 2: ["old.py"]}, []),
+                         [{"prs": [1, 2], "files": ["old.py"]}])
+        api.pages = lambda route: [{"filename": "new.py", "status": "renamed"}]
+        with self.assertRaisesRegex(ValueError, "missing_rename_source"):
+            api.changed_files(1)
+
+    def test_metadata_reads_overlap_and_preserve_results(self):
+        barrier = threading.Barrier(4, timeout=10)
+        class API:
+            def pages(self, route, key=None):
+                barrier.wait()
+                return ["runs"] if key else ["prs"]
+            def get(self, route):
+                barrier.wait()
+                return {"number": 5}
+            def review_state(self, number):
+                barrier.wait()
+                return ["threads"], ["reviews"]
+        self.assertEqual(preflight.preflight_inputs(API(), "/repos/fixture", 5, "a"*40),
+                         (["prs"], {"number": 5}, ["runs"], ["threads"], ["reviews"]))
+
+    def test_metadata_failure_does_not_omit_review(self):
+        class API:
+            def pages(self, route, key=None):
+                return []
+            def get(self, route):
+                return {}
+            def review_state(self, number):
+                raise ValueError("review unavailable")
+        with self.assertRaisesRegex(ValueError, "review unavailable"):
+            preflight.preflight_inputs(API(), "/repos/fixture", 5, "a"*40)
+        with self.assertRaises(ValueError):
+            preflight.preflight_inputs(API(), "/repos/fixture", 5, "a"*40, workers=5)
+
     def test_branch_ancestry_and_independent_roots(self):
         found = preflight.graph([pr(35, "staging"), pr(36, "recover", "staging"),
                                  pr(37, "verify", "staging"), pr(41, "budget")])
