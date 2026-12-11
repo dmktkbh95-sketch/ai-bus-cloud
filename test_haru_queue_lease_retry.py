@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "personal-agent" / "server"))
 from durable_task_queue import DurableQueue
+from durable_worker_adapter import SafeRetry, run_once
 
 
 class QueueLeaseAndRetryTests(unittest.TestCase):
@@ -258,6 +259,30 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
         self.assertEqual(self.q.cancel("a", 102), "not_cancellable")
         self.assertEqual(self.q.pending_review(), ("a", receipt))
         self.assertEqual(self.q.cancel("missing", 102), "not_found")
+
+    def test_safe_retry_backoff_is_persisted_and_capped(self):
+        self.admit([("a", "a.py")])
+
+        def no_effect(task_id, token):
+            raise SafeRetry("preflight")
+
+        for start, delay in ((100, 30), (130, 60), (190, 120), (310, 120)):
+            result = run_once(DurableQueue(self.path), "w", lambda: start, no_effect,
+                              lambda *_: False, max_attempts=5)
+            self.assertEqual(result, {"state": "safe_retry", "task_id": "a"})
+            self.assertIsNone(self.q.claim("w", start + delay - 1))
+        self.assertEqual(run_once(self.q, "w", lambda: 430, no_effect, lambda *_: False,
+                                  max_attempts=5), {"state": "failed", "task_id": "a"})
+        self.assertIsNone(self.q.claim("w", 600))
+
+    def test_invalid_backoff_never_changes_active_lease(self):
+        self.admit([("a", "a.py")])
+        self.assertEqual(self.q.claim("w", 100), ("a", 1))
+        for base, cap in ((True, 120), (30, True), (0, 120), (30, 20)):
+            with self.subTest(base=base, cap=cap), self.assertRaisesRegex(ValueError, "invalid_retry_backoff"):
+                self.q.fail("a", "w", 1, 101, "preflight", retryable=True,
+                            retry_delay=base, retry_delay_cap=cap)
+        self.assertTrue(self.q.lease_is_current("a", "w", 1, 102))
 
     def test_nonfinite_leases_rejected(self):
         self.admit([("a", "a.py")])
