@@ -37,17 +37,21 @@ class WorkerPrerequisite(RuntimeError):
     """A known, recoverable prerequisite that blocks execution before lease claim."""
 
 
+def read_local_model_names():
+    with providers.local_opener().open("http://127.0.0.1:11434/api/tags", timeout=5) as response:
+        raw = response.read(MAX_RESPONSE + 1)
+    if len(raw) > MAX_RESPONSE:
+        raise ValueError("model_inventory_limit")
+    installed = json.loads(raw)["models"]
+    if not isinstance(installed, list):
+        raise ValueError("model_inventory_invalid")
+    return {row["model"] for row in installed
+             if isinstance(row, dict) and isinstance(row.get("model"), str)}
+
+
 def require_local_models(scheduler):
     try:
-        with providers.local_opener().open("http://127.0.0.1:11434/api/tags", timeout=5) as response:
-            raw = response.read(MAX_RESPONSE + 1)
-        if len(raw) > MAX_RESPONSE:
-            raise ValueError("model_inventory_limit")
-        installed = json.loads(raw)["models"]
-        if not isinstance(installed, list):
-            raise ValueError("model_inventory_invalid")
-        names = {row["model"] for row in installed
-                 if isinstance(row, dict) and isinstance(row.get("model"), str)}
+        names = read_local_model_names()
     except (OSError, KeyError, TypeError, ValueError) as exc:
         scheduler.available_author_models = ()
         raise WorkerPrerequisite("ollama_unavailable") from exc
