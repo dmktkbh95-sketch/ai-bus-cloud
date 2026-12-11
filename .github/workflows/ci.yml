@@ -29,6 +29,7 @@ jobs:
         run: |
           python -m unittest discover -s haru-tools -p test_offline_ci.py -v
           python -m unittest discover -s personal-agent/tests -p test_local_model_availability.py -v
+          python -m unittest discover -s personal-agent/tests -p test_mac_worker_roster.py -v
           python haru-tools/offline_ci.py --suite full --workers 2
       - run: python ai_bus.py --status
       - name: Diagnose incomplete execution and select one safe recovery

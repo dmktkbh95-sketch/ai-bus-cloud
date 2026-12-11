@@ -47,6 +47,12 @@ def ollama_loopback_url(port, path):
     return f"http://127.0.0.1:{port}{path}"
 
 
+def is_local_model_name(name):
+    if not isinstance(name, str) or not MODEL_NAME.fullmatch(name):
+        return False
+    return not re.search(r"(?i)(?:[:/-])cloud(?:$|[:/-])", name)
+
+
 def read_local_model_names(*, port=DEFAULT_OLLAMA_PORT):
     with providers.local_opener().open(ollama_loopback_url(port, "/api/tags"), timeout=5) as response:
         raw = response.read(MAX_RESPONSE + 1)
@@ -55,8 +61,9 @@ def read_local_model_names(*, port=DEFAULT_OLLAMA_PORT):
     installed = json.loads(raw)["models"]
     if not isinstance(installed, list):
         raise ValueError("model_inventory_invalid")
-    return {row["model"] for row in installed
-             if isinstance(row, dict) and isinstance(row.get("model"), str)}
+    return {row["model"] for row in installed if isinstance(row, dict)
+            and is_local_model_name(row.get("model"))
+            and not row.get("remote_host") and not row.get("remote_model")}
 
 
 def require_local_models(scheduler, *, inventory=None):

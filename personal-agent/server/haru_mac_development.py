@@ -20,7 +20,7 @@ import macos_dev_sandbox
 from development_approval_policy import refresh
 from haru_dev_service import (
     DEFAULT_OLLAMA_PORT, MAX_OLLAMA_KEEP_ALIVE_SECONDS, DevelopmentService,
-    LocalScheduler, ollama_loopback_url, ollama_request, read_local_model_names,
+    LocalScheduler, is_local_model_name, ollama_loopback_url, ollama_request, read_local_model_names,
     require_local_models,
 )
 
@@ -48,6 +48,29 @@ class MacOllamaRuntime:
 
     def generate(self, model, messages, schema, max_tokens, timeout):
         return mac_ollama_request(model, messages, schema, max_tokens, timeout, runtime=self)
+
+
+@dataclass(frozen=True)
+class MacModelRoster:
+    """Operator-configured local-only author pool and a separate reviewer."""
+
+    authors: tuple[str, ...] = ("qwen2.5-coder:7b", "qwen2.5:0.5b")
+    reviewer: str = "gemma3:270m"
+
+    def __post_init__(self):
+        if (type(self.authors) is not tuple or not 1 <= len(self.authors) <= 12
+                or not all(is_local_model_name(x) for x in (*self.authors, self.reviewer))
+                or len(set(self.authors)) != len(self.authors)
+                or self.reviewer in self.authors):
+            raise ValueError("invalid_local_mac_model_roster")
+
+
+def prepare_scheduler(path, roster, runtime):
+    scheduler = MacScheduler(path, roster.authors, roster.reviewer,
+                             transport=runtime.generate if runtime else mac_ollama_request)
+    inventory = (require_local_models(scheduler, inventory=runtime.inventory)
+                 if runtime else require_local_models(scheduler))
+    return scheduler, inventory
 
 
 class MacScheduler(LocalScheduler):
@@ -235,7 +258,7 @@ def author_slots():
         return 1
 
 
-def tick(repo, state, catalog, approvals, base, *, runtime=None):
+def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None):
     coverage = {}
     policy = state / "development-policy.json"
     if policy.is_file():
@@ -244,11 +267,8 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None):
         return {"state": "waiting_for_approval_manifest", "local_validation": True}
     state.mkdir(parents=True, exist_ok=True)
     queue = DurableQueue(state / "tasks.db")
-    scheduler = MacScheduler(state / "model-calls.db",
-                             ["qwen2.5-coder:7b", "qwen2.5:0.5b"], "gemma3:270m",
-                             transport=runtime.generate if runtime else mac_ollama_request)
-    inventory = (require_local_models(scheduler, inventory=runtime.inventory)
-                 if runtime else require_local_models(scheduler))
+    scheduler, inventory = prepare_scheduler(state / "model-calls.db",
+                                             roster or MacModelRoster(), runtime)
     slots = min(author_slots(), len(scheduler.available_author_models))
 
     def author_tick(slot):
@@ -334,8 +354,14 @@ def main():
                         help="Opt-in port on 127.0.0.1 for both inventory and inference")
     parser.add_argument("--ollama-keep-alive-seconds", type=int)
     parser.add_argument("--ollama-cpu-only", action="store_true")
+    parser.add_argument("--author-model", action="append",
+                        help="Repeat to explicitly order locally installed author models")
+    parser.add_argument("--review-model", help="Separate locally installed reviewer")
     args = parser.parse_args()
     try:
+        defaults = MacModelRoster()
+        roster = MacModelRoster(tuple(args.author_model) if args.author_model else defaults.authors,
+                                args.review_model or defaults.reviewer)
         runtime = MacOllamaRuntime(args.ollama_port, args.ollama_keep_alive_seconds,
                                    args.ollama_cpu_only)
     except ValueError as exc:
@@ -354,10 +380,12 @@ def main():
             print(json.dumps({"state": "already_running"}), flush=True)
             return
         def tick_once():
-            if runtime is None:
-                return tick(args.repo, args.state, args.catalog, args.approvals, args.base)
-            return tick(args.repo, args.state, args.catalog, args.approvals, args.base,
-                        runtime=runtime)
+            options = {}
+            if runtime is not None:
+                options["runtime"] = runtime
+            if roster != defaults:
+                options["roster"] = roster
+            return tick(args.repo, args.state, args.catalog, args.approvals, args.base, **options)
         def emit(result):
             print(json.dumps(result), flush=True)
         if not args.continuous:
