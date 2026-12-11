@@ -76,6 +76,50 @@ def ingest(con, orders):
     return {"admitted": admitted, "unbound": unbound, "rejected": rejected}
 
 
+def refill_registered(con, registered, verified_free):
+    """Assign one distinct synthetic task to each idle verified route.
+
+    The caller is the existing single quota authority; no provider is enabled
+    by this function. Exact route/task keys prevent duplicate work after restart.
+    """
+    if not isinstance(registered, dict) or len(registered) > 32:
+        raise ValueError("invalid_registry")
+    routes = []
+    for provider, models in registered.items():
+        if (not isinstance(provider, str) or not ROUTE.fullmatch(provider)
+                or not isinstance(models, (list, tuple)) or len(models) > 32):
+            raise ValueError("invalid_registry")
+        for model in sorted(set(m for m in models if isinstance(m, str) and ROUTE.fullmatch(m))):
+            routes.append((provider, model))
+    if len(routes) > 128:
+        raise ValueError("registry_route_limit")
+    admitted = 0
+    for provider, model in sorted(routes):
+        try:
+            entitled = verified_free(provider, model) is True
+        except Exception:
+            entitled = False
+        if not entitled:
+            continue
+        with con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("SELECT 1 FROM ai_work_orders WHERE provider=? AND model=? "
+                           "AND state IN ('pending','waiting_quota','waiting_free_verification','in_flight')",
+                           (provider, model)).fetchone():
+                continue
+            used = {r[0] for r in con.execute(
+                "SELECT task FROM ai_work_orders WHERE provider=? AND model=?", (provider, model))}
+            counts = dict(con.execute("SELECT task,COUNT(*) FROM ai_work_orders GROUP BY task"))
+            candidates = [task for task in TASKS if task not in used]
+            if not candidates:
+                continue
+            task = min(candidates, key=lambda t: (counts.get(t, 0), TASKS.index(t)))
+            cur = con.execute("INSERT OR IGNORE INTO ai_work_orders(id,provider,model,task,state) "
+                              "VALUES(?,?,?,?,'pending')", (_key(provider,model,task),provider,model,task))
+            admitted += cur.rowcount
+    return admitted
+
+
 def _finish(con, ident, state, *, reply=None, error=None):
     with con:
         con.execute("UPDATE ai_work_orders SET state=?,reply=?,error=? "
@@ -98,11 +142,24 @@ def tick(con, *, registered, verified_free, reserve, call, max_calls=1):
     rows = list(con.execute("SELECT id,provider,model,task FROM ai_work_orders "
                             "WHERE state IN ('pending','waiting_quota','waiting_free_verification') "
                             "ORDER BY attempts,id"))
+    # Prefer under-served providers, then round-robin across provider queues.
+    # A large queue for one provider must not starve other verified routes.
+    dispatched = dict(con.execute("SELECT provider,SUM(attempts) FROM ai_work_orders GROUP BY provider"))
+    by_provider = {}
+    for row in rows:
+        by_provider.setdefault(row[1], []).append(row)
+    order = sorted(by_provider, key=lambda p: (dispatched.get(p, 0), p))
+    rows = [by_provider[p][i] for i in range(max(map(len, by_provider.values()), default=0))
+            for p in order if i < len(by_provider[p])]
     attempted = returned = 0
     for ident, provider, model, task in rows:
         if attempted >= max_calls:
             break
-        if model not in registered.get(provider, ()) or verified_free(provider,model) is not True:
+        try:
+            verified = model in registered.get(provider, ()) and verified_free(provider,model) is True
+        except Exception:
+            verified = False
+        if not verified:
             with con:
                 con.execute("UPDATE ai_work_orders SET state='waiting_free_verification' "
                             "WHERE id=? AND state IN ('pending','waiting_quota','waiting_free_verification')",
@@ -142,18 +199,23 @@ def status(con):
     return dict(con.execute("SELECT state,COUNT(*) FROM ai_work_orders GROUP BY state"))
 
 
-def collab_tick(con, worker, calls, verified_free, *, max_calls=1):
+def collab_tick(con, worker, calls, verified_free, *, max_calls=1, refill=False):
     """Adapter for the existing collab worker's single quota-authority loop.
 
     Must not be invoked by a second process alongside that loop until the
     existing quota reservation is proven cross-process atomic.
     The caller supplies its existing CallLog and verified free entitlement.
     """
-    return tick(con, registered=worker.free_pools(), verified_free=verified_free,
+    registered = worker.free_pools()
+    added = refill_registered(con, registered, verified_free) if refill is True else 0
+    result = tick(con, registered=registered, verified_free=verified_free,
                 reserve=lambda provider, model: worker.free_quota_allow(provider),
                 call=lambda provider, model, system, task:
                     calls.ask_free_once(provider,system,task,model=model),
                 max_calls=max_calls)
+    if refill is True:
+        result["refilled"] = added
+    return result
 
 
 def load_orders(path):
