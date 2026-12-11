@@ -335,6 +335,62 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
             self.q.heartbeat("a", "w", 1, 101, ttl=float("inf"))
         self.assertTrue(self.q.lease_is_current("a", "w", 1, 101))
 
+    def test_blocked_historical_ready_row_does_not_consume_approved_capacity(self):
+        stale = {"id": "stale", "state": "candidate", "paths": ["stale.py"],
+                 "depends_on": ["prereq"]}
+        fresh = {"id": "fresh", "state": "candidate", "paths": ["fresh.py"]}
+        self.assertEqual(self.q.admit([stale], {"stale"}, {"prereq"}, limit=1), ["stale"])
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO tasks(id,state) VALUES('prereq','completed')")
+        current = [stale, fresh]
+        self.assertEqual(self.q.admit(current, {"stale", "fresh"}, limit=1,
+                                      count_only_approved=True), ["fresh"])
+        self.assertEqual(self.q.claim("worker", 100, approved_tasks=current), ("fresh", 1))
+        self.assertEqual(self.q.task("stale"), stale)
+
+    def test_ready_capacity_is_recomputed_when_dependency_becomes_verified(self):
+        stale = {"id": "stale", "state": "candidate", "paths": ["stale.py"],
+                 "depends_on": ["prereq"]}
+        fresh = {"id": "fresh", "state": "candidate", "paths": ["fresh.py"]}
+        self.q.admit([stale], {"stale"}, {"prereq"})
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO tasks(id,state) VALUES('prereq','completed')")
+            db.execute("INSERT INTO development_completions VALUES('prereq',100)")
+        self.assertEqual(self.q.admit([stale, fresh], {"stale", "fresh"}, limit=1,
+                                      count_only_approved=True), [])
+        self.assertEqual(self.q.claim("worker", 101, approved_tasks=[stale, fresh]), ("stale", 1))
+
+    def test_raw_capacity_and_eligible_delayed_retry_keep_consuming_slots(self):
+        stale = {"id": "stale", "state": "candidate", "paths": ["stale.py"],
+                 "depends_on": ["prereq"]}
+        fresh = {"id": "fresh", "state": "candidate", "paths": ["fresh.py"]}
+        self.q.admit([stale], {"stale"}, {"prereq"})
+        self.assertEqual(self.q.admit([fresh], {"fresh"}, limit=1), [])
+        self.q.cancel("stale", 100)
+        retry = {"id": "retry", "state": "candidate", "paths": ["retry.py"]}
+        self.q.admit([retry], {"retry"})
+        self.assertEqual(self.q.claim("worker", 101), ("retry", 1))
+        self.assertTrue(self.q.fail("retry", "worker", 1, 102, "preflight",
+                                    retryable=True, retry_delay=30))
+        self.assertEqual(self.q.admit([retry, fresh], {"retry", "fresh"}, limit=1,
+                                      count_only_approved=True, now=103), [])
+
+    def test_counting_and_admission_are_atomic_across_connections(self):
+        stale = {"id": "stale", "state": "candidate", "paths": ["stale.py"],
+                 "depends_on": ["missing"]}
+        self.q.admit([stale], {"stale"}, {"missing"})
+        tasks = [{"id": ident, "state": "candidate", "paths": [ident + ".py"]}
+                 for ident in ("first", "second")]
+        approved = {"stale", "first", "second"}
+
+        def admit(task):
+            queue = DurableQueue(self.path)
+            return queue.admit([stale, task], approved, limit=1, count_only_approved=True)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(admit, tasks))
+        self.assertEqual(sum(map(len, results)), 1)
+
     def test_approved_capacity_ignores_revoked_ready_rows(self):
         self.admit([("a", "a.py"), ("b", "b.py")])
         c = {"id": "c", "state": "candidate", "paths": ["c.py"]}
