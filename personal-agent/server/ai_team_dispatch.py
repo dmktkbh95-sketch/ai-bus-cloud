@@ -330,6 +330,58 @@ def tick(con, *, registered, verified_free, reserve, call, max_calls=1, now=None
                 (_clock(now),)))}
 
 
+def capacity_snapshot(con, registered, *, focus="general", now=None):
+    """Read-only local scheduling inventory; not entitlement, quota or liveness.
+
+    Classify every registered route exactly once using one SQL snapshot.
+    No callbacks, external requests, state changes or model output disclosure.
+    """
+    stamp = _clock(now)
+    eligible = set(_focus_tasks(focus))
+    routes = _routes(registered)
+    rows = con.execute("""
+        SELECT o.provider,o.model,o.task,o.state,h.until
+        FROM ai_work_orders o LEFT JOIN ai_route_holds h
+        ON o.provider=h.provider AND o.model=h.model
+        UNION ALL
+        SELECT h.provider,h.model,NULL,NULL,h.until FROM ai_route_holds h
+        WHERE NOT EXISTS (SELECT 1 FROM ai_work_orders o
+                          WHERE o.provider=h.provider AND o.model=h.model)
+    """).fetchall()
+    grouped, holds = {}, {}
+    for provider, model, task, state, until in rows:
+        route = (provider, model)
+        if task is not None:
+            grouped.setdefault(route, []).append((task, state))
+        if until is not None:
+            holds[route] = until
+    counts = {key: 0 for key in ("in_flight", "held", "waiting",
+                                 "refill_candidate", "catalog_exhausted")}
+    waiting_orders = parked_orders = 0
+    for route in routes:
+        orders = grouped.get(route, ())
+        waiting_orders += sum(task in eligible and state in WAITING
+                              for task, state in orders)
+        parked_orders += sum(task not in eligible and state in WAITING
+                             for task, state in orders)
+        if any(state == "in_flight" for _, state in orders):
+            key = "in_flight"
+        elif route in holds and (type(holds[route]) is not int or holds[route] > stamp):
+            key = "held"
+        elif any(task in eligible and state in WAITING for task, state in orders):
+            key = "waiting"
+        elif eligible - {task for task, _ in orders}:
+            key = "refill_candidate"
+        else:
+            key = "catalog_exhausted"
+        counts[key] += 1
+    return {"registered_routes": len(routes), "route_counts": counts,
+            "waiting_orders": waiting_orders, "parked_orders": parked_orders,
+            "focus": focus, "observed_at": stamp,
+            "entitlement_verified": False, "quota_verified": False,
+            "worker_liveness_verified": False}
+
+
 def status(con):
     return dict(con.execute("SELECT state,COUNT(*) FROM ai_work_orders GROUP BY state"))
 
