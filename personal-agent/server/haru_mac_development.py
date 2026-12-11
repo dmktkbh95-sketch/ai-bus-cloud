@@ -19,6 +19,7 @@ from autonomous_code_loop import admit_approved, run_approved_code_task
 from autonomous_code_runner import COMMIT_SHA, MAC_REVIEWED_REF, SAFE_BASE, SAFE_TASK, TEST_HARNESS, TEST_PATTERN, command
 from budgeted_model_patch import ModelOutputRejected, ModelRoute
 from durable_task_queue import DurableQueue
+from dev_followup import accept_reviewed_queue_task
 import macos_dev_sandbox
 from development_approval_policy import refresh
 from haru_tick_backoff import known_task_outcome
@@ -589,8 +590,12 @@ def main():
     for name in ("repo", "catalog", "approvals"):
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--base")
-    parser.add_argument("--cancel-task", metavar="TASK_ID",
+    operator = parser.add_mutually_exclusive_group()
+    operator.add_argument("--cancel-task", metavar="TASK_ID",
                         help="Cancel one existing task from the local operator queue")
+    operator.add_argument("--handoff-reviewed-task", metavar="TASK_ID",
+                          help="Record verified completion in an existing local follow-up cycle")
+    parser.add_argument("--followup-cycle")
     parser.add_argument("--continuous", action="store_true",
                         help="Repeat approved local development ticks until stopped")
     parser.add_argument("--pipeline", action="store_true",
@@ -607,8 +612,23 @@ def main():
     parser.add_argument("--admit-only", action="store_true",
                         help="Only admit existing approved work, without model inference")
     args = parser.parse_args()
-    if args.pipeline and (not args.continuous or args.admit_only or args.cancel_task is not None):
+    if args.pipeline and (not args.continuous or args.admit_only or args.cancel_task is not None
+                          or args.handoff_reviewed_task is not None):
         parser.error("--pipeline requires continuous development")
+    if args.handoff_reviewed_task is not None:
+        if (not args.followup_cycle or args.continuous or args.canonical_backlog or args.admit_only
+                or not SAFE_TASK.fullmatch(args.handoff_reviewed_task)):
+            parser.error("valid task ID and --followup-cycle required for handoff")
+        db, ledger = args.state / "tasks.db", args.state / "followup.db"
+        if args.state.is_symlink() or any(path.is_symlink() or not path.is_file() for path in (db, ledger)):
+            parser.error("existing local task and follow-up databases required")
+        with closing(sqlite3.connect(ledger, timeout=10)) as con:
+            added = accept_reviewed_queue_task(con, args.followup_cycle,
+                                                DurableQueue(db), args.handoff_reviewed_task)
+        print(json.dumps({"state": "followup_handoff", "proposed": added}), flush=True)
+        return
+    if args.followup_cycle is not None:
+        parser.error("--followup-cycle requires --handoff-reviewed-task")
     if args.cancel_task is not None:
         if args.continuous or args.canonical_backlog or args.admit_only:
             parser.error("--cancel-task cannot be combined with scheduling options")
