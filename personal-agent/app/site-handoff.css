@@ -1,0 +1,9 @@
+:root{color-scheme:light dark;font-family:system-ui,sans-serif;line-height:1.55}
+body{margin:0}
+main{max-width:32rem;margin:auto;padding:1.5rem}
+h1{font-size:1.55rem}
+.label{font-size:.9rem}
+section{border:1px solid GrayText;border-radius:1rem;padding:1rem}
+#actions{display:grid;gap:.7rem}
+button{min-height:44px;font:inherit;text-align:left;padding:.55rem .85rem;border-radius:.65rem;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:3px solid Highlight;outline-offset:3px}
