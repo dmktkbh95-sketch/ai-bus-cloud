@@ -5,6 +5,7 @@ The approval manifest is an explicit operator-controlled input, never model outp
 """
 import hashlib
 import json
+import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -111,10 +112,24 @@ def run_forever(queue, catalog_path, approval_path, runner_factory, stop=None, i
             # Bind every claim to the current digest-checked approval snapshot.
             # Previously admitted but revoked tasks cannot be executed.
             # An independent review worker must still complete each candidate.
-            futures = [pool.submit(runner_factory().run_once, f"code-worker-{i}",
-                                   require_review=True, approved_tasks=tasks,
-                                   allow_unrelated_review=True, independent_author_slots=2)
-                       for i in (1, 2)]
+            def author_tick(worker):
+                # Factory construction can fail too; keep it within the worker boundary.
+                try:
+                    result = runner_factory().run_once(
+                        worker, require_review=True, approved_tasks=tasks,
+                        allow_unrelated_review=True, independent_author_slots=2)
+                    if not isinstance(result, dict) or not isinstance(result.get("state"), str):
+                        raise ValueError("invalid_worker_result")
+                    return result
+                except Exception as exc:
+                    # Existing queue leases and recovery own task reconciliation.
+                    # Never replay a model call or mutate task state from this handler.
+                    logging.getLogger(__name__).warning(
+                        "author_tick_failed worker=%s error_type=%s", worker, type(exc).__name__)
+                    return {"state": "worker_error"}
+
+            futures = [pool.submit(author_tick, f"code-worker-{i}") for i in (1, 2)]
             results = [f.result() for f in futures]
-            if not any(r["state"] == "awaiting_review" for r in results):
+            if (any(r["state"] == "worker_error" for r in results)
+                    or not any(r["state"] == "awaiting_review" for r in results)):
                 stop.wait(idle_seconds)
