@@ -96,6 +96,7 @@ import attachments
 import backup
 import pwa
 import tools
+import web_search
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT.parent / 'app'
@@ -1368,6 +1369,7 @@ class Handler(BaseHTTPRequestHandler):
             'runtimeInventory': self._runtime_inventory(worker_info),
             # 도구 스펙(v0.4.3): 로컬 모델이 부를 수 있는 것과, 그중 스텁인 것을 이름으로 보여 준다.
             'tools': tools.health_list(),
+            'webSearch': web_search.status(),
             'db': db,
         })
 
@@ -1808,6 +1810,31 @@ class Handler(BaseHTTPRequestHandler):
             'duplicated': not created,
         }, None
 
+    def _handle_explicit_search(self, query, message, conversation_id, id_generated):
+        owner = conversation_owner()
+        try:
+            with closing(connect()) as con, con:
+                owner, _ = claim_conversation(con, conversation_id, owner)
+                continued = v1_conversation_has_messages(con, conversation_id)
+            outcome = web_search.search(query)
+            reply = web_search.format_reply(outcome)
+            save_exchange(conversation_id, message, reply, 'searxng', 'search-results', owner=owner)
+        except ConversationOwnerError as err:
+            self._error(400, str(err), code='conversation_owner_mismatch')
+            return
+        except web_search.SearchError as err:
+            self._error(err.status, str(err), code=err.code)
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '검색 결과 저장')
+            return
+        self._json(200, {'ok': True, 'conversationId': conversation_id,
+                         'conversationIdGenerated': id_generated,
+                         'context_continued': continued, 'reply': reply,
+                         'provider': 'searxng', 'model': 'search-results',
+                         'memoryUsed': 0, 'toolCalls': [], 'toolErrors': [],
+                         'toolResults': [{'name': 'web_search', **outcome}]})
+
     def _handle_chat(self):
         payload, problem = self._read_json()
         if problem:
@@ -1843,6 +1870,12 @@ class Handler(BaseHTTPRequestHandler):
             wanted = requested_id.strip()[:MAX_CONVERSATION_ID]
             # 이상한 문자(공백·경로·제어문자)가 섞인 id는 받지 않고 새로 만든다.
             conversation_id = wanted if CONVERSATION_ID_OK.match(wanted) else 'conv_' + uuid.uuid4().hex[:16]
+
+        # Explicit user search is separate from model calls and memory context.
+        query = web_search.explicit_query(message)
+        if query is not None:
+            self._handle_explicit_search(query, message, conversation_id, id_generated)
+            return
 
         # context 조립은 build_context 한 곳에서만: persona + 최근 대화 + 승인된 기억 + 첨부 글자.
         # 대화방 id는 소유자와 묶는다(v0.3.0) — 남의 방 id를 이어받지 않는다.
