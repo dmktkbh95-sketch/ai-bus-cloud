@@ -1,4 +1,5 @@
 """Offline regressions of the existing DurableQueue; no external calls."""
+import json
 import sqlite3
 import sys
 import tempfile
@@ -324,6 +325,49 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
                            [("legacy1", "ready", '["a.py"]'), ("legacy2", "ready", '["b.py"]')])
         self.assertEqual(self.q.claim("w", 101), ("legacy1", 1))
         self.assertEqual(self.q.claim("other", 101), ("legacy2", 1))
+
+    def test_finish_rejects_mismatched_or_partially_bound_receipt(self):
+        self.admit([("a", "a.py")])
+        self.assertEqual(self.q.claim("w", 100), ("a", 1))
+        for receipt in ({"task_id": "b", "lease_token": 1},
+                        {"task_id": "a", "lease_token": True},
+                        {"task_id": "a", "lease_token": 2},
+                        {"task_id": "a"}, {"lease_token": 1}, "invalid"):
+            with self.subTest(receipt=receipt):
+                self.assertFalse(self.q.finish("a", "w", 1, 101, receipt))
+        self.assertFalse(self.q.finish("a", "w", True, 101))
+        self.assertTrue(self.q.lease_is_current("a", "w", 1, 102))
+        self.assertIsNone(self.q.pending_review())
+        self.assertTrue(self.q.finish("a", "w", 1, 103, {"task_id": "a", "lease_token": 1}))
+
+    def test_legacy_archive_receipt_requires_matching_hash_and_integer_lease(self):
+        digest = "a" * 64
+        tid = "zip:" + digest
+        self.admit([(tid, tid)])
+        self.assertEqual(self.q.claim("w", 100), (tid, 1))
+        self.assertFalse(self.q.finish(tid, "w", 1, 101,
+                                       {"archive_sha256": "b" * 64, "lease_token": 1}))
+        self.assertFalse(self.q.finish(tid, "w", 1, 101,
+                                       {"archive_sha256": digest, "lease_token": True}))
+        self.assertTrue(self.q.finish(tid, "w", 1, 101,
+                                      {"archive_sha256": digest, "lease_token": 1}))
+
+    def test_review_rejects_bad_historical_binding_and_keeps_legacy_receipt_contract(self):
+        self.admit([("a", "a.py")])
+        self.q.claim("w", 100)
+        receipt = {"publication": "local_only", "commit_sha": "a" * 40,
+                   "model": {"model": "author"}}
+        self.assertTrue(self.q.finish("a", "w", 1, 101, receipt))
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE tasks SET receipt=? WHERE id='a'",
+                       (json.dumps(dict(receipt, task_id="a", lease_token=True)),))
+        self.assertFalse(self.q.review_local("a", True, "checked", commit_sha="a" * 40,
+                                            reviewer="reviewer"))
+        self.assertEqual(self.q.completed_ids(), set())
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE tasks SET receipt=? WHERE id='a'", (json.dumps(receipt),))
+        self.assertTrue(self.q.review_local("a", True, "checked", commit_sha="a" * 40,
+                                           reviewer="reviewer"))
 
     def test_nonfinite_leases_rejected(self):
         self.admit([("a", "a.py")])
