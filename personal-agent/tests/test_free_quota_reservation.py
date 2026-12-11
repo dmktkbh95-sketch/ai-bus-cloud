@@ -57,6 +57,25 @@ class FreeQuotaReservationTests(unittest.TestCase):
             self.assertFalse(self.reserve())
         self.assertEqual(json.loads(self.path.read_text())["counts"],{})
 
+    def test_symlink_ledger_is_rejected_without_writing_target(self):
+        self.seed("2026-12-12", {})
+        target = self.path.with_name("target.json")
+        self.path.rename(target)
+        before = target.read_bytes()
+        self.path.symlink_to(target)
+        self.assertFalse(self.reserve())
+        self.assertEqual(target.read_bytes(), before)
+        self.assertTrue(self.path.is_symlink())
+
+    def test_concurrent_attempts_can_use_multiple_available_slots(self):
+        self.seed("2026-12-12", {})
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(
+                lambda _: quota.reserve(self.path, "groq", 4, now=self.after), range(4)
+            ))
+        self.assertEqual(sum(results), 4)
+        self.assertEqual(json.loads(self.path.read_text())["counts"], {"groq": 4})
+
     def test_concurrent_attempts_admit_one_only(self):
         self.seed("2026-12-12",{})
         with ThreadPoolExecutor(max_workers=4) as pool:
