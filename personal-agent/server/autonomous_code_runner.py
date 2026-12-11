@@ -252,7 +252,7 @@ class CodeRunner:
             for pattern in patterns:
                 ensure_lease()
                 try:
-                    result = command(test_command(dest, pattern), timeout=180)
+                    result = command(test_command(dest, pattern), cwd=dest, timeout=180)
                     stdout, stderr, code = result.stdout, result.stderr, 0
                 except subprocess.CalledProcessError as exc:
                     stdout, stderr, code = exc.stdout or "", exc.stderr or "", exc.returncode

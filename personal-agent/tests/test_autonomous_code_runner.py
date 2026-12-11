@@ -135,6 +135,7 @@ class RunnerTests(unittest.TestCase):
             elif args[:3] == ["git", "worktree", "add"]:
                 Path(args[-2]).mkdir()
             elif args[0] == "bwrap" and args[-1] != "/usr/bin/true":
+                self.assertEqual(cwd, (root / "work" / "haru/dev-ux-01-1-1").resolve())
                 stderr = test_log
                 if expire:
                     clock[0] = 401
