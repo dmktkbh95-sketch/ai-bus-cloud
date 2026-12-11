@@ -73,6 +73,18 @@ class PublicReaderTests(unittest.TestCase):
             self.fetch(factory,lambda *a,**kw:[(2,1,6,"",("127.0.0.1",443))])
         factory.assert_not_called()
 
+    def test_malformed_or_scoped_dns_answer_does_not_connect(self):
+        for address in ("fe80::1%eth0", "invalid"):
+            factory, _ = self.fixture()
+            with self.subTest(address=address), self.assertRaisesRegex(r.ReaderError, "reader_dns_denied"):
+                self.fetch(factory, lambda *a, **kw: [(2, 1, 6, "", (address, 443))])
+            factory.assert_not_called()
+
+    def test_identity_encoding_is_case_and_whitespace_insensitive(self):
+        factory, _ = self.fixture(headers={"Content-Type": "text/html",
+                                           "Content-Encoding": " Identity "})
+        self.assertEqual(self.fetch(factory), "<html>fixture</html>")
+
     def test_read_reuses_existing_browse_only_one_page(self):
         with patch.dict(os.environ, {"HARU_PUBLIC_READER_ENABLED":"1","HARU_PUBLIC_READER_ORIGINS":"https://example.com"}), patch.object(r,"_last",None), patch.object(r,"browse",return_value={"pages":[],"formSubmissionAuthorized":False}) as browse:
             result=r.read("https://example.com/")
