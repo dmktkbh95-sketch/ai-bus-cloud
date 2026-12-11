@@ -1,14 +1,18 @@
+import json
 import socket
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 import macos_dev_sandbox
 from autonomous_code_runner import CodeRunner
+from budgeted_model_patch import BudgetedModelPatch
 from durable_task_queue import DurableQueue
+from haru_dev_service import LocalScheduler
 
 
 class MacSandboxTests(unittest.TestCase):
@@ -29,6 +33,7 @@ class MacSandboxTests(unittest.TestCase):
 import errno
 import os
 from pathlib import Path
+import json
 import socket
 import sys
 
@@ -74,3 +79,31 @@ with socket.socket() as client:
                                 unused_model, clock=lambda: 100, local_validation=True)
             with self.assertRaisesRegex(ValueError, "local_validation_requires_disposable_repo"):
                 runner.execute(task_id, token, "tester")
+
+    def test_invalid_generated_python_is_rejected_before_running_tests(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "user.name=HARU fixture", "-c",
+                            "user.email=fixture@example.invalid", "commit", "-qm", "baseline",
+                            "--allow-empty"], cwd=repo, check=True)
+            subprocess.run(["git", "update-ref", "refs/remotes/origin/haru/backlog-300", "HEAD"],
+                           cwd=repo, check=True)
+            name = "personal-agent/server/syntax_fixture.py"
+            task = {"id": "syntax-fixture", "state": "candidate", "paths": [name],
+                    "tests": ["test_syntax_fixture.py"]}
+            queue = DurableQueue(root / "queue.db")
+            queue.admit([task], {task["id"]}, set())
+            scheduler = LocalScheduler(root / "model.db", ["author"], "reviewer",
+                                       transport=lambda *args: json.dumps({name: "def broken(:"}))
+            runner = CodeRunner(queue, repo, root / "work", root / "evidence",
+                                BudgetedModelPatch(scheduler, None), clock=lambda: 100,
+                                local_validation=True)
+            with (patch.object(macos_dev_sandbox, "probe"),
+                  patch.object(macos_dev_sandbox, "run_tests") as run_tests):
+                self.assertEqual(runner.run_once("worker")["state"], "safe_retry")
+            run_tests.assert_not_called()
+            receipt = json.loads((root / "evidence/syntax-fixture.json").read_text())
+            self.assertEqual(receipt["syntax_error"], {"path": name, "line": 1})
