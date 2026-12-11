@@ -85,7 +85,27 @@ class QueueDiagnosticsTests(unittest.TestCase):
                                      require_review=True, allow_unrelated_review=True))
         with sqlite3.connect(self.db) as db:
             db.execute("INSERT INTO development_completions(task_id,reviewed_at) VALUES('A',99)")
+        # A historical marker without task/attempt-bound review evidence is
+        # readable but must not release the dependent.
+        self.assertEqual(self.inspect()["ready_block_reasons"], {"dependency_review_missing": 1})
+        self.assertIsNone(self.q.claim("worker", 100, approved_tasks=tasks,
+                                     require_review=True, allow_unrelated_review=True))
+
+    def test_bound_review_unlocks_dependency_in_diagnostics_and_claim(self):
+        tasks = self.configure(["A", "B"], {"B": ["A"]})
+        self.q.admit(tasks, {"A", "B"}, {"A"})
+        # Admit A separately: the synthetic snapshot only admitted B.
+        self.assertEqual(self.q.admit(tasks, {"A"}), ["A"])
+        self.assertEqual(self.q.claim("author", 90, approved_tasks=[tasks[0]]), ("A", 1))
+        receipt = {"task_id": "A", "lease_token": 1, "publication": "local_only",
+                   "commit_sha": "a" * 40, "model": {"model": "author"}}
+        self.assertTrue(self.q.finish("A", "author", 1, 91, receipt))
+        self.assertEqual(self.inspect()["eligible_ready_ids"], [])
+        self.assertTrue(self.q.review_local("A", True, "fixture checked",
+                                           commit_sha=receipt["commit_sha"], reviewer="reviewer"))
         self.assertEqual(self.inspect()["eligible_ready_ids"], ["B"])
+        self.assertEqual(self.q.claim("worker", 100, approved_tasks=tasks,
+                                     require_review=True, allow_unrelated_review=True), ("B", 1))
 
     def test_revoked_scope_is_not_eligible(self):
         tasks = self.configure(["A", "B"])
