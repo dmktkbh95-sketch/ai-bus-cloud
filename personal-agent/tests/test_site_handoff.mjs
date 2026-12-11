@@ -66,3 +66,47 @@ test('page buttons resume mock sessions end to end with no external URL', async 
   }
   assert.ok(visited.every(url=>url.startsWith('./site-handoff.html')));
 });
+
+import {makeReturnWake,registerReturnWake} from '../app/js/site-handoff-native-return.mjs';
+
+const returnUrl='https://haru.example.test/app-return';
+test('native return only requests a trusted status refresh for the current pending task',async()=>{
+  let pending={requestId:'mock-r1',state:'waiting_login'};
+  const calls=[];
+  const handler=makeReturnWake({returnUrl,getPending:()=>pending,refreshFromServer:id=>calls.push(id)});
+  for(const url of [returnUrl+'?authenticated=true',returnUrl+'#success','https://other.example.test/app-return',returnUrl+'/other','http://haru.example.test/app-return'])
+    assert.equal(await handler({url}),false);
+  assert.equal(await handler({url:returnUrl}),true);
+  assert.deepEqual(calls,['mock-r1']);
+  assert.equal(pending.state,'waiting_login');
+  pending={...pending,state:'review_required'};
+  assert.equal(await handler({url:returnUrl}),false);
+});
+
+test('overlapping warm and cold returns share one refresh, errors allow a later status check',async()=>{
+  let fail;
+  let checks=0;
+  const handler=makeReturnWake({returnUrl,getPending:()=>({requestId:'r',state:'waiting_login'}),
+    refreshFromServer:()=>{checks++;return checks===1?new Promise((_,reject)=>{fail=reject;}):undefined;}});
+  const first=handler({url:returnUrl});
+  const rejected=assert.rejects(first,/offline/);
+  assert.equal(await handler({url:returnUrl}),false);
+  fail(new Error('offline'));
+  await rejected;
+  assert.equal(await handler({url:returnUrl}),true);
+  assert.equal(checks,2);
+});
+
+test('Capacitor adapter listens for warm and cold openings and removes listener on cleanup',async()=>{
+  let warm;
+  let removed=0;
+  const seen=[];
+  const remove=await registerReturnWake({
+    async addListener(name,callback){assert.equal(name,'appUrlOpen');warm=callback;return {remove:()=>{removed++;}};},
+    async getLaunchUrl(){return {url:returnUrl};},
+  }, ({url})=>seen.push(url));
+  await warm({url:returnUrl});
+  assert.deepEqual(seen,[returnUrl,returnUrl]);
+  await remove();
+  assert.equal(removed,1);
+});
