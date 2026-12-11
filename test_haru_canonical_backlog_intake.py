@@ -52,6 +52,8 @@ class CanonicalIntakeTests(unittest.TestCase):
         self.assertEqual(result["canonical_backlog"]["exact_scope_approved"], 3)
         self.assertEqual(result["admitted_now"], 2)
         self.assertEqual(again["admitted_now"], 0)
+        self.assertEqual(result["counts"], {"ready": 2})
+        self.assertEqual(again["counts"], {"ready": 2})
         q = DurableQueue(self.state / "tasks.db")
         self.assertIsNone(q.task("UX-01-2"))
         self.assertIsNone(q.task("H300-006"))
