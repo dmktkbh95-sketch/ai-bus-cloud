@@ -287,5 +287,46 @@ class DispatchEfficiencyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             d.capacity_snapshot(self.con,{"p":["m"]},focus="unknown",now=100)
 
+
+    def test_refill_idle_scan_uses_one_inventory_query(self):
+        registry={"p":["m"+str(i) for i in range(32)]}
+        for model in registry["p"]:
+            self.add("p",model,[d.TASKS[0]])
+        queries=[]
+        self.con.set_trace_callback(queries.append)
+        try:
+            self.assertEqual(d.refill_registered(self.con,registry,
+                lambda *a:self.fail("busy route probed"),now=100),0)
+        finally:
+            self.con.set_trace_callback(None)
+        self.assertEqual(len([q for q in queries if q.lstrip().upper().startswith("SELECT")]),1)
+
+    def test_refill_snapshot_rechecks_hold_before_admission(self):
+        def verify(p,m):
+            with self.con:
+                self.con.execute("INSERT INTO ai_route_holds VALUES(?,?,?,?)",
+                                 (p,m,200,"rate_limited"))
+            return True
+        self.assertEqual(d.refill_registered(self.con,{"p":["m"]},verify,now=100),0)
+        self.assertEqual(d.status(self.con),{})
+
+    def test_adapter_invalid_limit_does_not_refill_or_probe(self):
+        class Worker:
+            def free_pools(_): self.fail("invalid limit must be rejected first")
+        for limit in (0,5,True):
+            with self.assertRaisesRegex(ValueError,"invalid_call_limit"):
+                d.collab_tick(self.con,Worker(),None,lambda *a:self.fail("unexpected probe"),
+                             refill=True,max_calls=limit)
+        self.assertEqual(d.status(self.con),{})
+
+    def test_adapter_without_durable_reservation_does_not_refill(self):
+        class Worker:
+            def free_pools(_): return self.registry
+        result=d.collab_tick(self.con,Worker(),None,lambda *a:self.fail("unexpected probe"),
+                             refill=True)
+        self.assertEqual(result["refilled"],0)
+        self.assertEqual(result["attempted"],0)
+        self.assertEqual(d.status(self.con),{})
+
 if __name__ == "__main__":
     unittest.main()
