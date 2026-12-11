@@ -24,6 +24,7 @@ import macos_dev_sandbox
 from development_approval_policy import refresh
 from haru_tick_backoff import known_task_outcome
 from local_review_lane import LocalReviewLane
+from local_model_observations import init_timings, record_timing, model_observations, choose_author
 from haru_dev_service import (
     DEFAULT_OLLAMA_PORT, MAX_OLLAMA_KEEP_ALIVE_SECONDS, DevelopmentService,
     LocalScheduler, is_local_model_name, ollama_loopback_url, ollama_request, read_local_model_names,
@@ -62,9 +63,11 @@ class MacModelRoster:
 
     authors: tuple[str, ...] = ("qwen2.5-coder:7b", "qwen2.5:0.5b")
     reviewer: str = "gemma3:270m"
+    adaptive_authors: bool = False
 
     def __post_init__(self):
-        if (type(self.authors) is not tuple or not 1 <= len(self.authors) <= 12
+        if (type(self.adaptive_authors) is not bool
+                or type(self.authors) is not tuple or not 1 <= len(self.authors) <= 12
                 or not all(is_local_model_name(x) for x in (*self.authors, self.reviewer))
                 or len(set(self.authors)) != len(self.authors)
                 or self.reviewer in self.authors):
@@ -76,10 +79,44 @@ def prepare_scheduler(path, roster, runtime):
                              transport=runtime.generate if runtime else mac_ollama_request)
     inventory = (require_local_models(scheduler, inventory=runtime.inventory)
                  if runtime else require_local_models(scheduler))
+    scheduler.adaptive_authors = roster.adaptive_authors
     return scheduler, inventory
 
 
 class MacScheduler(LocalScheduler):
+    adaptive_authors = False
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.timing_available = True
+        try:
+            init_timings(self.path)
+        except sqlite3.Error:
+            self.timing_available = False
+
+    def _request(self, call_id, model, *args, **kwargs):
+        started = time.monotonic()
+        try:
+            return super()._request(call_id, model, *args, **kwargs)
+        finally:
+            if self.timing_available:
+                try:
+                    record_timing(self.path, call_id, model,
+                                  elapsed_ms=max(1, round((time.monotonic() - started) * 1000)),
+                                  observed_at=int(time.time()))
+                except sqlite3.Error:
+                    # Optional observation failure never replaces a model result.
+                    self.timing_available = False
+
+    def routing_report(self):
+        if not self.timing_available:
+            return {"available": False, "adaptive": self.adaptive_authors}
+        try:
+            return {"available": True, "adaptive": self.adaptive_authors,
+                    "authors": model_observations(self.path, self.available_author_models)}
+        except sqlite3.Error:
+            return {"available": False, "adaptive": self.adaptive_authors}
+
     def select(self, task):
         call_id = f"haru-code:{task['id']}"
         with closing(sqlite3.connect(self.path)) as db:
@@ -91,6 +128,12 @@ class MacScheduler(LocalScheduler):
             model = next((name for name in models if name != previous[0]), None)
         else:
             model = models[0] if models else None
+            if model is not None and self.adaptive_authors and self.timing_available:
+                try:
+                    model = choose_author(models, model_observations(self.path, models))
+                except sqlite3.Error:
+                    # Preserve primary ordering when telemetry is unavailable.
+                    pass
         if model is None:
             raise ModelOutputRejected("mac_alternate_author_unavailable")
         return ModelRoute("ollama", model, 0)
@@ -539,7 +582,9 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
     return {**result, "counts": counts, "integrated_last_hour": integrated_last_hour,
             "queue_recorded_reviewed_last_hour": reviewed_last_hour, "observed_at": observed_at,
             "local_validation": True, "author_slots": slots,
-            "model_inventory": inventory, **coverage}
+            "model_inventory": inventory,
+            **({"model_routing": scheduler.routing_report()}
+               if roster is not None and roster.adaptive_authors else {}), **coverage}
 
 
 def _tick_progress(result):
@@ -615,6 +660,8 @@ def main():
     parser.add_argument("--author-model", action="append",
                         help="Repeat to explicitly order locally installed author models")
     parser.add_argument("--review-model", help="Separate locally installed reviewer")
+    parser.add_argument("--adaptive-authors", action="store_true",
+                        help="Opt-in evidence-based selection among installed local authors")
     parser.add_argument("--canonical-backlog", action="store_true",
                         help="Reconcile the 372 original tasks from this reviewed checkout")
     parser.add_argument("--admit-only", action="store_true",
@@ -657,7 +704,7 @@ def main():
     try:
         defaults = MacModelRoster()
         roster = MacModelRoster(tuple(args.author_model) if args.author_model else defaults.authors,
-                                args.review_model or defaults.reviewer)
+                                args.review_model or defaults.reviewer, args.adaptive_authors)
         runtime = MacOllamaRuntime(args.ollama_port, args.ollama_keep_alive_seconds,
                                    args.ollama_cpu_only)
     except ValueError as exc:
