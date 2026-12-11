@@ -6,6 +6,9 @@ from contextlib import closing
 import json
 import os
 import re
+import shutil
+import stat
+import sys
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -312,20 +315,47 @@ def drain_reviews(queue, scheduler, repo, base, *, limit=3):
     }
 
 
-def author_slots():
-    """Allow more concurrent local tasks only when CPU and memory have headroom."""
-    cpus = os.cpu_count() or 1
-    try:
-        load = os.getloadavg()[0]
-        if load >= cpus / 2 or cpus < 8:
-            return 1
+def available_memory_bytes():
+    if sys.platform.startswith("linux"):
+        with Path("/proc/meminfo").open(encoding="ascii") as source:
+            report = source.read(8192)
+        match = re.search(r"^MemAvailable:[ \t]+([0-9]+) kB$", report, re.MULTILINE)
+        if match:
+            return int(match.group(1)) * 1024
+    elif sys.platform == "darwin":
         physical = int(command(["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=3).stdout)
         report = command(["/usr/bin/memory_pressure", "-Q"], timeout=3).stdout
         free = re.search(r"System-wide memory free percentage: (\d+)%", report)
-        if not free:
+        if physical > 0 and free and 0 <= int(free.group(1)) <= 100:
+            return physical * int(free.group(1)) // 100
+    raise ValueError("memory_telemetry_unavailable")
+
+
+def resource_block(repo, state, available):
+    if available < 256 * 1024 ** 2:
+        return "insufficient_memory"
+    if any(shutil.disk_usage(path).free < 2 * 1024 ** 3 for path in (repo, state)):
+        return "insufficient_disk"
+    for name in ("tasks.db-wal", "model-calls.db-wal"):
+        try:
+            info = (state / name).lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            return "invalid_wal_file"
+        if info.st_size > 64 * 1024 ** 2:
+            return "wal_limit_exceeded"
+    return None
+
+
+def author_slots(available=None):
+    """Allow more concurrent local tasks only when CPU and memory have headroom."""
+    cpus = os.cpu_count() or 1
+    try:
+        if os.getloadavg()[0] >= cpus / 2 or cpus < 8:
             return 1
-        available_gib = physical * int(free.group(1)) / 100 / (1024 ** 3)
-        return max(1, min(2, cpus // 4, int(available_gib // 5)))
+        memory = available_memory_bytes() if available is None else available
+        return max(1, min(2, cpus // 4, memory // (5 * 1024 ** 3)))
     except (OSError, ValueError, subprocess.SubprocessError):
         return 1
 
@@ -359,6 +389,14 @@ def review_backlog_has_room(queue, *, soft_limit=6):
             "SELECT COUNT(*) FROM tasks WHERE state IN ('awaiting_review', 'review_required')"
         ).fetchone()[0]
     return count < soft_limit
+
+
+def refill_resources_ok(repo, state, slots):
+    try:
+        available = available_memory_bytes()
+        return resource_block(repo, state, available) is None and author_slots(available) >= slots
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
 
 
 def _queue_counts(db):
@@ -414,9 +452,16 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
                 snapshot = _admission_snapshot(db, canonical_ids)
             return {"state": "admission_only", "local_validation": True,
                     "admitted_ids": sorted(added), **snapshot, **coverage}
+    try:
+        available = available_memory_bytes()
+        blocked = resource_block(repo, state, available)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        blocked = "resource_telemetry_unavailable"
+    if blocked:
+        return {"state": "resource_blocked", "reason": blocked, "local_validation": True, **coverage}
     scheduler, inventory = prepare_scheduler(state / "model-calls.db",
                                              roster or MacModelRoster(), runtime)
-    slots = min(author_slots(), len(scheduler.available_author_models))
+    slots = min(author_slots(available), len(scheduler.available_author_models))
 
     def author_tick(slot):
         return run_approved_code_task(
@@ -438,7 +483,7 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
                 return author_lane(
                     author_tick, slot,
                     review_active=lambda: reviewer is not None and not reviewer.done(),
-                    can_refill=lambda: review_backlog_has_room(queue) and author_slots() >= slots,
+                    can_refill=lambda: review_backlog_has_room(queue) and refill_resources_ok(repo, state, slots),
                 )
             lanes = list(pool.map(lane, range(1, slots + 1)))
             results = [row for lane_results in lanes for row in lane_results]

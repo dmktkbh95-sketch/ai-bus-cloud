@@ -291,7 +291,12 @@ class DurableQueue:
                           (tid, json.dumps(receipt or {}, sort_keys=True)))
             return ok
 
-    def fail(self, tid, worker, token, now, reason, retryable=False, max_attempts=2, retry_delay=0, *, return_state=False):
+    def fail(self, tid, worker, token, now, reason, retryable=False, max_attempts=2, retry_delay=0, *, return_state=False, retry_delay_cap=None):
+        if retry_delay_cap is not None and (
+            type(retry_delay) is not int or type(retry_delay_cap) is not int
+            or not 0 < retry_delay <= retry_delay_cap
+        ):
+            raise ValueError("invalid_retry_backoff")
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
             row = c.execute("SELECT attempts, publication_ref FROM tasks WHERE id=? AND state='leased' AND worker=? AND token=? AND expires>?",
@@ -306,7 +311,13 @@ class DurableQueue:
                 state = 'ready' if row[0] < max_attempts else 'failed'
             else:
                 state = 'review_required'
-            retry_after = now + retry_delay if state == 'ready' else 0
+            retry_after = 0
+            if state == "ready":
+                delay = retry_delay
+                if retry_delay_cap is not None:
+                    exponent = min(max(row[0] - 1, 0), retry_delay_cap.bit_length())
+                    delay = min(retry_delay_cap, delay << exponent)
+                retry_after = now + delay
             c.execute("""UPDATE tasks SET state=?,worker=NULL,expires=NULL,failure=?,retry_after=?
                       WHERE id=?""", (state,str(reason)[:300],retry_after,tid))
             c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'failed',?)",

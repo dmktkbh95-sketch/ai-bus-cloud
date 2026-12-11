@@ -15,7 +15,7 @@ from canonical_backlog_intake import canonical_tasks
 from development_approval_policy import CATALOGS, POLICY_NAME, atomic_json, refresh, task_digest
 from autonomous_code_loop import _approved_tasks
 from durable_task_queue import DurableQueue
-from haru_mac_development import main, review_tick, tick
+from haru_mac_development import main, resource_block, review_tick, tick
 
 BACKLOG = ROOT / "personal-agent" / "backlog"
 
@@ -158,6 +158,30 @@ class CanonicalIntakeTests(unittest.TestCase):
                 main()
         self.assertEqual(error.exception.code, 2)
         self.assertFalse((self.state / "tasks.db").exists())
+
+    def test_resource_block_preserves_admission_without_starting_models(self):
+        self.write_policy(["H300-001"])
+        with patch("haru_mac_development.available_memory_bytes", return_value=128 * 1024 ** 2):
+            with patch("haru_mac_development.prepare_scheduler") as scheduler:
+                result = tick(self.state, self.state, self.catalog, self.approvals,
+                              "haru/fixture", canonical_dir=BACKLOG)
+        self.assertEqual(result["state"], "resource_blocked")
+        self.assertEqual(result["reason"], "insufficient_memory")
+        self.assertEqual(result["admitted_now"], 1)
+        scheduler.assert_not_called()
+
+    def test_resource_guard_rejects_disk_pressure_and_invalid_wal(self):
+        available = 1024 ** 3
+        with patch("haru_mac_development.shutil.disk_usage", return_value=Mock(free=1024 ** 3)):
+            self.assertEqual(resource_block(self.state, self.state, available), "insufficient_disk")
+        wal = self.state / "tasks.db-wal"
+        wal.symlink_to(self.catalog)
+        with patch("haru_mac_development.shutil.disk_usage", return_value=Mock(free=4 * 1024 ** 3)):
+            self.assertEqual(resource_block(self.state, self.state, available), "invalid_wal_file")
+            wal.unlink()
+            with wal.open("wb") as stream:
+                stream.truncate(64 * 1024 ** 2 + 1)
+            self.assertEqual(resource_block(self.state, self.state, available), "wal_limit_exceeded")
 
     def test_changed_host_definition_never_inherits_approval(self):
         self.write_policy(["UX-01-1", "H300-001"])
