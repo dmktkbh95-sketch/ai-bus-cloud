@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from autonomous_code_loop import admit_approved, run_approved_code_task
-from autonomous_code_runner import COMMIT_SHA, MAC_REVIEWED_REF, SAFE_BASE, TEST_HARNESS, command
+from autonomous_code_runner import COMMIT_SHA, MAC_REVIEWED_REF, SAFE_BASE, SAFE_TASK, TEST_HARNESS, command
 from budgeted_model_patch import ModelOutputRejected, ModelRoute
 from durable_task_queue import DurableQueue
 import macos_dev_sandbox
@@ -402,9 +402,12 @@ def run_continuously(tick_once, stop, emit, *, idle_seconds=30, active_seconds=1
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("repo", "state", "catalog", "approvals"):
-        parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--base", required=True)
+    parser.add_argument("--state", type=Path, required=True)
+    for name in ("repo", "catalog", "approvals"):
+        parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--base")
+    parser.add_argument("--cancel-task", metavar="TASK_ID",
+                        help="Cancel one existing task from the local operator queue")
     parser.add_argument("--continuous", action="store_true",
                         help="Repeat approved local development ticks until stopped")
     parser.add_argument("--ollama-port", type=int, default=DEFAULT_OLLAMA_PORT,
@@ -419,6 +422,21 @@ def main():
     parser.add_argument("--admit-only", action="store_true",
                         help="Only admit existing approved work, without model inference")
     args = parser.parse_args()
+    if args.cancel_task is not None:
+        if args.continuous or args.canonical_backlog or args.admit_only:
+            parser.error("--cancel-task cannot be combined with scheduling options")
+        if not SAFE_TASK.fullmatch(args.cancel_task):
+            parser.error("invalid task ID")
+        db = args.state / "tasks.db"
+        if args.state.is_symlink() or db.is_symlink() or not db.is_file():
+            parser.error("existing local task database required")
+        # Cancellation uses the SQLite write transaction without waiting for the worker loop lock.
+        result = DurableQueue(db).cancel(args.cancel_task, int(time.time()))
+        print(json.dumps({"task_id": args.cancel_task, "state": result}), flush=True)
+        return
+    for name in ("repo", "catalog", "approvals", "base"):
+        if getattr(args, name) is None:
+            parser.error("--" + name + " is required for scheduling")
     if args.admit_only and (not args.canonical_backlog or args.continuous):
         parser.error("--admit-only requires --canonical-backlog and a one-shot run")
     try:
