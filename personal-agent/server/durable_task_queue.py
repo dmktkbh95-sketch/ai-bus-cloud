@@ -76,9 +76,17 @@ class DurableQueue:
                 tid = task["id"]
                 if ready >= limit:
                     break
-                if tid not in approved or tid in completed or not set(task.get("depends_on", [])).issubset(completed):
+                if tid not in approved or tid in completed:
                     continue
                 if task.get("status", task.get("state")) not in ("Pending", "Ready", "candidate"):
+                    continue
+                dependencies = task.get("depends_on", [])
+                if (not isinstance(dependencies, list)
+                        or any(not isinstance(dep, str) or not dep for dep in dependencies)):
+                    raise ValueError("invalid_depends_on:" + tid)
+                if tid in dependencies:
+                    raise ValueError("self_dependency:" + tid)
+                if not set(dependencies).issubset(completed):
                     continue
                 paths = task.get("paths", [])
                 if not isinstance(paths, list) or any(
@@ -215,12 +223,13 @@ class DurableQueue:
                 (now+ttl,tid,worker,token,now)).rowcount == 1
 
     def mark_publication_scope(self, tid, worker, token, now, branch):
-        """Persist the fenced Draft branch before a possibly ambiguous GitHub write."""
+        """Reserve the fenced Draft branch once before a possibly ambiguous GitHub write."""
         if branch != f"haru/dev-{tid.lower()}-{token}":
             raise ValueError("publication_scope_mismatch")
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             return c.execute("""UPDATE tasks SET publication_ref=? WHERE id=? AND state='leased'
-                AND worker=? AND token=? AND expires>? AND paths!='[]'""",
+                AND worker=? AND token=? AND expires>? AND paths!='[]'
+                AND publication_ref IS NULL""",
                 (branch, tid, worker, token, now)).rowcount == 1
 
     def finish(self, tid, worker, token, now, receipt=None):
