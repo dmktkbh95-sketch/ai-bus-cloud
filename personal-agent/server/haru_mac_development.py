@@ -213,15 +213,78 @@ def tick(repo, state, catalog, approvals, base):
             "local_validation": True, "author_slots": slots, **coverage}
 
 
+def _tick_progress(result):
+    """A completed model attempt is not necessarily a completed development task."""
+    if not isinstance(result, dict):
+        raise ValueError("invalid_tick_result")
+    if result.get("state") == "awaiting_review":
+        return True
+    if any(isinstance(row, dict) and row.get("state") == "awaiting_review"
+           for row in result.get("authors", [])):
+        return True
+    review = result.get("review")
+    return isinstance(review, dict) and review.get("approved") is True and bool(review.get("integration_sha"))
+
+
+def run_continuously(tick_once, stop, emit, *, idle_seconds=30, active_seconds=1,
+                     max_backoff=300):
+    """Host-owned loop. The tick retains all existing approval, lease and review gates.
+
+    No new provider, direct queue state edits, automatic publication or deployment.
+    Retry the scheduler tick, never replay an individual uncertain model request.
+    """
+    if (type(idle_seconds) is not int or type(active_seconds) is not int
+            or type(max_backoff) is not int
+            or not 1 <= active_seconds <= idle_seconds <= max_backoff <= 3600):
+        raise ValueError("invalid_continuous_interval")
+    failures = 0
+    while not stop.is_set():
+        try:
+            result = tick_once()
+            progress = _tick_progress(result)
+            failures = 0
+            delay = active_seconds if progress else idle_seconds
+        except Exception as exc:
+            failures = min(failures + 1, 16)
+            delay = min(max_backoff, idle_seconds * 2 ** (failures - 1))
+            # Do not log raw exception text, which can contain source or secrets.
+            result = {"state": "blocked", "error_type": type(exc).__name__}
+        emit({**result, "next_tick_delay_seconds": delay})
+        stop.wait(delay)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("repo", "state", "catalog", "approvals"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--base", required=True)
+    parser.add_argument("--continuous", action="store_true",
+                        help="Repeat approved local development ticks until stopped")
     args = parser.parse_args()
     os.umask(0o077)
-    result = tick(args.repo, args.state, args.catalog, args.approvals, args.base)
-    print(json.dumps(result), flush=True)
+    args.state.mkdir(parents=True, exist_ok=True)
+    import fcntl
+    import signal
+    import threading
+    with (args.state / "development-cli.lock").open("a+") as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(json.dumps({"state": "already_running"}), flush=True)
+            return
+        def tick_once():
+            return tick(args.repo, args.state, args.catalog, args.approvals, args.base)
+        def emit(result):
+            print(json.dumps(result), flush=True)
+        if not args.continuous:
+            emit(tick_once())
+            return
+        stop = threading.Event()
+        def request_stop(_sig, _frame):
+            stop.set()
+        signal.signal(signal.SIGTERM, request_stop)
+        signal.signal(signal.SIGINT, request_stop)
+        run_continuously(tick_once, stop, emit)
 
 
 if __name__ == "__main__":

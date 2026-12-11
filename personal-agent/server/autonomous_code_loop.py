@@ -106,9 +106,15 @@ def run_forever(queue, catalog_path, approval_path, runner_factory, stop=None, i
     stop = stop or threading.Event()
     with ThreadPoolExecutor(max_workers=2) as pool:
         while not stop.is_set():
-            admit_approved(queue, catalog_path, approval_path)
-            futures = [pool.submit(runner_factory().run_once, f"code-worker-{i}")
+            tasks = _approved_tasks(catalog_path, approval_path)
+            _admit_tasks(queue, tasks)
+            # Bind every claim to the current digest-checked approval snapshot.
+            # Previously admitted but revoked tasks cannot be executed.
+            # An independent review worker must still complete each candidate.
+            futures = [pool.submit(runner_factory().run_once, f"code-worker-{i}",
+                                   require_review=True, approved_tasks=tasks,
+                                   allow_unrelated_review=True, independent_author_slots=2)
                        for i in (1, 2)]
             results = [f.result() for f in futures]
-            if all(r["state"] == "idle" for r in results):
+            if not any(r["state"] == "awaiting_review" for r in results):
                 stop.wait(idle_seconds)
