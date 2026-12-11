@@ -129,6 +129,47 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT id,dedup_key FROM tasks ORDER BY id").fetchall(),
                              [("new", "source:1"), ("old", None)])
 
+    def test_publication_reservation_has_one_winner_across_connections(self):
+        self.admit([("a", "a.py")])
+        self.assertEqual(self.q.claim("w", 100), ("a", 1))
+        other = DurableQueue(self.path)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(
+                lambda queue: queue.mark_publication_scope("a", "w", 1, 101, "haru/dev-a-1"),
+                (self.q, other),
+            ))
+        self.assertEqual(sorted(outcomes), [False, True])
+        self.assertFalse(other.mark_publication_scope("a", "w", 1, 102, "haru/dev-a-1"))
+        self.assertEqual(other.fail("a", "w", 1, 103, "unknown outcome", retryable=True,
+                                    return_state=True), "review_required")
+        self.assertIsNone(self.q.claim("another", 104))
+
+    def test_stale_generation_and_exact_expiry_cannot_reserve_publication(self):
+        self.admit([("a", "a.py")])
+        self.assertEqual(self.q.claim("w", 100), ("a", 1))
+        self.assertTrue(self.q.fail("a", "w", 1, 101, "preflight", retryable=True))
+        other = DurableQueue(self.path)
+        self.assertEqual(other.claim("w", 102, ttl=5), ("a", 2))
+        self.assertFalse(self.q.mark_publication_scope("a", "w", 1, 103, "haru/dev-a-1"))
+        self.assertFalse(self.q.mark_publication_scope("a", "w", 2, 107, "haru/dev-a-2"))
+
+    def test_direct_admit_rejects_string_nested_and_self_dependencies(self):
+        base = {"id": "a", "state": "candidate", "paths": ["a.py"]}
+        for depends_on in ("b", [["b"]], [4], [""]):
+            row = dict(base, depends_on=depends_on)
+            with self.subTest(depends_on=depends_on), self.assertRaisesRegex(
+                ValueError, "^invalid_depends_on:a$"
+            ):
+                self.q.admit([row], {"a"}, {"b"})
+        with self.assertRaisesRegex(ValueError, "^self_dependency:a$"):
+            self.q.admit([dict(base, depends_on=["a"])], {"a"}, set())
+        self.assertIsNone(self.q.task("a"))
+
+    def test_valid_dependency_remains_blocked_until_completed(self):
+        task = {"id": "a", "state": "candidate", "paths": ["a.py"], "depends_on": ["b"]}
+        self.assertEqual(self.q.admit([task], {"a"}, set()), [])
+        self.assertEqual(self.q.admit([task], {"a"}, {"b"}), ["a"])
+
     def test_nonfinite_leases_rejected(self):
         self.admit([("a", "a.py")])
         for ttl in (True, float("nan"), float("inf"), 0):
