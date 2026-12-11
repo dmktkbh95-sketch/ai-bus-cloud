@@ -58,6 +58,19 @@ def _reviewed_completed_ids(connection):
     """)}
 
 
+def receipt_matches_lease(receipt, task_id, token):
+    return (isinstance(receipt, dict) and receipt.get("task_id") == task_id
+            and type(receipt.get("lease_token")) is int
+            and type(token) is int and token > 0 and receipt["lease_token"] == token)
+
+
+def _valid_stored_receipt(receipt, task_id, token):
+    # Older direct callers supplied artifact metadata without lease identity.
+    return (isinstance(receipt, dict)
+            and (receipt.keys().isdisjoint(("task_id", "lease_token"))
+                 or receipt_matches_lease(receipt, task_id, token)))
+
+
 def _approved_ready_count(connection, approved, completed):
     count = 0
     for tid, raw in connection.execute("SELECT id,payload FROM tasks WHERE state='ready'"):
@@ -309,8 +322,7 @@ class DurableQueue:
         commit = receipt.get("commit_sha")
         reviewer = review.get("reviewer")
         evidence = review.get("evidence")
-        if (receipt.get("task_id") != tid
-                or type(receipt.get("lease_token")) is not int or receipt["lease_token"] != token
+        if (not receipt_matches_lease(receipt, tid, token)
                 or type(review.get("lease_token")) is not int or review["lease_token"] != token
                 or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
                 or review.get("commit_sha") != commit or review.get("pr_url") != receipt.get("pr_url")
@@ -346,6 +358,10 @@ class DurableQueue:
                 (branch, tid, worker, token, now)).rowcount == 1
 
     def finish(self, tid, worker, token, now, receipt=None):
+        if type(token) is not int or token <= 0:
+            return False
+        if receipt is not None and not _valid_stored_receipt(receipt, tid, token):
+            return False
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
             ok = c.execute("""UPDATE tasks SET state='awaiting_review',worker=NULL,
@@ -438,8 +454,11 @@ class DurableQueue:
             if not row or not row[1]:
                 return False
             token, raw_receipt = row
-            receipt = json.loads(raw_receipt)
-            if (not isinstance(receipt, dict) or receipt.get('commit_sha') != commit_sha
+            try:
+                receipt = json.loads(raw_receipt)
+            except (TypeError, ValueError):
+                return False
+            if (not _valid_stored_receipt(receipt, tid, token) or receipt.get('commit_sha') != commit_sha
                     or receipt.get('pr_url') != pr_url):
                 return False
             if not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
