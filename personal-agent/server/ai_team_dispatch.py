@@ -35,6 +35,16 @@ ROUTE = re.compile(r"[A-Za-z0-9_./:@~+-]{1,160}\Z")
 WAITING = ("pending", "waiting_quota", "waiting_free_verification")
 OUTSTANDING = frozenset((*WAITING, "in_flight"))
 TASK_RANK = {task: index for index, task in enumerate(TASKS)}
+INTEGRATION_TASKS = tuple(TASKS[i] for i in (9, 3, 4, 12, 1, 2, 5, 10, 13))
+
+
+def _focus_tasks(focus):
+    if focus == "general":
+        return TASKS
+    if focus == "integration":
+        return INTEGRATION_TASKS
+    raise ValueError("invalid_dispatch_focus")
+
 # Holds avoid wasting quota on failing exact routes. They never authorize calls.
 HOLD_SECONDS = {"rate_limited": 300, "credits_required": 86400,
                 "timeout": 120, "invalid_candidate": 120,
@@ -136,26 +146,32 @@ def _routes(registered):
     return sorted(routes)
 
 
-def _route_candidates(con, provider, model):
+def _route_candidates(con, provider, model, *, focus='general'):
     rows = list(con.execute("SELECT task,state FROM ai_work_orders WHERE provider=? AND model=?",
                             (provider, model)))
-    if any(state in OUTSTANDING for _, state in rows):
+    eligible = _focus_tasks(focus)
+    # Park unrelated waiting work without cancelling or rewriting it.
+    # Any in-flight order still fences the entire route.
+    if any(state == "in_flight" or (task in eligible and state in OUTSTANDING)
+           for task, state in rows):
         return []
     used = {task for task, _ in rows}
-    return [task for task in TASKS if task not in used]
+    return [task for task in eligible if task not in used]
 
 
-def refill_registered(con, registered, verified_free, *, now=None):
+def refill_registered(con, registered, verified_free, *, now=None, focus='general'):
     """Batch admission only; no provider activation, inference or quota debit.
 
     Avoid verifying routes with existing or exhausted work. Entitlement checks
     run outside the write transaction; dispatch independently checks again.
     """
+    eligible = _focus_tasks(focus)
+    rank = {task: i for i, task in enumerate(eligible)}
     verified = []
     for provider, model in _routes(registered):
         if _held(con, (provider, model), _clock(now)):
             continue
-        if not _route_candidates(con, provider, model):
+        if not _route_candidates(con, provider, model, focus=focus):
             continue
         try:
             if verified_free(provider, model) is True:
@@ -172,10 +188,10 @@ def refill_registered(con, registered, verified_free, *, now=None):
             # Recheck inside the transaction after potentially slow verification.
             if _held(con, (provider, model), _clock(now)):
                 continue
-            candidates = _route_candidates(con, provider, model)
+            candidates = _route_candidates(con, provider, model, focus=focus)
             if not candidates:
                 continue
-            task = min(candidates, key=lambda t: (counts.get(t, 0), TASK_RANK[t]))
+            task = min(candidates, key=lambda t: (counts.get(t, 0), rank[t]))
             cur = con.execute("INSERT OR IGNORE INTO ai_work_orders(id,provider,model,task,state) "
                               "VALUES(?,?,?,?,'pending')", (_key(provider,model,task),provider,model,task))
             if cur.rowcount:
@@ -212,7 +228,7 @@ def _finish(con, ident, state, *, reply=None, error=None, hold=None, now=None):
         return cur.rowcount == 1
 
 
-def tick(con, *, registered, verified_free, reserve, call, max_calls=1, now=None):
+def tick(con, *, registered, verified_free, reserve, call, max_calls=1, now=None, focus='general'):
     """Reserve before calling. Both price and quota must be independently valid.
 
     registered: current provider -> list of models from the existing free pool.
@@ -225,9 +241,11 @@ def tick(con, *, registered, verified_free, reserve, call, max_calls=1, now=None
     if type(max_calls) is not int or not 1 <= max_calls <= 4:
         raise ValueError("invalid_call_limit")
     _clock(now)
+    eligible = _focus_tasks(focus)
+    placeholders = ",".join("?" for _ in eligible)
     rows = list(con.execute("SELECT id,provider,model,task FROM ai_work_orders "
                             "WHERE state IN ('pending','waiting_quota','waiting_free_verification') "
-                            "ORDER BY attempts,id"))
+                            "AND task IN (" + placeholders + ") ORDER BY attempts,id", eligible))
     # Prefer under-served providers, then round-robin across their queues.
     dispatched = dict(con.execute("SELECT provider,SUM(attempts) FROM ai_work_orders GROUP BY provider"))
     attempted = returned = 0
@@ -306,7 +324,7 @@ def tick(con, *, registered, verified_free, reserve, call, max_calls=1, now=None
         if _finish(con,ident,"returned",reply=reply):
             returned += 1
     return {"attempted":attempted,"returned":returned,"states":status(con),
-            "dispatch_diagnostics":metrics,
+            "dispatch_diagnostics":metrics, "focus":focus,
             "active_route_holds":dict(con.execute(
                 "SELECT reason,COUNT(*) FROM ai_route_holds WHERE until>? GROUP BY reason",
                 (_clock(now),)))}
@@ -316,7 +334,7 @@ def status(con):
     return dict(con.execute("SELECT state,COUNT(*) FROM ai_work_orders GROUP BY state"))
 
 
-def collab_tick(con, worker, calls, verified_free, *, max_calls=1, refill=False):
+def collab_tick(con, worker, calls, verified_free, *, max_calls=1, refill=False, focus='general'):
     """Adapter for the existing collab worker's single quota-authority loop.
 
     Must not be invoked by a second process alongside that loop until the
@@ -325,15 +343,16 @@ def collab_tick(con, worker, calls, verified_free, *, max_calls=1, refill=False)
     reserve_free_quota must persist the debit or refuse. The legacy
     free_quota_allow method is not a durability guarantee and is not used.
     """
+    _focus_tasks(focus)
     registered = worker.free_pools()
     reserve_durable = getattr(worker, "reserve_free_quota", None)
-    added = refill_registered(con, registered, verified_free) if refill is True else 0
+    added = refill_registered(con, registered, verified_free, focus=focus) if refill is True else 0
     result = tick(con, registered=registered, verified_free=verified_free,
                 reserve=lambda provider, model:
                     reserve_durable(provider) if callable(reserve_durable) else False,
                 call=lambda provider, model, system, task:
                     calls.ask_free_once(provider,system,task,model=model),
-                max_calls=max_calls)
+                max_calls=max_calls, focus=focus)
     if refill is True:
         result["refilled"] = added
     return result
