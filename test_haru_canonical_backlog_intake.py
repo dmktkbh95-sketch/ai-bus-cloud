@@ -124,6 +124,22 @@ class CanonicalIntakeTests(unittest.TestCase):
                 queue.review_local.assert_not_called()
         scheduler.review.assert_not_called()
 
+    def test_approved_catalog_preserves_explicit_dedup_key(self):
+        task = dict(self.tasks["H300-001"], dedup_key="intake:fixture")
+        atomic_json(self.catalog, {"items": [task]})
+        self.write_policy(["H300-001"])
+        policy = json.loads(self.policy.read_bytes())
+        policy["scopes"]["H300-001"]["task_sha256"] = task_digest(task)
+        atomic_json(self.policy, policy)
+        draft, approvals, _ = refresh(self.state, self.policy)
+        descriptors = _approved_tasks(draft, approvals)
+        self.assertEqual(descriptors[0]["dedup_key"], "intake:fixture")
+        # Changing or removing the key changes the approved definition.
+        atomic_json(self.catalog, {"items": [self.tasks["H300-001"]]})
+        draft, approvals, report = refresh(self.state, self.policy)
+        self.assertEqual(_approved_tasks(draft, approvals), [])
+        self.assertEqual(report["changed_or_missing_scopes"], ["H300-001"])
+
     def test_changed_host_definition_never_inherits_approval(self):
         self.write_policy(["UX-01-1", "H300-001"])
         atomic_json(self.catalog, {"items": [dict(self.tasks["UX-01-1"], text="different")]})
