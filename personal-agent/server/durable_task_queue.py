@@ -68,7 +68,11 @@ def _valid_stored_receipt(receipt, task_id, token):
     # Older direct callers supplied artifact metadata without lease identity.
     return (isinstance(receipt, dict)
             and (receipt.keys().isdisjoint(("task_id", "lease_token"))
-                 or receipt_matches_lease(receipt, task_id, token)))
+                 or receipt_matches_lease(receipt, task_id, token)
+                 or ("task_id" not in receipt and re.fullmatch(r"zip:[0-9a-f]{64}", task_id)
+                     and receipt.get("archive_sha256") == task_id.removeprefix("zip:")
+                     and type(receipt.get("lease_token")) is int
+                     and type(token) is int and token > 0 and receipt["lease_token"] == token)))
 
 
 def _approved_ready_count(connection, approved, completed):
