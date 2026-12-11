@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from budgeted_model_patch import BudgetedModelPatch, ModelOutputRejected, ModelPatchResult
+from durable_task_queue import receipt_matches_lease
 from durable_worker_adapter import SafeRetry, run_once
 import macos_dev_sandbox
 
@@ -347,16 +348,18 @@ class CodeRunner:
     def run_once(self, worker, *, require_review=False, approved_tasks=None,
                  allow_unrelated_review=False, independent_author_slots=1):
         def valid(tid, token, receipt):
-            if not (isinstance(receipt, dict) and receipt.get("task_id") == tid
-                    and receipt.get("lease_token") == token
-                    and receipt.get("status") == "awaiting_review"
-                    and bool(COMMIT_SHA.fullmatch(receipt.get("commit_sha", "")))):
+            if not receipt_matches_lease(receipt, tid, token):
+                return False
+            commit = receipt.get("commit_sha")
+            if (receipt.get("status") != "awaiting_review" or not isinstance(commit, str)
+                    or not COMMIT_SHA.fullmatch(commit)):
                 return False
             if self.local_validation:
                 return receipt.get("publication") == "local_only" and "pr_url" not in receipt
-            return (receipt.get("publication") != "local_only"
+            pr_url = receipt.get("pr_url")
+            return (receipt.get("publication") != "local_only" and isinstance(pr_url, str)
                     and bool(re.fullmatch(r"https://github.com/" + re.escape(REPO) +
-                                          r"/pull/\d+", receipt.get("pr_url", ""))))
+                                          r"/pull/\d+", pr_url)))
         return run_once(self.queue, worker, self.clock,
                         lambda task_id, token: self.execute(task_id, token, worker), valid,
                         require_review=require_review, approved_tasks=approved_tasks,
