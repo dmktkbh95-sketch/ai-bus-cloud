@@ -41,6 +41,16 @@ class FreeQuotaReservationTests(unittest.TestCase):
             self.assertFalse(self.reserve())
             self.assertEqual(self.path.read_text(),payload)
 
+    def test_reaching_provider_capacity_preserves_existing_ledger(self):
+        self.seed("2026-12-12", {f"p{i}": 1 for i in range(quota.MAX_PROVIDERS - 1)})
+        self.assertTrue(self.reserve())
+        before = self.path.read_bytes()
+
+        self.assertFalse(quota.reserve(self.path, "extra", 2, now=self.after))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertTrue(quota.reserve(self.path, "p0", 2, now=self.after))
+        self.assertFalse(quota.reserve(self.path, "p0", 2, now=self.after))
+
     def test_storage_error_never_grants(self):
         self.seed("2026-12-12",{})
         with patch.object(quota.os,"replace",side_effect=OSError):
