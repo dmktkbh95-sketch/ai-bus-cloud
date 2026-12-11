@@ -340,6 +340,18 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
         self.assertIsNone(self.q.pending_review())
         self.assertTrue(self.q.finish("a", "w", 1, 103, {"task_id": "a", "lease_token": 1}))
 
+    def test_legacy_archive_receipt_requires_matching_hash_and_integer_lease(self):
+        digest = "a" * 64
+        tid = "zip:" + digest
+        self.admit([(tid, tid)])
+        self.assertEqual(self.q.claim("w", 100), (tid, 1))
+        self.assertFalse(self.q.finish(tid, "w", 1, 101,
+                                       {"archive_sha256": "b" * 64, "lease_token": 1}))
+        self.assertFalse(self.q.finish(tid, "w", 1, 101,
+                                       {"archive_sha256": digest, "lease_token": True}))
+        self.assertTrue(self.q.finish(tid, "w", 1, 101,
+                                      {"archive_sha256": digest, "lease_token": 1}))
+
     def test_review_rejects_bad_historical_binding_and_keeps_legacy_receipt_contract(self):
         self.admit([("a", "a.py")])
         self.q.claim("w", 100)
