@@ -139,6 +139,35 @@ class DurableQueue:
                     ready += 1
                     c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'admitted','{}')", (tid,))
             return added
+    def cancel(self, tid, now):
+        """Fence unstarted or leased work; preserve uncertain publication for review."""
+        if type(now) not in (int, float) or not math.isfinite(now):
+            raise ValueError("invalid_cancel_time")
+        with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute(
+                "SELECT state, expires, publication_ref, failure FROM tasks WHERE id=?", (tid,)
+            ).fetchone()
+            if row is None:
+                return "not_found"
+            state, expires, publication_ref, failure = row
+            if state == "failed" and failure == "cancelled_by_operator":
+                return "cancelled"
+            if state == "review_required" and failure == "cancel_effect_unknown":
+                return "review_required"
+            if state not in ("ready", "leased"):
+                return "not_cancellable"
+
+            uncertain = (publication_ref is not None
+                         or (state == "leased" and (expires is None or expires <= now)))
+            next_state = "review_required" if uncertain else "failed"
+            reason = "cancel_effect_unknown" if uncertain else "cancelled_by_operator"
+            c.execute("""UPDATE tasks SET state=?, failure=?, worker=NULL,
+                         expires=NULL, retry_after=0 WHERE id=?""", (next_state, reason, tid))
+            c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'cancelled',?)",
+                      (tid, json.dumps({"state": next_state, "reason": reason})))
+            return "review_required" if uncertain else "cancelled"
+
     def claim(self, worker, now, ttl=300, max_workers=2, *,
               require_review=False, approved_tasks=None, allow_unrelated_review=False,
               independent_author_slots=1):
