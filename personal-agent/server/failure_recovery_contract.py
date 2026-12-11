@@ -1,0 +1,1 @@
+def should_retry(idempotent, transient, attempts, limit): return idempotent and transient and 0 <= attempts < limit

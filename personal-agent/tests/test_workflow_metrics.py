@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 
-from workflow_metrics import summarize
+from workflow_metrics import summarize, summarize_with_rate
 
 
 class WorkflowMetricsTests(unittest.TestCase):
@@ -36,6 +36,22 @@ class WorkflowMetricsTests(unittest.TestCase):
 
     def test_empty_input_has_a_zero_denominator(self):
         self.assertEqual(summarize([]), {"stages": {}, "test_passes": 0, "test_attempts": 0})
+
+    def test_test_success_rate_uses_the_existing_denominator(self):
+        rows = [
+            {"stage": "test", "evidence_id": "a", "status": "passed"},
+            {"stage": "test", "evidence_id": "b", "status": "failed"},
+            {"stage": "test", "evidence_id": "a", "status": "failed"},
+            {"stage": "test", "evidence_id": "c", "status": "skipped"},
+        ]
+        self.assertEqual(summarize_with_rate(rows), {
+            **summarize(rows), "test_success_rate": 0.5,
+        })
+
+    def test_test_success_rate_distinguishes_zero_attempts_from_zero_passes(self):
+        self.assertIsNone(summarize_with_rate([])["test_success_rate"])
+        rows = [{"stage": "test", "evidence_id": "a", "status": "failed"}]
+        self.assertEqual(summarize_with_rate(rows)["test_success_rate"], 0.0)
 
 
 if __name__ == "__main__":
