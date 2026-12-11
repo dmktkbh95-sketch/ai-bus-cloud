@@ -12,6 +12,7 @@ FULL = (
     "test_durable_task_queue.py", "test_autonomous_code_runner.py",
     "test_budgeted_model_patch.py", "test_collab_code_integration.py",
     "test_ux_memory.py", "test_haru_dev_service.py",
+    "test_jobs_write_transactions.py",
     "test_development_approval_policy.py", "test_macos_dev_sandbox.py",
     "test_mac_ollama_endpoint.py", "test_chat_action_preview.py",
     "test_haru_tick_backoff.py", "test_workflow_metrics.py",
