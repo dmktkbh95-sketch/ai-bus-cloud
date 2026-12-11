@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 
 from autonomous_code_runner import SAFE_TASK, TEST_PATTERN, safe_path
+from canonical_backlog_intake import canonical_tasks
 
 
 POLICY_NAME = "project-owner-internal-development-v1"
@@ -36,7 +37,7 @@ def atomic_json(path, value):
     return raw
 
 
-def refresh(state, policy_path):
+def refresh(state, policy_path, *, canonical_dir=None):
     policy = json.loads(policy_path.read_bytes())
     if (policy.get("policy") != POLICY_NAME or policy.get("catalogs") != list(CATALOGS)
             or not isinstance(policy.get("scopes"), dict)):
@@ -50,10 +51,22 @@ def refresh(state, policy_path):
                 raise ValueError("invalid_or_duplicate_catalog_id")
             items[ident] = task
 
+    canonical, conflicts = {}, set()
+    if canonical_dir is not None:
+        canonical = canonical_tasks(canonical_dir)
+        for ident, task in canonical.items():
+            if not SAFE_TASK.fullmatch(ident):
+                raise ValueError("invalid_canonical_task_id")
+            if ident in items and task_digest(items[ident]) != task_digest(task):
+                # Do not overwrite a changed host definition or inherit its scope.
+                conflicts.add(ident)
+            else:
+                items.setdefault(ident, task)
+
     dispatch, manifest, needs_rescoping = [], [], []
     for ident, scope in policy["scopes"].items():
         task = items.get(ident)
-        if task is None or task_digest(task) != scope["task_sha256"]:
+        if ident in conflicts or task is None or task_digest(task) != scope["task_sha256"]:
             needs_rescoping.append(ident)
             continue
         paths, tests, brief = scope["paths"], scope["tests"], scope["brief"]
@@ -68,7 +81,18 @@ def refresh(state, policy_path):
     raw = atomic_json(catalog_path, {"items": dispatch})
     atomic_json(approvals_path, {"catalog_sha256": hashlib.sha256(raw).hexdigest(),
                                  "approved": manifest, "policy": POLICY_NAME})
-    return catalog_path, approvals_path, {
+    coverage = {
         "catalog_tasks": len(items), "executable_scopes": len(dispatch),
         "changed_or_missing_scopes": needs_rescoping,
     }
+    if canonical_dir is not None:
+        approved = {task["id"] for task in dispatch} & canonical.keys()
+        coverage["canonical_backlog"] = {
+            "original_tasks": len(canonical), "packages": 78,
+            "exact_scope_approved": len(approved),
+            "not_executable": len(canonical) - len(approved),
+            "missing_scope_ids": sorted(set(canonical) - policy["scopes"].keys()),
+            "conflicting_definition_ids": sorted(conflicts),
+            "rescope_ids": sorted(set(needs_rescoping) & canonical.keys()),
+        }
+    return catalog_path, approvals_path, coverage

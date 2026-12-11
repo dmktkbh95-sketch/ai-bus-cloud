@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 
-from autonomous_code_loop import run_approved_code_task
+from autonomous_code_loop import admit_approved, run_approved_code_task
 from autonomous_code_runner import COMMIT_SHA, MAC_REVIEWED_REF, SAFE_BASE, TEST_HARNESS, command
 from budgeted_model_patch import ModelOutputRejected, ModelRoute
 from durable_task_queue import DurableQueue
@@ -259,15 +259,28 @@ def author_slots():
         return 1
 
 
-def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None):
+def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
+         canonical_dir=None, admit_only=False):
     coverage = {}
     policy = state / "development-policy.json"
+    if canonical_dir is not None and not policy.is_file():
+        return {"state": "waiting_for_development_policy", "local_validation": True}
     if policy.is_file():
-        catalog, approvals, coverage = refresh(state, policy)
+        if canonical_dir is None:
+            catalog, approvals, coverage = refresh(state, policy)
+        else:
+            catalog, approvals, coverage = refresh(state, policy, canonical_dir=canonical_dir)
     if not approvals.is_file():
         return {"state": "waiting_for_approval_manifest", "local_validation": True}
     state.mkdir(parents=True, exist_ok=True)
     queue = DurableQueue(state / "tasks.db")
+    if canonical_dir is not None or admit_only:
+        # Feed approved and dependency-ready work before probing inference.
+        # A dead model cannot prevent queue intake; no model is called here.
+        added = admit_approved(queue, catalog, approvals)
+        coverage["admitted_now"] = len(added)
+        if admit_only:
+            return {"state": "admission_only", "local_validation": True, **coverage}
     scheduler, inventory = prepare_scheduler(state / "model-calls.db",
                                              roster or MacModelRoster(), runtime)
     slots = min(author_slots(), len(scheduler.available_author_models))
@@ -362,7 +375,13 @@ def main():
     parser.add_argument("--author-model", action="append",
                         help="Repeat to explicitly order locally installed author models")
     parser.add_argument("--review-model", help="Separate locally installed reviewer")
+    parser.add_argument("--canonical-backlog", action="store_true",
+                        help="Reconcile the 372 original tasks from this reviewed checkout")
+    parser.add_argument("--admit-only", action="store_true",
+                        help="Only admit existing approved work, without model inference")
     args = parser.parse_args()
+    if args.admit_only and (not args.canonical_backlog or args.continuous):
+        parser.error("--admit-only requires --canonical-backlog and a one-shot run")
     try:
         defaults = MacModelRoster()
         roster = MacModelRoster(tuple(args.author_model) if args.author_model else defaults.authors,
@@ -390,6 +409,9 @@ def main():
                 options["runtime"] = runtime
             if roster != defaults:
                 options["roster"] = roster
+            if args.canonical_backlog:
+                options["canonical_dir"] = Path(__file__).resolve().parents[1] / "backlog"
+                options["admit_only"] = args.admit_only
             return tick(args.repo, args.state, args.catalog, args.approvals, args.base, **options)
         def emit(result):
             print(json.dumps(result), flush=True)
