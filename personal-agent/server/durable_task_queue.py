@@ -23,7 +23,9 @@ def _valid_path(path):
     return (isinstance(path, str) and bool(path) and not path.startswith("/")
             and "\\" not in path and ":" not in path
             and not any(ord(ch) < 32 or ord(ch) == 127 for ch in path)
-            and all(part not in ("", ".", "..") for part in path.split("/")))
+            and all(part not in ("", ".", "..") for part in path.split("/"))
+            and not any(_path_key(part) in (".git", ".github", "control_plane")
+                        for part in path.split("/")))
 
 
 def _positive_number(value):
@@ -279,10 +281,20 @@ class DurableQueue:
             if (not isinstance(receipt, dict) or receipt.get('commit_sha') != commit_sha
                     or receipt.get('pr_url') != pr_url):
                 return False
+            if not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
+                return False
+            model = receipt.get("model")
+            if model is not None and not isinstance(model, dict):
+                return False
+            model_author = (model or {}).get("model")
+            for author in (receipt.get("author"), model_author):
+                if author is not None:
+                    if not isinstance(author, str) or not author.strip():
+                        return False
+                    if author.strip().casefold() == reviewer.strip().casefold():
+                        return False
             if local:
-                author = (receipt.get("model") or {}).get("model")
-                if (receipt.get("publication") != "local_only" or not author
-                        or author.casefold() == reviewer.casefold()):
+                if receipt.get("publication") != "local_only" or not model_author:
                     return False
             elif receipt.get("publication") == "local_only":
                 return False
