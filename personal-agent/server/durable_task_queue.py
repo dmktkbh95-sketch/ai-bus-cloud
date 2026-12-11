@@ -50,18 +50,62 @@ def _dependencies(task):
     return set(dependencies)
 
 
+_REVIEWED_COMPLETION_ROWS = """
+    SELECT tasks.id, tasks.token, tasks.receipt,
+           (SELECT events.detail FROM events
+            WHERE events.kind = 'independent_review' AND events.task_id = tasks.id
+            ORDER BY events.seq DESC LIMIT 1)
+    FROM tasks
+    JOIN development_completions ON development_completions.task_id = tasks.id
+    WHERE tasks.state = 'completed'
+"""
+
+
 def _reviewed_completed_ids(connection):
-    return {tid for (tid,) in connection.execute("""
-        SELECT tasks.id FROM tasks
-        JOIN development_completions ON development_completions.task_id = tasks.id
-        WHERE tasks.state = 'completed'
-    """)}
+    # A completed row is retained for history, but cannot release dependencies
+    # unless it carries the same evidence required for a reviewed digest.
+    completed = set()
+    for tid, token, raw_receipt, raw_review in connection.execute(_REVIEWED_COMPLETION_ROWS):
+        try:
+            _stored_completion_digest(tid, token, raw_receipt, raw_review)
+        except ValueError:
+            continue
+        completed.add(tid)
+    return completed
 
 
 def receipt_matches_lease(receipt, task_id, token):
     return (isinstance(receipt, dict) and receipt.get("task_id") == task_id
             and type(receipt.get("lease_token")) is int
             and type(token) is int and token > 0 and receipt["lease_token"] == token)
+
+
+def _completion_evidence_digest(tid, token, receipt, review):
+    if not isinstance(receipt, dict) or not isinstance(review, dict):
+        raise ValueError("invalid_queue_review_evidence")
+    commit = receipt.get("commit_sha")
+    reviewer = review.get("reviewer")
+    evidence = review.get("evidence")
+    if (not receipt_matches_lease(receipt, tid, token)
+            or type(review.get("lease_token")) is not int or review["lease_token"] != token
+            or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
+            or review.get("commit_sha") != commit or review.get("pr_url") != receipt.get("pr_url")
+            or review.get("approved") is not True
+            or not isinstance(reviewer, str) or not reviewer.strip()
+            or not isinstance(evidence, str) or not evidence.strip()):
+        raise ValueError("invalid_queue_review_evidence")
+    bound = json.dumps([tid, token, receipt, review], sort_keys=True,
+                       ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(bound.encode()).hexdigest()
+
+def _stored_completion_digest(tid, token, raw_receipt, raw_review):
+    if not raw_receipt or not raw_review:
+        raise ValueError("verified_queue_completion_required")
+    try:
+        receipt, review = json.loads(raw_receipt), json.loads(raw_review)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("invalid_queue_review_evidence") from exc
+    return _completion_evidence_digest(tid, token, receipt, review)
 
 
 def _valid_stored_receipt(receipt, task_id, token):
@@ -314,34 +358,10 @@ class DurableQueue:
     def reviewed_completion_digest(self, tid):
         """Bind the original task, attempt, artifact and positive review in one read."""
         with closing(sqlite3.connect(self.path, timeout=10)) as c:
-            row = c.execute("""
-                SELECT tasks.token, tasks.receipt, events.detail
-                FROM tasks
-                JOIN development_completions ON development_completions.task_id = tasks.id
-                JOIN events ON events.task_id = tasks.id AND events.kind = 'independent_review'
-                WHERE tasks.id = ? AND tasks.state = 'completed'
-                ORDER BY events.seq DESC LIMIT 1
-            """, (tid,)).fetchone()
-        if not row or not row[1]:
+            row = c.execute(_REVIEWED_COMPLETION_ROWS + " AND tasks.id = ?", (tid,)).fetchone()
+        if not row:
             raise ValueError("verified_queue_completion_required")
-        token, raw_receipt, raw_review = row
-        receipt, review = json.loads(raw_receipt), json.loads(raw_review)
-        if not isinstance(receipt, dict) or not isinstance(review, dict):
-            raise ValueError("invalid_queue_review_evidence")
-        commit = receipt.get("commit_sha")
-        reviewer = review.get("reviewer")
-        evidence = review.get("evidence")
-        if (not receipt_matches_lease(receipt, tid, token)
-                or type(review.get("lease_token")) is not int or review["lease_token"] != token
-                or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
-                or review.get("commit_sha") != commit or review.get("pr_url") != receipt.get("pr_url")
-                or review.get("approved") is not True
-                or not isinstance(reviewer, str) or not reviewer.strip()
-                or not isinstance(evidence, str) or not evidence.strip()):
-            raise ValueError("invalid_queue_review_evidence")
-        bound = json.dumps([tid, token, receipt, review], sort_keys=True,
-                           ensure_ascii=False, separators=(",", ":"))
-        return hashlib.sha256(bound.encode()).hexdigest()
+        return _stored_completion_digest(*row)
 
     def lease_is_current(self, tid, worker, token, now):
         with closing(sqlite3.connect(self.path, timeout=10)) as c:

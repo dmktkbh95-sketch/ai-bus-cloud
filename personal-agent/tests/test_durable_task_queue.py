@@ -4,10 +4,43 @@ import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from durable_task_queue import DurableQueue
+import durable_task_queue
 from durable_worker_adapter import SafeRetry, run_once
 import sqlite3
 
 class DurableQueueTests(unittest.TestCase):
+    def test_shared_completion_evidence_requires_attempt_binding(self):
+        tid, token = "a", 1
+        receipt = {"task_id": tid, "lease_token": token, "commit_sha": "a" * 40}
+        review = {"lease_token": token, "commit_sha": "a" * 40, "approved": True,
+                  "evidence": "local-tests-reviewed", "reviewer": "reviewer-1"}
+        digest = durable_task_queue._completion_evidence_digest
+        self.assertRegex(digest(tid, token, receipt, review), r"^[0-9a-f]{64}$")
+        for bad_receipt, bad_review in (
+            ({}, review), (receipt, {}), (receipt, review | {"lease_token": True}),
+            (receipt, review | {"evidence": " "}), (receipt, review | {"approved": False}),
+        ):
+            with self.subTest(receipt=bad_receipt, review=bad_review):
+                with self.assertRaisesRegex(ValueError, "invalid_queue_review_evidence"):
+                    digest(tid, token, bad_receipt, bad_review)
+
+    def test_reviewed_predecessor_releases_approved_dependent(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(Path(d) / "queue.db")
+            predecessor = {"id": "a", "state": "candidate", "paths": ["a.py"]}
+            dependent = {"id": "b", "state": "candidate", "paths": ["b.py"],
+                         "depends_on": ["a"]}
+            self.assertEqual(q.admit([predecessor, dependent], {"a", "b"}), ["a"])
+            self.assertEqual(q.claim("author", 100, approved_tasks=[predecessor]), ("a", 1))
+            receipt = {"task_id": "a", "lease_token": 1, "commit_sha": "a" * 40,
+                       "publication": "local_only", "model": {"model": "writer-1"}}
+            self.assertTrue(q.finish("a", "author", 1, 101, receipt))
+            self.assertTrue(q.review_local("a", True, "reviewed", commit_sha=receipt["commit_sha"],
+                                           reviewer="reviewer-1"))
+            self.assertRegex(q.reviewed_completion_digest("a"), r"^[0-9a-f]{64}$")
+            self.assertEqual(q.admit([dependent], {"b"}), ["b"])
+            self.assertEqual(q.claim("author", 102, approved_tasks=[dependent]), ("b", 1))
+
     def test_admission_and_restart(self):
         with tempfile.TemporaryDirectory() as d:
             path = str(Path(d)/"queue.db")
