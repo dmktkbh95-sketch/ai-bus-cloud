@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from autonomous_code_loop import _approved_tasks
-from durable_task_queue import _path_key, _dependencies, _reviewed_completed_ids
+from durable_task_queue import _path_key, _dependencies, _reviewed_completed_ids, MAX_PRIORITY, PRIORITY_AGING_SECONDS
 
 
 def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
@@ -27,7 +27,7 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
         db.execute("BEGIN")
         rows = list(db.execute(
             "SELECT id,state,payload,paths,attempts,retry_after,expires,"
-            "receipt,publication_ref FROM tasks ORDER BY rowid"))
+            "receipt,publication_ref,base_priority,ready_since FROM tasks ORDER BY rowid"))
         # Match the current queue's reviewed prerequisite rule in the same
         # read transaction. A raw completed state alone is not enough.
         completed = _reviewed_completed_ids(db)
@@ -50,7 +50,10 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
     empty_reservation = any(not p for p in reserved_paths)
     reasons = Counter()
     eligible = []
-    for row in rows:
+    def priority(row):
+        since = row[10] if row[10] is not None else now
+        return min(MAX_PRIORITY, row[9] + int(max(0, now - since) / PRIORITY_AGING_SECONDS))
+    for row in sorted(rows, key=priority, reverse=True):
         tid, state, payload, _, _, retry_after, *_ = row
         if state != "ready":
             continue
@@ -68,7 +71,7 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
             reasons["path_reserved"] += 1
         else:
             eligible.append(tid)
-    # Report FIFO ordering as implemented. Do not claim age or reorder leases.
+    # Report the same bounded aging order as claim; ties preserve rowid.
     generic_precedes_ux = bool(eligible and eligible[0].startswith("H300-")
                                and any(t.startswith("UX-") for t in eligible[1:]))
     return {
@@ -79,7 +82,8 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
         "active_author_leases": len(active),
         "unknown_effect_reconciliation": expired or unknown,
         "generic_precedes_user_workflow": generic_precedes_ux,
-        "queue_order": "rowid_fifo",
-        "task_age_available": False,
+        "queue_order": "bounded_priority_aging",
+        "task_age_available": bool(eligible) and all(r[10] is not None and r[10] <= now
+                                                   for r in rows if r[0] in eligible),
         "dispatch_authorized": False,
     }

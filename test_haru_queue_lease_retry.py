@@ -284,6 +284,47 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
                             retry_delay=base, retry_delay_cap=cap)
         self.assertTrue(self.q.lease_is_current("a", "w", 1, 102))
 
+    def test_higher_priority_selected_first_and_ties_use_fifo(self):
+        tasks = [{"id": ident, "state": "candidate", "paths": [ident + ".py"],
+                  "priority": priority}
+                 for ident, priority in (("older", 0), ("high-first", 8), ("high-second", 8))]
+        self.q.admit(tasks, {row["id"] for row in tasks}, now=100)
+        reopened = DurableQueue(self.path)
+        self.assertEqual(reopened.claim("w", 101, approved_tasks=tasks), ("high-first", 1))
+        self.assertEqual(self.q.claim("other", 101, approved_tasks=tasks), ("high-second", 1))
+
+    def test_aging_reaches_maximum_and_older_work_wins_tie_after_restart(self):
+        low = {"id": "older", "state": "candidate", "paths": ["old.py"]}
+        high = {"id": "newer", "state": "candidate", "paths": ["new.py"], "priority": 10}
+        self.q.admit([low], {"older"}, now=100)
+        self.q.admit([high], {"newer"}, now=700)
+        self.assertEqual(DurableQueue(self.path).claim("w", 700, approved_tasks=[low, high]),
+                         ("older", 1))
+
+    def test_priority_cannot_override_approval_or_delayed_path_reservation(self):
+        retry = {"id": "retry", "state": "candidate", "paths": ["shared.py"]}
+        self.q.admit([retry], {"retry"}, now=100)
+        self.assertEqual(self.q.claim("w", 100), ("retry", 1))
+        self.assertTrue(self.q.fail("retry", "w", 1, 101, "preflight",
+                                    retryable=True, retry_delay=30))
+        held = {"id": "held", "state": "candidate", "paths": ["shared.py"], "priority": 10}
+        revoked = {"id": "revoked", "state": "candidate", "paths": ["other.py"], "priority": 10}
+        available = {"id": "available", "state": "candidate", "paths": ["open.py"]}
+        self.q.admit([held, revoked, available], {"held", "revoked", "available"}, now=102)
+        self.assertEqual(self.q.claim("other", 130, approved_tasks=[retry, held, available]),
+                         ("available", 1))
+
+    def test_priority_validation_and_legacy_rows_preserve_order(self):
+        for priority in (True, -1, 11, 1.5, "3"):
+            task = {"id": "bad", "state": "candidate", "paths": ["bad.py"], "priority": priority}
+            with self.subTest(priority=priority), self.assertRaisesRegex(ValueError, "invalid_task_priority"):
+                self.q.admit([task], {"bad"})
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO tasks(id,state,paths) VALUES(?,?,?)",
+                           [("legacy1", "ready", '["a.py"]'), ("legacy2", "ready", '["b.py"]')])
+        self.assertEqual(self.q.claim("w", 101), ("legacy1", 1))
+        self.assertEqual(self.q.claim("other", 101), ("legacy2", 1))
+
     def test_nonfinite_leases_rejected(self):
         self.admit([("a", "a.py")])
         for ttl in (True, float("nan"), float("inf"), 0):
