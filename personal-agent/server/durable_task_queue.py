@@ -65,9 +65,12 @@ class DurableQueue:
                     c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'admitted','{}')", (tid,))
             return added
     def claim(self, worker, now, ttl=300, max_workers=2, *,
-              require_review=False, approved_tasks=None, allow_unrelated_review=False):
+              require_review=False, approved_tasks=None, allow_unrelated_review=False,
+              independent_author_slots=1):
         """Claim a task, optionally waiting for review before starting another."""
-        if not worker or ttl <= 0 or max_workers <= 0:
+        if (not worker or ttl <= 0 or max_workers <= 0
+                or not isinstance(independent_author_slots, int)
+                or independent_author_slots not in (1, 2, 3, 4)):
             raise ValueError("invalid lease parameters")
         approved = None if approved_tasks is None else {
             task["id"]: json.dumps(task, sort_keys=True, ensure_ascii=False)
@@ -86,8 +89,8 @@ class DurableQueue:
                 WHERE state='review_required' AND receipt IS NULL AND publication_ref IS NULL LIMIT 1""").fetchone():
                 return None
             active = c.execute("SELECT paths FROM tasks WHERE state='leased'").fetchall()
-            # A separate review lane does not create a second author slot.
-            author_capacity = 1 if require_review and allow_unrelated_review else max_workers
+            author_capacity = (independent_author_slots if require_review and allow_unrelated_review
+                               else max_workers)
             if len(active) >= author_capacity:
                 return None
             reserved = active
@@ -220,6 +223,18 @@ class DurableQueue:
             for value in (evidence, commit_sha, pr_url, reviewer)
         ):
             raise ValueError('review_evidence_required')
+        return self._record_review(tid, approved, evidence, commit_sha, pr_url, reviewer)
+
+    def review_local(self, tid, approved, evidence, *, commit_sha, reviewer):
+        """Finalize independent review of a local-only result without accepting it as a PR."""
+        if type(approved) is not bool or any(
+            not isinstance(value, str) or not value.strip()
+            for value in (evidence, commit_sha, reviewer)
+        ):
+            raise ValueError('review_evidence_required')
+        return self._record_review(tid, approved, evidence, commit_sha, None, reviewer, local=True)
+
+    def _record_review(self, tid, approved, evidence, commit_sha, pr_url, reviewer, *, local=False):
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
             row = c.execute("SELECT token, receipt FROM tasks WHERE id=? AND state='awaiting_review'", (tid,)).fetchone()
@@ -229,6 +244,13 @@ class DurableQueue:
             receipt = json.loads(raw_receipt)
             if (not isinstance(receipt, dict) or receipt.get('commit_sha') != commit_sha
                     or receipt.get('pr_url') != pr_url):
+                return False
+            if local:
+                author = (receipt.get("model") or {}).get("model")
+                if (receipt.get("publication") != "local_only" or not author
+                        or author.casefold() == reviewer.casefold()):
+                    return False
+            elif receipt.get("publication") == "local_only":
                 return False
             c.execute("UPDATE tasks SET state=? WHERE id=?", ('completed' if approved else 'review_required', tid))
             if approved:

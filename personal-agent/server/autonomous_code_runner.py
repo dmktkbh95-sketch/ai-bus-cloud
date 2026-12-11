@@ -4,6 +4,7 @@ No model credentials are read here. The caller supplies model_patch via the
 existing collab scheduler/budget gate. This module only accepts an approved
 task already admitted to DurableQueue. No main merge or deployment.
 """
+import ast
 import hashlib
 import json
 import os
@@ -17,12 +18,14 @@ from pathlib import Path
 
 from budgeted_model_patch import BudgetedModelPatch, ModelOutputRejected, ModelPatchResult
 from durable_worker_adapter import SafeRetry, run_once
+import macos_dev_sandbox
 
 REPO = "dmktkbh95-sketch/ai-bus-cloud"
 SAFE_FILE = re.compile(r"personal-agent/(server|tests)/[A-Za-z0-9_./-]+\.(py|json)\Z")
 SAFE_TASK = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
 TEST_PATTERN = re.compile(r"test_[A-Za-z0-9_]+\.py\Z")
 SAFE_BASE = re.compile(r"haru/[A-Za-z0-9_-]+\Z")
+MAC_REVIEWED_REF = "refs/heads/haru/mac-reviewed"
 COMMIT_SHA = re.compile(r"[a-f0-9]{40}\Z")
 TEST_HARNESS = """
 import sys
@@ -119,12 +122,13 @@ def test_command(worktree, pattern):
 
 class CodeRunner:
     def __init__(self, queue, repo_root, work_root, evidence_root, model_patch,
-                 clock=time.time, base="haru/backlog-300"):
+                 clock=time.time, base="haru/backlog-300", *, local_validation=False):
         if not isinstance(base, str) or not SAFE_BASE.fullmatch(base):
             raise ValueError("isolated_base_required")
         self.queue, self.repo_root = queue, Path(repo_root).resolve()
         self.work_root, self.evidence_root = Path(work_root).resolve(), Path(evidence_root).resolve()
         self.model_patch, self.clock, self.base = model_patch, clock, base
+        self.local_validation = local_validation
 
     def _evidence(self, task_id, data):
         self.evidence_root.mkdir(parents=True, exist_ok=True)
@@ -144,11 +148,23 @@ class CodeRunner:
             receipt = self.queue.reviewed_receipt(task_id)
             if not isinstance(receipt, dict):
                 raise ValueError("reviewed_predecessor_required")
+            if self.local_validation and receipt.get("publication") != "local_only":
+                raise ValueError("local_reviewed_predecessor_required")
             sha, branch = receipt.get("commit_sha", ""), receipt.get("branch", "")
             if (not isinstance(sha, str) or not COMMIT_SHA.fullmatch(sha)
                     or not isinstance(branch, str) or not SAFE_BASE.fullmatch(branch)):
                 raise ValueError("invalid_predecessor_receipt")
             predecessors.append((sha, branch))
+        if self.local_validation:
+            if not predecessors:
+                return base_ref, self.base
+            integrated = command(["git", "rev-parse", "--verify", MAC_REVIEWED_REF],
+                                 cwd=self.repo_root).stdout.strip()
+            if not COMMIT_SHA.fullmatch(integrated):
+                raise ValueError("invalid_local_integration_head")
+            for ancestor in [base_ref, *(sha for sha, _ in predecessors)]:
+                command(["git", "merge-base", "--is-ancestor", ancestor, integrated], cwd=self.repo_root)
+            return integrated, self.base
         if len(predecessors) == 1:
             sha, branch = predecessors[0]
             tracking_ref = f"refs/remotes/origin/{branch}"
@@ -177,15 +193,23 @@ class CodeRunner:
         patterns = task.get("tests", [])
         if not patterns:
             raise ValueError("approved_test_required")
-        # This check precedes patch generation, calls and Git side effects.
-        sandbox_probe(self.repo_root, patterns[0])
-        for options in ([], ["--push"]):
-            remote = command(["git", "remote", "get-url", *options, "origin"],
-                             cwd=self.repo_root).stdout.strip()
-            if remote not in ("https://github.com/" + REPO + ".git",
-                              "https://github.com/" + REPO,
-                              "git@github.com:" + REPO + ".git"):
-                raise RuntimeError("unexpected_git_remote")
+        if any(not isinstance(pattern, str) or not TEST_PATTERN.fullmatch(pattern)
+               for pattern in patterns):
+            raise ValueError("invalid_test_pattern")
+        # Verify isolation before making model calls or creating a worktree.
+        if self.local_validation:
+            if command(["git", "remote"], cwd=self.repo_root).stdout.strip():
+                raise ValueError("local_validation_requires_disposable_repo")
+            macos_dev_sandbox.probe(self.repo_root)
+        else:
+            sandbox_probe(self.repo_root, patterns[0])
+            for options in ([], ["--push"]):
+                remote = command(["git", "remote", "get-url", *options, "origin"],
+                                 cwd=self.repo_root).stdout.strip()
+                if remote not in ("https://github.com/" + REPO + ".git",
+                                  "https://github.com/" + REPO,
+                                  "git@github.com:" + REPO + ".git"):
+                    raise RuntimeError("unexpected_git_remote")
         branch = f"haru/dev-{task_id.lower()}-{token}"
         dest = self.work_root / branch
         self.work_root.mkdir(parents=True, exist_ok=True)
@@ -197,8 +221,11 @@ class CodeRunner:
         if token > 1 and previous.is_file():
             prior = json.loads(previous.read_text())
             failed = [item for item in prior.get("tests", []) if item.get("exit_code")]
-            if failed and prior.get("lease_token") == token - 1:
-                model_task = dict(task, prior_test_failure=failed[-1]["output_tail"][-1600:])
+            if prior.get("lease_token") == token - 1:
+                if failed:
+                    model_task = dict(task, prior_test_failure=failed[-1]["output_tail"][-1600:])
+                elif prior.get("syntax_error"):
+                    model_task = dict(task, prior_test_failure="Previous output was not valid Python. Return executable code only.")
         ensure_lease()
         base_ref, draft_base = self._reviewed_base(task)
         ensure_lease()
@@ -241,10 +268,19 @@ class CodeRunner:
                     raise ValueError("invalid_patch")
                 if target.is_symlink() or not target.resolve().is_relative_to(dest):
                     raise ValueError("unsafe_target")
+                if self.local_validation and retryable_model and target.suffix == ".py":
+                    try:
+                        ast.parse(contents, filename=name)
+                    except (SyntaxError, ValueError) as exc:
+                        evidence["syntax_error"] = {"path": name, "line": getattr(exc, "lineno", None)}
+                        self._evidence(task_id, evidence)
+                        raise SafeRetry("isolated_model_python_invalid") from exc
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(contents)
             changed = set(command(["git", "diff", "--name-only"], cwd=dest).stdout.splitlines())
             untracked = set(command(["git", "ls-files", "--others", "--exclude-standard"], cwd=dest).stdout.splitlines())
+            if not changed | untracked and self.local_validation and retryable_model:
+                raise SafeRetry("local_model_generated_no_changes")
             if not changed | untracked or (changed | untracked) - set(paths):
                 raise ValueError("unexpected_or_empty_changes")
             evidence["status"] = "patch_applied"
@@ -252,7 +288,10 @@ class CodeRunner:
             for pattern in patterns:
                 ensure_lease()
                 try:
-                    result = command(test_command(dest, pattern), cwd=dest, timeout=180)
+                    if self.local_validation:
+                        result = macos_dev_sandbox.run_tests(dest, TEST_HARNESS, pattern)
+                    else:
+                        result = command(test_command(dest, pattern), cwd=dest, timeout=180)
                     stdout, stderr, code = result.stdout, result.stderr, 0
                 except subprocess.CalledProcessError as exc:
                     stdout, stderr, code = exc.stdout or "", exc.stderr or "", exc.returncode
@@ -277,6 +316,11 @@ class CodeRunner:
             evidence.update(status="committed", commit_sha=sha)
             self._evidence(task_id, evidence)
             ensure_lease()
+            if self.local_validation:
+                evidence.update(status="awaiting_review", publication="local_only",
+                                finished_at=int(self.clock()))
+                self._evidence(task_id, evidence)
+                return evidence
             if not self.queue.mark_publication_scope(task_id, worker, token, int(self.clock()), branch):
                 raise RuntimeError("publication_scope_not_fenced")
             ref = f"refs/heads/{branch}"
@@ -301,15 +345,20 @@ class CodeRunner:
             command(["git", "worktree", "remove", "--force", str(dest)], cwd=self.repo_root)
 
     def run_once(self, worker, *, require_review=False, approved_tasks=None,
-                 allow_unrelated_review=False):
+                 allow_unrelated_review=False, independent_author_slots=1):
         def valid(tid, token, receipt):
-            return (isinstance(receipt, dict) and receipt.get("task_id") == tid
+            if not (isinstance(receipt, dict) and receipt.get("task_id") == tid
                     and receipt.get("lease_token") == token
                     and receipt.get("status") == "awaiting_review"
-                    and bool(COMMIT_SHA.fullmatch(receipt.get("commit_sha", "")))
+                    and bool(COMMIT_SHA.fullmatch(receipt.get("commit_sha", "")))):
+                return False
+            if self.local_validation:
+                return receipt.get("publication") == "local_only" and "pr_url" not in receipt
+            return (receipt.get("publication") != "local_only"
                     and bool(re.fullmatch(r"https://github.com/" + re.escape(REPO) +
                                           r"/pull/\d+", receipt.get("pr_url", ""))))
         return run_once(self.queue, worker, self.clock,
                         lambda task_id, token: self.execute(task_id, token, worker), valid,
                         require_review=require_review, approved_tasks=approved_tasks,
-                        allow_unrelated_review=allow_unrelated_review)
+                        allow_unrelated_review=allow_unrelated_review,
+                        independent_author_slots=independent_author_slots)

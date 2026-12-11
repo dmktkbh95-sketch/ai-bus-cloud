@@ -49,10 +49,11 @@ def require_local_models(scheduler):
         raise WorkerPrerequisite("ollama_model_missing")
 
 
-def ollama_request(model, messages, schema, max_tokens, timeout):
+def ollama_request(model, messages, schema, max_tokens, timeout, *, options=None):
     data = json.dumps({
         "model": model, "messages": messages, "stream": False,
-        "options": {"num_predict": max_tokens, "temperature": 0}, "format": schema,
+        "options": {"num_predict": max_tokens, "temperature": 0, **(options or {})},
+        "format": schema,
     }).encode()
     if len(data) > MAX_INPUT:
         raise ValueError("model_input_limit")
