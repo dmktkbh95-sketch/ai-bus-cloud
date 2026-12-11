@@ -2,6 +2,7 @@
 
 Expired leases have unknown effects and require review before another attempt.
 """
+import hashlib
 import json
 import math
 import re
@@ -255,6 +256,39 @@ class DurableQueue:
         with closing(sqlite3.connect(self.path, timeout=10)) as c:
             row = c.execute("SELECT receipt FROM tasks WHERE id=? AND state='completed'", (tid,)).fetchone()
             return json.loads(row[0]) if row and row[0] is not None else None
+
+    def reviewed_completion_digest(self, tid):
+        """Bind the original task, attempt, artifact and positive review in one read."""
+        with closing(sqlite3.connect(self.path, timeout=10)) as c:
+            row = c.execute("""
+                SELECT tasks.token, tasks.receipt, events.detail
+                FROM tasks
+                JOIN development_completions ON development_completions.task_id = tasks.id
+                JOIN events ON events.task_id = tasks.id AND events.kind = 'independent_review'
+                WHERE tasks.id = ? AND tasks.state = 'completed'
+                ORDER BY events.seq DESC LIMIT 1
+            """, (tid,)).fetchone()
+        if not row or not row[1]:
+            raise ValueError("verified_queue_completion_required")
+        token, raw_receipt, raw_review = row
+        receipt, review = json.loads(raw_receipt), json.loads(raw_review)
+        if not isinstance(receipt, dict) or not isinstance(review, dict):
+            raise ValueError("invalid_queue_review_evidence")
+        commit = receipt.get("commit_sha")
+        reviewer = review.get("reviewer")
+        evidence = review.get("evidence")
+        if (receipt.get("task_id") != tid
+                or type(receipt.get("lease_token")) is not int or receipt["lease_token"] != token
+                or type(review.get("lease_token")) is not int or review["lease_token"] != token
+                or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
+                or review.get("commit_sha") != commit or review.get("pr_url") != receipt.get("pr_url")
+                or review.get("approved") is not True
+                or not isinstance(reviewer, str) or not reviewer.strip()
+                or not isinstance(evidence, str) or not evidence.strip()):
+            raise ValueError("invalid_queue_review_evidence")
+        bound = json.dumps([tid, token, receipt, review], sort_keys=True,
+                           ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(bound.encode()).hexdigest()
 
     def lease_is_current(self, tid, worker, token, now):
         with closing(sqlite3.connect(self.path, timeout=10)) as c:
