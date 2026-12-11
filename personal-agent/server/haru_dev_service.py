@@ -37,8 +37,18 @@ class WorkerPrerequisite(RuntimeError):
     """A known, recoverable prerequisite that blocks execution before lease claim."""
 
 
-def read_local_model_names():
-    with providers.local_opener().open("http://127.0.0.1:11434/api/tags", timeout=5) as response:
+DEFAULT_OLLAMA_PORT = 11434
+MAX_OLLAMA_KEEP_ALIVE_SECONDS = 300
+
+
+def ollama_loopback_url(port, path):
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise ValueError("invalid_ollama_loopback_port")
+    return f"http://127.0.0.1:{port}{path}"
+
+
+def read_local_model_names(*, port=DEFAULT_OLLAMA_PORT):
+    with providers.local_opener().open(ollama_loopback_url(port, "/api/tags"), timeout=5) as response:
         raw = response.read(MAX_RESPONSE + 1)
     if len(raw) > MAX_RESPONSE:
         raise ValueError("model_inventory_limit")
@@ -49,9 +59,9 @@ def read_local_model_names():
              if isinstance(row, dict) and isinstance(row.get("model"), str)}
 
 
-def require_local_models(scheduler):
+def require_local_models(scheduler, *, inventory=None):
     try:
-        names = read_local_model_names()
+        names = (inventory or read_local_model_names)()
     except (OSError, KeyError, TypeError, ValueError) as exc:
         scheduler.available_author_models = ()
         raise WorkerPrerequisite("ollama_unavailable") from exc
@@ -69,15 +79,23 @@ def require_local_models(scheduler):
             "reviewer_available": True}
 
 
-def ollama_request(model, messages, schema, max_tokens, timeout, *, options=None):
-    data = json.dumps({
+def ollama_request(model, messages, schema, max_tokens, timeout, *, options=None,
+                   port=DEFAULT_OLLAMA_PORT, keep_alive_seconds=None):
+    url = ollama_loopback_url(port, "/api/chat")
+    payload = {
         "model": model, "messages": messages, "stream": False,
         "options": {"num_predict": max_tokens, "temperature": 0, **(options or {})},
         "format": schema,
-    }).encode()
+    }
+    if keep_alive_seconds is not None:
+        if (type(keep_alive_seconds) is not int
+                or not 0 <= keep_alive_seconds <= MAX_OLLAMA_KEEP_ALIVE_SECONDS):
+            raise ValueError("invalid_ollama_keep_alive")
+        payload["keep_alive"] = keep_alive_seconds
+    data = json.dumps(payload).encode()
     if len(data) > MAX_INPUT:
         raise ValueError("model_input_limit")
-    request = Request("http://127.0.0.1:11434/api/chat", data=data,
+    request = Request(url, data=data,
                       headers={"Content-Type": "application/json"})
     with providers.local_opener().open(request, timeout=timeout) as response:
         raw = response.read(MAX_RESPONSE + 1)

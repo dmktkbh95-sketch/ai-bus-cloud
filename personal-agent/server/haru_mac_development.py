@@ -1,5 +1,6 @@
 """Execute one approved, local-only Mac development tick."""
 import argparse
+from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import json
@@ -17,7 +18,36 @@ from budgeted_model_patch import ModelOutputRejected, ModelRoute
 from durable_task_queue import DurableQueue
 import macos_dev_sandbox
 from development_approval_policy import refresh
-from haru_dev_service import DevelopmentService, LocalScheduler, ollama_request, require_local_models
+from haru_dev_service import (
+    DEFAULT_OLLAMA_PORT, MAX_OLLAMA_KEEP_ALIVE_SECONDS, DevelopmentService,
+    LocalScheduler, ollama_loopback_url, ollama_request, read_local_model_names,
+    require_local_models,
+)
+
+
+@dataclass(frozen=True)
+class MacOllamaRuntime:
+    """Explicit, single-host local transport; never fall back to another daemon."""
+
+    port: int = DEFAULT_OLLAMA_PORT
+    keep_alive_seconds: int | None = None
+    cpu_only: bool = False
+
+    def __post_init__(self):
+        ollama_loopback_url(self.port, "/api/tags")
+        if self.keep_alive_seconds is not None and (
+            type(self.keep_alive_seconds) is not int
+            or not 0 <= self.keep_alive_seconds <= MAX_OLLAMA_KEEP_ALIVE_SECONDS
+        ):
+            raise ValueError("invalid_ollama_keep_alive")
+        if type(self.cpu_only) is not bool:
+            raise ValueError("invalid_ollama_cpu_config")
+
+    def inventory(self):
+        return read_local_model_names(port=self.port)
+
+    def generate(self, model, messages, schema, max_tokens, timeout):
+        return mac_ollama_request(model, messages, schema, max_tokens, timeout, runtime=self)
 
 
 class MacScheduler(LocalScheduler):
@@ -64,7 +94,7 @@ def _mac_request_budget(messages, schema, max_tokens, *, code_generation):
     return output_limit, capacity
 
 
-def mac_ollama_request(model, messages, schema, max_tokens, timeout):
+def mac_ollama_request(model, messages, schema, max_tokens, timeout, *, runtime=None):
     context = json.loads(messages[-1]["content"])
     paths = context.get("source")
     if paths is not None:
@@ -85,9 +115,18 @@ def mac_ollama_request(model, messages, schema, max_tokens, timeout):
             ]
     token_limit, num_ctx = _mac_request_budget(messages, schema, max_tokens,
                                                 code_generation=paths is not None)
+    options = {"num_ctx": num_ctx, "num_thread": 3}
+    kwargs = {}
+    if runtime is not None:
+        if runtime.port != DEFAULT_OLLAMA_PORT:
+            kwargs["port"] = runtime.port
+        if runtime.keep_alive_seconds is not None:
+            kwargs["keep_alive_seconds"] = runtime.keep_alive_seconds
+        if runtime.cpu_only:
+            options["num_gpu"] = 0
     try:
         return ollama_request(model, messages, schema, token_limit,
-                              min(timeout, 225), options={"num_ctx": num_ctx, "num_thread": 3})
+                              min(timeout, 225), options=options, **kwargs)
     except TimeoutError as exc:
         # Preserve existing queue-controlled retry and persistent reservation.
         raise ModelOutputRejected("mac_local_model_timeout") from exc
@@ -198,7 +237,7 @@ def author_slots():
         return 1
 
 
-def tick(repo, state, catalog, approvals, base):
+def tick(repo, state, catalog, approvals, base, *, runtime=None):
     coverage = {}
     policy = state / "development-policy.json"
     if policy.is_file():
@@ -209,8 +248,9 @@ def tick(repo, state, catalog, approvals, base):
     queue = DurableQueue(state / "tasks.db")
     scheduler = MacScheduler(state / "model-calls.db",
                              ["qwen2.5-coder:7b", "qwen2.5:0.5b"], "gemma3:270m",
-                             transport=mac_ollama_request)
-    inventory = require_local_models(scheduler)
+                             transport=runtime.generate if runtime else mac_ollama_request)
+    inventory = (require_local_models(scheduler, inventory=runtime.inventory)
+                 if runtime else require_local_models(scheduler))
     slots = min(author_slots(), len(scheduler.available_author_models))
 
     def author_tick(slot):
@@ -290,7 +330,18 @@ def main():
     parser.add_argument("--base", required=True)
     parser.add_argument("--continuous", action="store_true",
                         help="Repeat approved local development ticks until stopped")
+    parser.add_argument("--ollama-port", type=int, default=DEFAULT_OLLAMA_PORT,
+                        help="Opt-in port on 127.0.0.1 for both inventory and inference")
+    parser.add_argument("--ollama-keep-alive-seconds", type=int)
+    parser.add_argument("--ollama-cpu-only", action="store_true")
     args = parser.parse_args()
+    try:
+        runtime = MacOllamaRuntime(args.ollama_port, args.ollama_keep_alive_seconds,
+                                   args.ollama_cpu_only)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if runtime == MacOllamaRuntime():
+        runtime = None
     os.umask(0o077)
     args.state.mkdir(parents=True, exist_ok=True)
     import fcntl
@@ -303,7 +354,10 @@ def main():
             print(json.dumps({"state": "already_running"}), flush=True)
             return
         def tick_once():
-            return tick(args.repo, args.state, args.catalog, args.approvals, args.base)
+            if runtime is None:
+                return tick(args.repo, args.state, args.catalog, args.approvals, args.base)
+            return tick(args.repo, args.state, args.catalog, args.approvals, args.base,
+                        runtime=runtime)
         def emit(result):
             print(json.dumps(result), flush=True)
         if not args.continuous:
