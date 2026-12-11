@@ -81,6 +81,12 @@ class ShadowHTTPTest(TestCase):
         self.assertFalse(got["actionPreview"]["conditionVerified"])
         self.no_jobs()
 
+    def test_memory_submitted_with_proposal_is_not_prior_evidence(self):
+        got = self.chat("메모 검색: 합성 항목", proposal(), memory=["합성 항목"])
+        self.assertTrue(got["actionPreview"]["conditionVerified"])
+        self.assertFalse(got["actionPreview"]["evidenceVerified"])
+        self.no_jobs()
+
     def test_model_flags_and_invalid_json_fail_closed(self):
         bogus=json.loads(proposal());bogus["has_evidence"]=True
         for r in (json.dumps(bogus),"{broken"):
