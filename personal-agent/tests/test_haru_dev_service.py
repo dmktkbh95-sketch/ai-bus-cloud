@@ -36,7 +36,7 @@ class IndependentServiceTests(unittest.TestCase):
                      "tests": ["test_sample.py"]}
         self.requests = []
 
-    def model(self, name, messages):
+    def model(self, name, messages, *options):
         self.requests.append((name, messages))
         if name == "review-model":
             return '{"approved":true}'
@@ -135,7 +135,7 @@ class IndependentServiceTests(unittest.TestCase):
                                      "headRefName": args[args.index("--head") + 1]}
             return subprocess.CompletedProcess(args, 0, out, err)
 
-        def fake_model(name, messages):
+        def fake_model(name, messages, *options):
             self.requests.append((name, messages))
             if name == "review-model":
                 return '{"approved":true}'
@@ -272,7 +272,7 @@ class IndependentServiceTests(unittest.TestCase):
 
     def test_review_can_retry_a_returned_bad_verdict_but_never_replays_unknown_dispatch(self):
         calls = []
-        def generate(model, messages):
+        def generate(model, messages, *options):
             calls.append(model)
             return '{"outcome": "invalid"}'
         scheduler = LocalScheduler(self.path, ["code-model"], "review-model", transport=generate)
