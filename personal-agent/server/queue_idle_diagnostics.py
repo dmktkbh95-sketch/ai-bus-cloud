@@ -1,0 +1,78 @@
+"""Read-only queue admission diagnostics, never claim or authorize work."""
+from contextlib import closing
+from collections import Counter
+import json
+import sqlite3
+from pathlib import Path
+
+from autonomous_code_loop import _approved_tasks
+from durable_task_queue import _path_key
+
+
+def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
+    """Explain known admission barriers in the Mac unrelated-review lane.
+
+    A snapshot is not a lease, liveness proof or dispatch permission.
+    Never change the DB or bypass a blocking unknown-effect receipt.
+    """
+    if type(now) is not int or now < 0 or type(slots) is not int or not 1 <= slots <= 4:
+        raise ValueError("invalid_observation_parameters")
+    tasks = _approved_tasks(catalog_path, approval_path)
+    approved = {t["id"]: json.dumps(t, sort_keys=True, ensure_ascii=False) for t in tasks}
+    if len(approved) != len(tasks):
+        raise ValueError("duplicate_approved_id")
+    path = Path(db_path).resolve(strict=True)
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        rows = list(db.execute(
+            "SELECT id,state,payload,paths,attempts,retry_after,expires,"
+            "receipt,publication_ref FROM tasks ORDER BY rowid"))
+    completed = {r[0] for r in rows if r[1] == "completed"}
+    existing = {r[0] for r in rows}
+    missing = [t["id"] for t in tasks if t["id"] not in existing
+               and set(t.get("depends_on", [])).issubset(completed)]
+    blocked_deps = [t["id"] for t in tasks if t["id"] not in existing
+                    and not set(t.get("depends_on", [])).issubset(completed)]
+    active = [r for r in rows if r[1] == "leased"]
+    expired = any(r[6] is None or r[6] <= now for r in active)
+    unknown = any(r[1] == "review_required" and r[7] is None and r[8] is None for r in rows)
+    reserved = [r for r in rows if r[1] in ("leased", "awaiting_review", "review_required")]
+    delayed = [r for r in rows if r[1] == "ready" and r[4] > 0 and r[5] > now
+               and approved.get(r[0]) == r[2]]
+    def paths(r):
+        return {_path_key(p) for p in json.loads(r[3])}
+    reserved_paths = [paths(r) for r in reserved + delayed]
+    reasons = Counter()
+    eligible = []
+    for row in rows:
+        tid, state, payload, _, _, retry_after, *_ = row
+        if state != "ready":
+            continue
+        if approved.get(tid) != payload:
+            reasons["scope_missing_or_changed"] += 1
+        elif retry_after > now:
+            reasons["retry_not_due"] += 1
+        elif expired or unknown:
+            reasons["reconciliation_required"] += 1
+        elif len(active) >= slots:
+            reasons["author_capacity"] += 1
+        elif any(not p or not paths(row) or p & paths(row) for p in reserved_paths):
+            reasons["path_reserved"] += 1
+        else:
+            eligible.append(tid)
+    # Report FIFO ordering as implemented. Do not claim age or reorder leases.
+    generic_precedes_ux = bool(eligible and eligible[0].startswith("H300-")
+                               and any(t.startswith("UX-") for t in eligible[1:]))
+    return {
+        "eligible_ready_ids": eligible,
+        "unadmitted_dependency_ready_ids": missing,
+        "unadmitted_dependency_blocked_ids": blocked_deps,
+        "ready_block_reasons": dict(reasons),
+        "active_author_leases": len(active),
+        "unknown_effect_reconciliation": expired or unknown,
+        "generic_precedes_user_workflow": generic_precedes_ux,
+        "queue_order": "rowid_fifo",
+        "task_age_available": False,
+        "dispatch_authorized": False,
+    }
