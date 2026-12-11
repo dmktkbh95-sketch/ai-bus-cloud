@@ -1,0 +1,3 @@
+# Optional candidate dependencies; install only after host sandbox and dependency review.
+playwright==1.57.0
+aider-chat==0.86.2
