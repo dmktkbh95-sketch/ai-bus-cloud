@@ -57,9 +57,7 @@ class MacScheduler(LocalScheduler):
             previous = db.execute("SELECT model FROM model_calls WHERE id=?", (call_id,)).fetchone()
         # The queue controls retry permission. A different local model gets one
         # bounded attempt after the primary has already been dispatched.
-        brief = task["text"].partition("\nImplementation constraints: ")[2]
-        short_contract = bool(brief) and len(brief) <= 200
-        models = self.available_author_models[::-1] if short_contract else self.available_author_models
+        models = self.available_author_models
         if previous:
             model = next((name for name in models if name != previous[0]), None)
         else:
@@ -309,6 +307,7 @@ def run_continuously(tick_once, stop, emit, *, idle_seconds=30, active_seconds=1
         raise ValueError("invalid_continuous_interval")
     failures = 0
     while not stop.is_set():
+        started = time.monotonic()
         try:
             result = tick_once()
             progress = _tick_progress(result)
@@ -319,7 +318,8 @@ def run_continuously(tick_once, stop, emit, *, idle_seconds=30, active_seconds=1
             delay = min(max_backoff, idle_seconds * 2 ** (failures - 1))
             # Do not log raw exception text, which can contain source or secrets.
             result = {"state": "blocked", "error_type": type(exc).__name__}
-        emit({**result, "next_tick_delay_seconds": delay})
+        emit({**result, "next_tick_delay_seconds": delay,
+              "tick_duration_ms": round((time.monotonic() - started) * 1000)})
         stop.wait(delay)
 
 

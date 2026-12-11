@@ -4,6 +4,9 @@ on:
     branches-ignore: [live-feed]
   pull_request:
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -22,21 +25,11 @@ jobs:
         env:
           PYTHONPATH: personal-agent/server
         run: python -m unittest discover -s haru-tools/pr-integration -v
-      - name: Check durable queue and collaboration code integration
+      - name: Check offline runner and bounded regression modules
         run: |
-          python -m unittest discover -s personal-agent/tests -p test_durable_task_queue.py -v
-          python -m unittest discover -s personal-agent/tests -p test_autonomous_code_runner.py -v
-          python -m unittest discover -s personal-agent/tests -p test_budgeted_model_patch.py -v
-          python -m unittest discover -s personal-agent/tests -p test_collab_code_integration.py -v
-          python -m unittest discover -s personal-agent/tests -p test_ux_memory.py -v
-          python -m unittest discover -s personal-agent/tests -p test_haru_dev_service.py -v
-          python -m unittest discover -s personal-agent/tests -p test_development_approval_policy.py -v
-          python -m unittest discover -s personal-agent/tests -p test_macos_dev_sandbox.py -v
-          python -m unittest discover -s personal-agent/tests -p test_mac_ollama_endpoint.py -v
-          python -m unittest discover -s personal-agent/tests -p test_chat_action_preview.py -v
-          python -m unittest discover -s personal-agent/tests -p test_haru_tick_backoff.py -v
-          python -m unittest discover -s personal-agent/tests -p test_workflow_metrics.py -v
-          python -m unittest discover -s personal-agent/tests -p test_ai_team_dispatch.py -v
+          python -m unittest discover -s haru-tools -p test_offline_ci.py -v
+          python -m unittest discover -s personal-agent/tests -p test_local_model_availability.py -v
+          python haru-tools/offline_ci.py --suite full --workers 2
       - run: python ai_bus.py --status
       - name: Diagnose incomplete execution and select one safe recovery
         run: python recovery_engine.py

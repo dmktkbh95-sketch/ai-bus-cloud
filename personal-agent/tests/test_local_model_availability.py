@@ -63,6 +63,14 @@ class ModelAvailabilityTests(unittest.TestCase):
         self.inventory(scheduler,["b","r"])
         self.assertEqual(scheduler.select(task).model,"b")
 
+    def test_short_tasks_keep_configured_primary(self):
+        scheduler = MacScheduler(self.path, ["coder", "tiny"], "reviewer")
+        self.inventory(scheduler, ["coder", "tiny", "reviewer"])
+        task = {"id": "short", "text": "Task.\nImplementation constraints: One small function."}
+        self.assertEqual(scheduler.select(task).model, "coder")
+        self.assertTrue(scheduler.reserve_free("haru-code:short", ModelRoute("ollama", "coder", 0)))
+        self.assertEqual(scheduler.select(task).model, "tiny")
+
     def test_failed_inventory_clears_stale_author_availability(self):
         scheduler=LocalScheduler(self.path,["a"],"r")
         self.inventory(scheduler,["a","r"])

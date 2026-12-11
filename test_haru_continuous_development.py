@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "personal-agent" / "server"))
@@ -56,6 +57,14 @@ class ContinuousDevelopmentTests(unittest.TestCase):
                          {"state": "idle", "review": {"approved": True, "integration_sha": "a"*40}}])
         run_continuously(lambda: next(outcomes), stop, lambda result: None)
         self.assertEqual(stop.waits, [30, 1])
+
+    def test_reports_monotonic_tick_duration_without_affecting_backoff(self):
+        stop = Stop(1)
+        emitted = []
+        with patch("haru_mac_development.time.monotonic", side_effect=[100.0, 101.25]):
+            run_continuously(lambda: {"state": "idle"}, stop, emitted.append)
+        self.assertEqual(emitted[0]["tick_duration_ms"], 1250)
+        self.assertEqual(stop.waits, [30])
 
     def test_invalid_intervals_are_rejected(self):
         with self.assertRaises(ValueError):
