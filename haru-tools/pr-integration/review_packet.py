@@ -113,15 +113,23 @@ def packets(pr, rows, *, max_files=12, max_lines=1800):
             "packets": groups, "approval_granted": False, "merge_authorized": False}
 
 
-def capture(api, number, expected_head, expected_base, **limits):
+def capture(api, number, expected_head, expected_base, *, expected_base_ref="haru/staging", **limits):
     if type(number) is not int or number < 1:
         raise ValueError("invalid_pr_number")
+    # Explicitly scoped stacked candidates may be packetized concurrently.
+    # This does NOT change preflight's staging-only merge gate.
+    if (not isinstance(expected_base_ref, str) or len(expected_base_ref) > 240
+            or not re.fullmatch(r"haru/[A-Za-z0-9][A-Za-z0-9._/-]*", expected_base_ref)
+            or any(p in ("", ".", "..") or p.endswith(".lock") or p.startswith(".")
+                   for p in expected_base_ref.split("/"))
+            or ".." in expected_base_ref or expected_base_ref.endswith(".")):
+        raise ValueError("invalid_review_base_ref")
     route = "/repos/" + api.repo + "/pulls/" + str(number)
     original = api.get(route)
     def matches(pr):
         return (pr["number"] == number and pr.get("state") == "open"
                 and pr["head"]["sha"] == expected_head and pr["base"]["sha"] == expected_base
-                and pr["base"]["ref"] == "haru/staging")
+                and pr["base"]["ref"] == expected_base_ref)
     if not matches(original):
         raise ValueError("target_snapshot_mismatch")
     result = packets(original, api.pages(route + "/files"), **limits)
@@ -137,12 +145,15 @@ def main(argv=None):
     parser.add_argument("--pr", type=int, required=True)
     parser.add_argument("--expected-head", required=True)
     parser.add_argument("--expected-base", required=True)
+    parser.add_argument("--expected-base-ref", default="haru/staging",
+                        help="Exact stacked HARU base for read-only review inventory")
     parser.add_argument("--max-files", type=int, default=12)
     parser.add_argument("--max-lines", type=int, default=1800)
     args = parser.parse_args(argv)
     try:
         result = capture(GitHub(os.environ.get("GH_TOKEN"), args.repo), args.pr,
                          args.expected_head, args.expected_base,
+                         expected_base_ref=args.expected_base_ref,
                          max_files=args.max_files, max_lines=args.max_lines)
         print(json.dumps(result, sort_keys=True))
         return 0
