@@ -22,6 +22,7 @@ from durable_task_queue import DurableQueue
 import macos_dev_sandbox
 from development_approval_policy import refresh
 from haru_tick_backoff import known_task_outcome
+from local_review_lane import LocalReviewLane
 from haru_dev_service import (
     DEFAULT_OLLAMA_PORT, MAX_OLLAMA_KEEP_ALIVE_SECONDS, DevelopmentService,
     LocalScheduler, is_local_model_name, ollama_loopback_url, ollama_request, read_local_model_names,
@@ -424,7 +425,7 @@ def _admission_snapshot(db, canonical_ids):
 
 
 def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
-         canonical_dir=None, admit_only=False):
+         canonical_dir=None, admit_only=False, review_lane=None):
     coverage = {}
     policy = state / "development-policy.json"
     if canonical_dir is not None and not policy.is_file():
@@ -472,7 +473,32 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
         )
 
     reviews, review_metrics = [], {}
-    if slots == 1:
+    if review_lane is not None and (slots >= 2 or review_lane.busy):
+        # The CLI owns one persistent reviewer until shutdown, under its
+        # existing exclusive lock. Never start another integration writer.
+        if slots >= 2 and policy.is_file() and not review_lane.busy:
+            if queue.pending_review(int(time.time())) is not None:
+                # A single receipt per asynchronous dispatch: refresh policy
+                # and model readiness before dispatching the next one.
+                review_lane.submit(drain_reviews, queue, scheduler, repo, base, limit=1)
+        if slots < 2:
+            result = {"state": "review_wait", "reason": "resource_serial_fallback"}
+        elif not review_backlog_has_room(queue):
+            result = {"state": "review_wait", "reason": "review_backpressure"}
+        else:
+            with ThreadPoolExecutor(max_workers=slots) as pool:
+                def lane(slot):
+                    return author_lane(
+                        author_tick, slot, review_active=lambda: review_lane.running,
+                        can_refill=lambda: review_backlog_has_room(queue)
+                        and refill_resources_ok(repo, state, slots),
+                    )
+                lanes = list(pool.map(lane, range(1, slots + 1)))
+            results = [row for lane_results in lanes for row in lane_results]
+            result = {"state": "parallel_tick", "authors": results,
+                      "author_attempts": len(results),
+                      "author_refill_attempts": len(results) - slots}
+    elif slots == 1:
         result = author_tick(1)
         if policy.is_file():
             reviews, review_metrics = drain_reviews(queue, scheduler, repo, base)
@@ -544,6 +570,9 @@ def run_continuously(tick_once, stop, emit, *, idle_seconds=30, active_seconds=1
                 known_task_outcome(row) for row in result.get("authors", []))
             failures = 0
             delay = active_seconds if progress or safe_advance else idle_seconds
+            if (not progress and not safe_advance and result.get("review_in_flight") is True
+                    and result.get("state") in ("parallel_tick", "review_wait")):
+                delay = max(active_seconds, min(5, idle_seconds))
         except Exception as exc:
             failures = min(failures + 1, 16)
             delay = min(max_backoff, idle_seconds * 2 ** (failures - 1))
@@ -564,6 +593,8 @@ def main():
                         help="Cancel one existing task from the local operator queue")
     parser.add_argument("--continuous", action="store_true",
                         help="Repeat approved local development ticks until stopped")
+    parser.add_argument("--pipeline", action="store_true",
+                        help="Opt-in persistent single review lane for continuous local development")
     parser.add_argument("--ollama-port", type=int, default=DEFAULT_OLLAMA_PORT,
                         help="Opt-in port on 127.0.0.1 for both inventory and inference")
     parser.add_argument("--ollama-keep-alive-seconds", type=int)
@@ -576,6 +607,8 @@ def main():
     parser.add_argument("--admit-only", action="store_true",
                         help="Only admit existing approved work, without model inference")
     args = parser.parse_args()
+    if args.pipeline and (not args.continuous or args.admit_only or args.cancel_task is not None):
+        parser.error("--pipeline requires continuous development")
     if args.cancel_task is not None:
         if args.continuous or args.canonical_backlog or args.admit_only:
             parser.error("--cancel-task cannot be combined with scheduling options")
@@ -614,6 +647,7 @@ def main():
         except BlockingIOError:
             print(json.dumps({"state": "already_running"}), flush=True)
             return
+        review_lane = LocalReviewLane() if args.pipeline else None
         def tick_once():
             options = {}
             if runtime is not None:
@@ -623,7 +657,12 @@ def main():
             if args.canonical_backlog:
                 options["canonical_dir"] = Path(__file__).resolve().parents[1] / "backlog"
                 options["admit_only"] = args.admit_only
-            return tick(args.repo, args.state, args.catalog, args.approvals, args.base, **options)
+            if review_lane is not None:
+                options["review_lane"] = review_lane
+            result = tick(args.repo, args.state, args.catalog, args.approvals, args.base, **options)
+            if review_lane is not None:
+                result = review_lane.attach(result)
+            return result
         def emit(result):
             print(json.dumps(result), flush=True)
         if not args.continuous:
@@ -634,7 +673,17 @@ def main():
             stop.set()
         signal.signal(signal.SIGTERM, request_stop)
         signal.signal(signal.SIGINT, request_stop)
-        run_continuously(tick_once, stop, emit)
+        try:
+            run_continuously(tick_once, stop, emit)
+        finally:
+            if review_lane is not None:
+                try:
+                    result = review_lane.close()
+                    if result is not None:
+                        rows, metrics = result
+                        emit({"state": "review_lane_shutdown", "reviews": rows, **metrics})
+                except Exception as exc:
+                    emit({"state": "review_lane_error", "error_type": type(exc).__name__})
 
 
 if __name__ == "__main__":
