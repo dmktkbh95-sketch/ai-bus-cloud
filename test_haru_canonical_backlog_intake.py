@@ -15,6 +15,7 @@ from canonical_backlog_intake import canonical_tasks
 from development_approval_policy import CATALOGS, POLICY_NAME, atomic_json, refresh, task_digest
 from autonomous_code_loop import _approved_tasks
 from durable_task_queue import DurableQueue
+import dev_followup
 from haru_mac_development import main, resource_block, review_tick, tick
 
 BACKLOG = ROOT / "personal-agent" / "backlog"
@@ -182,6 +183,69 @@ class CanonicalIntakeTests(unittest.TestCase):
             with wal.open("wb") as stream:
                 stream.truncate(64 * 1024 ** 2 + 1)
             self.assertEqual(resource_block(self.state, self.state, available), "wal_limit_exceeded")
+
+    def _reviewed_handoff_queue(self):
+        queue = DurableQueue(self.state / "tasks.db")
+        queue.admit([{"id": "source", "state": "candidate", "paths": ["a.py"]}], {"source"})
+        self.assertEqual(queue.claim("worker", 100), ("source", 1))
+        receipt = {"task_id": "source", "lease_token": 1, "publication": "local_only",
+                   "commit_sha": "a" * 40, "model": {"model": "author"}}
+        self.assertTrue(queue.finish("source", "worker", 1, 101, receipt))
+        return queue
+
+    def test_followup_handoff_requires_a_real_positive_review_and_is_idempotent(self):
+        queue = self._reviewed_handoff_queue()
+        path = self.state / "followup.db"
+        with sqlite3.connect(path) as ledger:
+            dev_followup.init(ledger)
+            dev_followup.seed(ledger, "cycle")
+            with self.assertRaisesRegex(ValueError, "verified_queue_completion_required"):
+                dev_followup.accept_reviewed_queue_task(ledger, "cycle", queue, "source")
+            self.assertTrue(queue.review_local("source", True, "checked",
+                                               commit_sha="a" * 40, reviewer="reviewer"))
+            self.assertEqual(dev_followup.accept_reviewed_queue_task(ledger, "cycle", queue, "source"),
+                             ("regression_gate",))
+            dev_followup.seed(ledger, "other")
+        with sqlite3.connect(path) as ledger:
+            self.assertEqual(dev_followup.accept_reviewed_queue_task(ledger, "cycle", queue, "source"), ())
+            with self.assertRaisesRegex(ValueError, "conflicting_review_handoff"):
+                dev_followup.accept_reviewed_queue_task(ledger, "other", queue, "source")
+            self.assertEqual(dev_followup.pending(ledger, "cycle"), ("regression_gate",))
+            self.assertEqual(dev_followup.pending(ledger, "other"), ("review_candidate",))
+
+    def test_mismatched_or_unseeded_handoff_leaves_proposals_intact(self):
+        queue = self._reviewed_handoff_queue()
+        self.assertTrue(queue.review_local("source", True, "checked",
+                                           commit_sha="a" * 40, reviewer="reviewer"))
+        with sqlite3.connect(self.state / "followup.db") as ledger:
+            dev_followup.init(ledger)
+            with self.assertRaisesRegex(ValueError, "unproposed_task"):
+                dev_followup.accept_reviewed_queue_task(ledger, "missing", queue, "source")
+            dev_followup.seed(ledger, "cycle")
+            with sqlite3.connect(queue.path) as db:
+                value, = db.execute("SELECT detail FROM events WHERE kind='independent_review'").fetchone()
+                review = json.loads(value)
+                review["lease_token"] = 2
+                db.execute("UPDATE events SET detail=? WHERE kind='independent_review'", (json.dumps(review),))
+            with self.assertRaisesRegex(ValueError, "invalid_queue_review_evidence"):
+                dev_followup.accept_reviewed_queue_task(ledger, "cycle", queue, "source")
+            self.assertEqual(dev_followup.pending(ledger, "cycle"), ("review_candidate",))
+
+    def test_operator_handoff_advances_only_existing_proposal_ledger(self):
+        queue = self._reviewed_handoff_queue()
+        self.assertTrue(queue.review_local("source", True, "checked",
+                                           commit_sha="a" * 40, reviewer="reviewer"))
+        with sqlite3.connect(self.state / "followup.db") as ledger:
+            dev_followup.init(ledger)
+            dev_followup.seed(ledger, "cycle")
+        argv = ["haru", "--state", str(self.state), "--handoff-reviewed-task",
+                "source", "--followup-cycle", "cycle"]
+        with patch.object(sys, "argv", argv), patch.object(sys, "stdout", new_callable=io.StringIO) as out:
+            with patch("haru_mac_development.prepare_scheduler", side_effect=AssertionError):
+                main()
+        self.assertEqual(json.loads(out.getvalue()),
+                         {"state": "followup_handoff", "proposed": ["regression_gate"]})
+        self.assertEqual(queue.completed_ids(), {"source"})
 
     def test_changed_host_definition_never_inherits_approval(self):
         self.write_policy(["UX-01-1", "H300-001"])
