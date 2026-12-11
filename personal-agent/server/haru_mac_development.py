@@ -233,9 +233,10 @@ def integrate_reviewed(queue, repo, task, sha, base):
     return merged
 
 
-def review_tick(queue, scheduler, repo, base):
+def review_tick(queue, scheduler, repo, base, *, pending=None):
     now = int(time.time())
-    pending = queue.pending_review(now)
+    if pending is None:
+        pending = queue.pending_review(now)
     if pending is None:
         return None
     task_id, receipt = pending
@@ -281,6 +282,34 @@ def review_tick(queue, scheduler, repo, base):
     except (KeyError, ValueError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
         queue.defer_review(task_id, now, type(exc).__name__)
         return {"task_id": task_id, "state": "review_deferred", "error_type": type(exc).__name__}
+
+
+def drain_reviews(queue, scheduler, repo, base, *, limit=3):
+    """Drain a bounded set of distinct due receipts on ONE reviewer lane.
+
+    Every item still uses review_tick, exact-head validation, independent
+    model review and isolated integration tests. Never run concurrent ref
+    updates or retry the same receipt within a batch.
+    """
+    if type(limit) is not int or not 1 <= limit <= 3:
+        raise ValueError("invalid_review_batch_limit")
+    results, seen = [], set()
+    started = time.monotonic()
+    for _ in range(limit):
+        pending = queue.pending_review(int(time.time()))
+        if pending is None or pending[0] in seen:
+            break
+        seen.add(pending[0])
+        result = review_tick(queue, scheduler, repo, base, pending=pending)
+        if not isinstance(result, dict) or result.get("task_id") != pending[0]:
+            raise ValueError("invalid_review_batch_result")
+        results.append(result)
+    return results, {
+        "review_attempts": len(results),
+        "review_integrated": sum(row.get("approved") is True and bool(row.get("integration_sha"))
+                                 for row in results),
+        "review_elapsed_ms": round((time.monotonic() - started) * 1000),
+    }
 
 
 def author_slots():
@@ -366,17 +395,22 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
             independent_author_slots=slots,
         )
 
+    reviews, review_metrics = [], {}
     if slots == 1:
         result = author_tick(1)
         if policy.is_file():
-            review = review_tick(queue, scheduler, repo, base)
-            if review is not None:
-                result["review"] = review
+            reviews, review_metrics = drain_reviews(queue, scheduler, repo, base)
     else:
         with ThreadPoolExecutor(max_workers=slots + 1) as pool:
-            reviewer = pool.submit(review_tick, queue, scheduler, repo, base) if policy.is_file() else None
+            reviewer = pool.submit(drain_reviews, queue, scheduler, repo, base) if policy.is_file() else None
             results = list(pool.map(author_tick, range(1, slots + 1)))
-            result = {"state": "parallel_tick", "authors": results, "review": reviewer.result() if reviewer else None}
+            if reviewer is not None:
+                reviews, review_metrics = reviewer.result()
+            result = {"state": "parallel_tick", "authors": results}
+    if policy.is_file():
+        # Preserve the original single-review field for existing consumers.
+        result.update(review=reviews[-1] if reviews else None,
+                      reviews=reviews, **review_metrics)
     with closing(sqlite3.connect(queue.path)) as db:
         counts = _queue_counts(db)
         integrated_last_hour = db.execute("""
@@ -397,8 +431,9 @@ def _tick_progress(result):
     if any(isinstance(row, dict) and row.get("state") == "awaiting_review"
            for row in result.get("authors", [])):
         return True
-    review = result.get("review")
-    return isinstance(review, dict) and review.get("approved") is True and bool(review.get("integration_sha"))
+    reviews = [result.get("review"), *result.get("reviews", [])]
+    return any(isinstance(review, dict) and review.get("approved") is True
+               and bool(review.get("integration_sha")) for review in reviews)
 
 
 def run_continuously(tick_once, stop, emit, *, idle_seconds=30, active_seconds=1,
