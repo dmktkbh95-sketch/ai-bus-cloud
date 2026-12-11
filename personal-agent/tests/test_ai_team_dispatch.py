@@ -87,11 +87,24 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(self.tick()["attempted"],0)
         self.assertFalse(self.calls)
 
-    def test_adapter_uses_existing_exact_route(self):
+    def test_adapter_cannot_dispatch_using_legacy_non_durable_reservation(self):
         d.ingest(self.con,self.orders)
         class Worker:
             def free_pools(_): return {"p":["m"]}
             def free_quota_allow(_,p):
+                self.fail("legacy reservation cannot establish durability")
+        class Calls:
+            def ask_free_once(*args,**kwargs):
+                self.fail("inference must not run")
+        result=d.collab_tick(self.con,Worker(),Calls(),lambda p,m:True)
+        self.assertEqual(result["attempted"],0)
+        self.assertEqual(result["states"],{"waiting_quota":1})
+
+    def test_adapter_uses_existing_exact_route(self):
+        d.ingest(self.con,self.orders)
+        class Worker:
+            def free_pools(_): return {"p":["m"]}
+            def reserve_free_quota(_,p):
                 self.reservations.append(p)
                 return True
         class Calls:

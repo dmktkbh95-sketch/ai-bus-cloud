@@ -205,11 +205,15 @@ def collab_tick(con, worker, calls, verified_free, *, max_calls=1, refill=False)
     Must not be invoked by a second process alongside that loop until the
     existing quota reservation is proven cross-process atomic.
     The caller supplies its existing CallLog and verified free entitlement.
+    reserve_free_quota must persist the debit or refuse. The legacy
+    free_quota_allow method is not a durability guarantee and is not used.
     """
     registered = worker.free_pools()
+    reserve_durable = getattr(worker, "reserve_free_quota", None)
     added = refill_registered(con, registered, verified_free) if refill is True else 0
     result = tick(con, registered=registered, verified_free=verified_free,
-                reserve=lambda provider, model: worker.free_quota_allow(provider),
+                reserve=lambda provider, model:
+                    reserve_durable(provider) if callable(reserve_durable) else False,
                 call=lambda provider, model, system, task:
                     calls.ask_free_once(provider,system,task,model=model),
                 max_calls=max_calls)
