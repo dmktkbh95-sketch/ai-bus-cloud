@@ -35,6 +35,7 @@ jobs:
           python -m unittest discover -s personal-agent/tests -p test_chat_action_preview.py -v
           python -m unittest discover -s personal-agent/tests -p test_haru_tick_backoff.py -v
           python -m unittest discover -s personal-agent/tests -p test_workflow_metrics.py -v
+          python -m unittest discover -s personal-agent/tests -p test_ai_team_dispatch.py -v
       - run: python ai_bus.py --status
       - name: Diagnose incomplete execution and select one safe recovery
         run: python recovery_engine.py
