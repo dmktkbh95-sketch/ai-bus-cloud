@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "personal-agent" / "server"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "personal-agent" / "server"))
 from haru_mac_development import run_continuously
 from autonomous_code_loop import run_forever
 from durable_task_queue import DurableQueue
