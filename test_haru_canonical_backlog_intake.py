@@ -1,4 +1,5 @@
 """Real canonical catalog + durable queue, with isolated operator-scope fixtures."""
+import io
 import json
 import shutil
 import sqlite3
@@ -14,7 +15,7 @@ from canonical_backlog_intake import canonical_tasks
 from development_approval_policy import CATALOGS, POLICY_NAME, atomic_json, refresh, task_digest
 from autonomous_code_loop import _approved_tasks
 from durable_task_queue import DurableQueue
-from haru_mac_development import review_tick, tick
+from haru_mac_development import main, review_tick, tick
 
 BACKLOG = ROOT / "personal-agent" / "backlog"
 
@@ -139,6 +140,24 @@ class CanonicalIntakeTests(unittest.TestCase):
         draft, approvals, report = refresh(self.state, self.policy)
         self.assertEqual(_approved_tasks(draft, approvals), [])
         self.assertEqual(report["changed_or_missing_scopes"], ["H300-001"])
+
+    def test_operator_cancellation_uses_existing_queue_without_scheduler(self):
+        queue = DurableQueue(self.state / "tasks.db")
+        queue.admit([{"id": "fixture", "state": "candidate", "paths": ["a.py"]}], {"fixture"})
+        argv = ["haru", "--state", str(self.state), "--cancel-task", "fixture"]
+        with patch.object(sys, "argv", argv), patch.object(sys, "stdout", new_callable=io.StringIO) as out:
+            with patch("haru_mac_development.prepare_scheduler", side_effect=AssertionError):
+                main()
+        self.assertEqual(json.loads(out.getvalue()), {"task_id": "fixture", "state": "cancelled"})
+        self.assertIsNone(queue.claim("worker", 100))
+
+    def test_operator_cancel_does_not_initialize_missing_database(self):
+        argv = ["haru", "--state", str(self.state), "--cancel-task", "fixture"]
+        with patch.object(sys, "argv", argv), patch.object(sys, "stderr", new_callable=io.StringIO):
+            with self.assertRaises(SystemExit) as error:
+                main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertFalse((self.state / "tasks.db").exists())
 
     def test_changed_host_definition_never_inherits_approval(self):
         self.write_policy(["UX-01-1", "H300-001"])
