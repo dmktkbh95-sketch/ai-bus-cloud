@@ -1,10 +1,12 @@
 """Real canonical catalog + durable queue, with isolated operator-scope fixtures."""
 import json
+import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "personal-agent" / "server"))
@@ -12,7 +14,7 @@ from canonical_backlog_intake import canonical_tasks
 from development_approval_policy import CATALOGS, POLICY_NAME, atomic_json, refresh, task_digest
 from autonomous_code_loop import _approved_tasks
 from durable_task_queue import DurableQueue
-from haru_mac_development import tick
+from haru_mac_development import review_tick, tick
 
 BACKLOG = ROOT / "personal-agent" / "backlog"
 
@@ -58,6 +60,69 @@ class CanonicalIntakeTests(unittest.TestCase):
         self.assertIsNone(q.task("UX-01-2"))
         self.assertIsNone(q.task("H300-006"))
         self.assertEqual(q.completed_ids(), set())
+
+    def test_admit_only_distinguishes_historical_counts_and_canonical_ids(self):
+        queue = DurableQueue(self.state / "tasks.db")
+        queue.admit([{"id": "legacy", "state": "candidate", "paths": ["legacy.py"]}],
+                    {"legacy"}, set())
+        with sqlite3.connect(queue.path) as db:
+            db.execute("INSERT INTO tasks(id, state) VALUES('UX-01-1', 'completed')")
+        self.write_policy(["H300-001", "H300-002"])
+        with patch("haru_mac_development.prepare_scheduler", side_effect=AssertionError):
+            first = tick(self.state, self.state, self.catalog, self.approvals,
+                         "haru/fixture", canonical_dir=BACKLOG, admit_only=True)
+            second = tick(self.state, self.state, self.catalog, self.approvals,
+                          "haru/fixture", canonical_dir=BACKLOG, admit_only=True)
+        self.assertEqual(first["admitted_ids"], ["H300-001"])
+        self.assertEqual(first["counts"], {"completed": 1, "ready": 2})
+        self.assertEqual(first["ready_canonical_ids"], ["H300-001"])
+        self.assertEqual(first["completed_canonical_ids"], ["UX-01-1"])
+        self.assertEqual(second["admitted_ids"], [])
+        self.assertEqual(second["counts"], first["counts"])
+
+    def test_corrupt_queue_cannot_produce_admission_evidence(self):
+        self.write_policy(["H300-001"])
+        (self.state / "tasks.db").write_bytes(b"invalid sqlite")
+        with self.assertRaises(sqlite3.DatabaseError):
+            tick(self.state, self.state, self.catalog, self.approvals,
+                 "haru/fixture", canonical_dir=BACKLOG, admit_only=True)
+
+    def test_catalog_rejects_non_object_and_invalid_packages(self):
+        for filename in ("HARU_USER_WORKFLOWS.json", "HARU_BACKLOG_300.json",
+                         "HARU_FUNCTIONAL_PACKAGES_78.json"):
+            shutil.copyfile(BACKLOG / filename, self.state / filename)
+        path = self.state / "HARU_FUNCTIONAL_PACKAGES_78.json"
+        original = json.loads(path.read_bytes())
+        for invalid in ([], {**original, "packages": [None, *original["packages"][1:]]}):
+            with self.subTest(invalid_type=type(invalid)), self.assertRaises(ValueError):
+                atomic_json(path, invalid)
+                canonical_tasks(self.state)
+
+    def test_malformed_policy_scope_never_writes_manifest(self):
+        self.write_policy(["H300-001"])
+        value = json.loads(self.policy.read_bytes())
+        value["scopes"]["H300-001"]["paths"] = "fixture.py"
+        atomic_json(self.policy, value)
+        with self.assertRaisesRegex(ValueError, "unsafe_development_scope"):
+            refresh(self.state, self.policy, canonical_dir=BACKLOG)
+        self.assertFalse(self.approvals.exists())
+
+    def test_invalid_receipt_identity_never_reaches_model_or_integration(self):
+        scheduler = Mock(review_model="reviewer", author_models=("author", "reviewer"))
+        for fields in ({"model": "bad"}, {"model": {"model": " Reviewer "}},
+                       {"model": {"model": "author"}, "author": "reviewer"}):
+            with self.subTest(fields=fields):
+                queue = Mock()
+                queue.pending_review.return_value = ("H300-001", {
+                    "publication": "local_only", "commit_sha": "a" * 40,
+                    "branch": "haru/dev-h300-001-1", "lease_token": 1,
+                    "tests": [{"exit_code": 0, "tests_run": 1}], **fields,
+                })
+                with patch("haru_mac_development.command") as command:
+                    review_tick(queue, scheduler, self.state, "haru/fixture")
+                command.assert_not_called()
+                queue.review_local.assert_not_called()
+        scheduler.review.assert_not_called()
 
     def test_changed_host_definition_never_inherits_approval(self):
         self.write_policy(["UX-01-1", "H300-001"])
