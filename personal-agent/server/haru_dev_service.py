@@ -275,7 +275,8 @@ class DevelopmentService:
         match = PR_URL.fullmatch(receipt.get("pr_url", ""))
         if not match or not COMMIT_SHA.fullmatch(sha):
             raise ValueError("review_artifact_invalid")
-        if receipt.get("model", {}).get("model") not in self.scheduler.author_models:
+        model = receipt.get("model")
+        if not isinstance(model, dict) or model.get("model") not in self.scheduler.author_models:
             raise ValueError("review_author_model_not_confirmed")
         number = match.group(1)
 
