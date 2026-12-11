@@ -174,23 +174,37 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
 
     def test_admission_waits_for_independent_review_of_every_dependency(self):
         prereq = {"id": "p", "state": "candidate", "paths": ["p.py"]}
+        second = {"id": "q", "state": "candidate", "paths": ["q.py"]}
         next_task = {"id": "n", "state": "candidate", "paths": ["n.py"],
-                     "depends_on": ["p", "legacy"]}
-        self.q.admit([prereq], {"p"})
+                     "depends_on": ["p", "q"]}
+        self.q.admit([prereq, second], {"p", "q"})
         self.assertEqual(self.q.claim("w", 100, approved_tasks=[prereq]), ("p", 1))
-        receipt = {"publication": "local_only", "commit_sha": "a" * 40,
-                   "model": {"model": "author"}}
+        receipt = {"task_id": "p", "lease_token": 1, "publication": "local_only",
+                   "commit_sha": "a" * 40, "model": {"model": "author"}}
         self.assertTrue(self.q.finish("p", "w", 1, 101, receipt))
-        with sqlite3.connect(self.path) as db:
-            db.execute("INSERT INTO tasks(id,state) VALUES('legacy','completed')")
         self.assertEqual(self.q.admit([next_task], {"n"}), [])
         self.assertTrue(self.q.review_local("p", True, "checked", commit_sha="a" * 40,
                                            reviewer="reviewer"))
         self.assertEqual(self.q.admit([next_task], {"n"}), [])
-        with sqlite3.connect(self.path) as db:
-            db.execute("INSERT INTO development_completions VALUES('legacy',102)")
+        self.assertEqual(self.q.claim("w", 102, approved_tasks=[second]), ("q", 1))
+        second_receipt = dict(receipt, task_id="q", commit_sha="b" * 40)
+        self.assertTrue(self.q.finish("q", "w", 1, 103, second_receipt))
+        self.assertEqual(self.q.admit([next_task], {"n"}), [])
+        self.assertTrue(self.q.review_local("q", True, "checked", commit_sha="b" * 40,
+                                           reviewer="reviewer"))
         self.assertEqual(self.q.admit([next_task], {"n"}), ["n"])
-        self.assertEqual(self.q.claim("w", 103, approved_tasks=[next_task]), ("n", 1))
+        self.assertEqual(self.q.claim("w", 104, approved_tasks=[next_task]), ("n", 1))
+
+    def test_legacy_completion_marker_cannot_release_dependency(self):
+        next_task = {"id": "n", "state": "candidate", "paths": ["n.py"],
+                     "depends_on": ["legacy"]}
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO tasks(id,state) VALUES('legacy','completed')")
+            db.execute("INSERT INTO development_completions VALUES('legacy',102)")
+        self.assertEqual(self.q.completed_ids(), {"legacy"})
+        self.assertEqual(self.q.admit([next_task], {"n"}), [])
+        self.assertEqual(self.q.admit([next_task], {"n"}, {"legacy"}), ["n"])
+        self.assertIsNone(self.q.claim("w", 103, approved_tasks=[next_task]))
 
     def test_approved_claim_rechecks_review_evidence_for_already_ready_task(self):
         dependent = {"id": "n", "state": "candidate", "paths": ["shared.py"],
@@ -397,9 +411,14 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
                  "depends_on": ["prereq"]}
         fresh = {"id": "fresh", "state": "candidate", "paths": ["fresh.py"]}
         self.q.admit([stale], {"stale"}, {"prereq"})
-        with sqlite3.connect(self.path) as db:
-            db.execute("INSERT INTO tasks(id,state) VALUES('prereq','completed')")
-            db.execute("INSERT INTO development_completions VALUES('prereq',100)")
+        prereq = {"id": "prereq", "state": "candidate", "paths": ["prereq.py"]}
+        self.assertEqual(self.q.admit([prereq], {"prereq"}), ["prereq"])
+        self.assertEqual(self.q.claim("author", 90, approved_tasks=[prereq]), ("prereq", 1))
+        receipt = {"task_id": "prereq", "lease_token": 1, "publication": "local_only",
+                   "commit_sha": "a" * 40, "model": {"model": "author"}}
+        self.assertTrue(self.q.finish("prereq", "author", 1, 91, receipt))
+        self.assertTrue(self.q.review_local("prereq", True, "checked",
+                                           commit_sha=receipt["commit_sha"], reviewer="reviewer"))
         self.assertEqual(self.q.admit([stale, fresh], {"stale", "fresh"}, limit=1,
                                       count_only_approved=True), [])
         self.assertEqual(self.q.claim("worker", 101, approved_tasks=[stale, fresh]), ("stale", 1))
