@@ -6,12 +6,15 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import time
+import stat
 from zoneinfo import ZoneInfo
 
 KST = ZoneInfo("Asia/Seoul")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 MAX_STATE_BYTES = 65536
 MAX_PROVIDERS = 128
+LOCK_WAIT_SECONDS = 0.25
 
 
 def _unique_keys(pairs):
@@ -22,7 +25,11 @@ def _unique_keys(pairs):
 
 
 def _read(path, day):
-    with path.open("rb") as handle:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_STATE_BYTES:
+            raise ValueError("invalid_quota_state_file")
         raw = handle.read(MAX_STATE_BYTES + 1)
     if len(raw) > MAX_STATE_BYTES:
         raise ValueError("quota_state_too_large")
@@ -60,6 +67,19 @@ def _save(path, day, counts):
             temp.unlink(missing_ok=True)
 
 
+def _lock_with_timeout(fd):
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(0.01, remaining))
+
+
 def reserve(path, provider, limit, *, now=None):
     """Return True only after a valid existing quota is charged and durably saved.
 
@@ -73,13 +93,15 @@ def reserve(path, provider, limit, *, now=None):
     if now is not None and (not isinstance(now, datetime) or now.utcoffset() is None):
         return False
     path = Path(path)
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         return False
     lock = path.with_name(path.name + ".lock")
     try:
-        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         with os.fdopen(fd, "wb") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return False
+            _lock_with_timeout(handle.fileno())
             current = now if now is not None else datetime.now(KST)
             day = current.astimezone(KST).date()
             counts = _read(path, day)
