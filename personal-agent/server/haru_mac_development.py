@@ -330,6 +330,37 @@ def author_slots():
         return 1
 
 
+def author_lane(author_tick, slot, *, review_active, can_refill, limit=3):
+    """Keep an existing author slot productive during a bounded review batch.
+
+    All work uses the original approved-task runner and durable claim fences.
+    Stop on idle, unknown effects, a finished reviewer, or resource pressure.
+    The first author attempt is unchanged; only subsequent attempts refill.
+    """
+    if type(limit) is not int or not 1 <= limit <= 3:
+        raise ValueError("invalid_author_refill_limit")
+    results = []
+    for index in range(limit):
+        if index and (not review_active() or not can_refill()):
+            break
+        row = author_tick(slot)
+        if not isinstance(row, dict):
+            raise ValueError("invalid_author_result")
+        results.append(row)
+        if row.get("state") != "awaiting_review" and not known_task_outcome(row):
+            break
+    return results
+
+
+def review_backlog_has_room(queue, *, soft_limit=6):
+    """Advisory backpressure; the transaction in claim remains authoritative."""
+    with closing(sqlite3.connect(queue.path, timeout=5)) as db:
+        count = db.execute(
+            "SELECT COUNT(*) FROM tasks WHERE state IN ('awaiting_review', 'review_required')"
+        ).fetchone()[0]
+    return count < soft_limit
+
+
 def _queue_counts(db):
     return dict(db.execute("SELECT state, COUNT(*) FROM tasks GROUP BY state"))
 
@@ -403,10 +434,19 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
     else:
         with ThreadPoolExecutor(max_workers=slots + 1) as pool:
             reviewer = pool.submit(drain_reviews, queue, scheduler, repo, base) if policy.is_file() else None
-            results = list(pool.map(author_tick, range(1, slots + 1)))
+            def lane(slot):
+                return author_lane(
+                    author_tick, slot,
+                    review_active=lambda: reviewer is not None and not reviewer.done(),
+                    can_refill=lambda: review_backlog_has_room(queue) and author_slots() >= slots,
+                )
+            lanes = list(pool.map(lane, range(1, slots + 1)))
+            results = [row for lane_results in lanes for row in lane_results]
             if reviewer is not None:
                 reviews, review_metrics = reviewer.result()
-            result = {"state": "parallel_tick", "authors": results}
+            result = {"state": "parallel_tick", "authors": results,
+                      "author_attempts": len(results),
+                      "author_refill_attempts": len(results) - slots}
     if policy.is_file():
         # Preserve the original single-review field for existing consumers.
         result.update(review=reviews[-1] if reviews else None,
