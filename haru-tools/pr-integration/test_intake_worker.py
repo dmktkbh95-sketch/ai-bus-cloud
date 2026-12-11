@@ -34,6 +34,8 @@ class WorkerTests(unittest.TestCase):
             queue = DurableQueue(db)
             tid, receipt = queue.pending_review()
             self.assertEqual(tid, "zip:" + receipt["archive_sha256"])
+            self.assertEqual(receipt["task_id"], tid)
+            self.assertEqual(receipt["lease_token"], 1)
             self.assertEqual(receipt["report"]["features"][0]["linked_tests"], ["tests/test_a.py"])
             self.assertEqual(cycle(queue, path, "restarted")["status"], "idle")
 
