@@ -79,6 +79,7 @@ import sqlite3
 import sys
 import time
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -399,7 +400,7 @@ def migrate(con):
 def init_db():
     """schema.sql을 그대로 실행하고 빠진 컬럼을 메운다(이미 있는 DB도 안전)."""
     schema = SCHEMA_PATH.read_text(encoding='utf-8')
-    with connect() as con:
+    with closing(connect()) as con, con:
         con.executescript(schema)
         migrate(con)
     return DB_PATH
@@ -408,7 +409,7 @@ def init_db():
 def save_exchange(conversation_id, user_text, reply, provider, model, persona_id='default', owner=None):
     now = datetime.now(timezone.utc).isoformat(timespec='seconds')
     title = user_text.strip().replace('\n', ' ')[:40] or '새 대화'
-    with connect() as con:
+    with closing(connect()) as con, con:
         con.execute(
             'INSERT INTO conversations (id, persona_id, title, owner, created_at, updated_at) '
             'VALUES (?, ?, ?, ?, ?, ?) '
@@ -431,28 +432,28 @@ def save_exchange(conversation_id, user_text, reply, provider, model, persona_id
 def save_memories(items):
     if not items:
         return []
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.add_many(con, items)
 
 
 def list_memories(limit=50, only_approved=False):
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.list_recent(con, limit, only_approved=only_approved)
 
 
 def add_memory(body, source='user', consent=1):
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.add(con, body, source=source, consent=consent)
 
 
 def delete_memory(memory_id):
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.delete(con, memory_id)
 
 
 def conversation_messages(conversation_id, limit=200):
     limit = max(1, min(int(limit), 500))
-    with connect() as con:
+    with closing(connect()) as con, con:
         conversation = con.execute(
             'SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?',
             (conversation_id,),
@@ -466,7 +467,7 @@ def conversation_messages(conversation_id, limit=200):
 
 
 def db_summary():
-    with connect() as con:
+    with closing(connect()) as con, con:
         messages = con.execute('SELECT COUNT(*) FROM messages').fetchone()[0]
         memories = con.execute('SELECT COUNT(*) FROM memories').fetchone()[0]
         jobs_count = con.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
@@ -1214,7 +1215,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_persona_get(self):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 row = con.execute(
                     'SELECT id, version, policy, body, theme, updated_at FROM persona '
                     'ORDER BY created_at LIMIT 1'
@@ -1278,7 +1279,7 @@ class Handler(BaseHTTPRequestHandler):
             body = body.strip()[:800]
         now = datetime.now(timezone.utc).isoformat(timespec='seconds')
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 row = con.execute(
                     'SELECT id, version, body, theme FROM persona ORDER BY created_at LIMIT 1'
                 ).fetchone()
@@ -1428,7 +1429,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, 'limit은 숫자여야 해요.')
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 items = jobs.list_jobs(con, state=state, limit=limit, conversation_id=conversation_id)
         except jobs.JobError as err:
             self._error(err.status, str(err))
@@ -1440,7 +1441,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_job_get(self, job_id):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.get(con, job_id)
         except jobs.JobError as err:
             self._error(err.status, str(err))
@@ -1460,7 +1461,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._error(400, '%s는 문자열이어야 해요.' % field)
                 return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job, created = jobs.create(
                     con,
                     title=payload.get('title'),
@@ -1495,7 +1496,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         error_text = payload.get('error') if isinstance(payload.get('error'), str) else None
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.set_state(con, job_id, state.strip(), error=error_text)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1523,7 +1524,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, 'expectedActionHash는 문자열이어야 해요.')
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job, token, current = jobs.approve(con, job_id, expected, request_started_at=arrived)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1560,7 +1561,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         expected = payload.get('expectedActionHash')
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.run(con, job_id, token, expected_hash=expected)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code, extra=err.extra)
@@ -1590,7 +1591,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(*problem)
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.cancel(con, job_id)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1613,7 +1614,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             limit = 200
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 # 소유권(v0.3.0): 남의 방의 이력을 읽어 가지 않는다.
                 if not conversation_owner_matches(con, conversation_id):
                     self._error(400, '이 대화방 id는 다른 사용자의 것입니다: %s' % conversation_id,
@@ -1641,7 +1642,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             limit = 50
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 items = list_conversations(con, limit)
         except sqlite3.Error as err:
             self._db_error(err, '대화 목록 조회')
@@ -1651,7 +1652,7 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_conversation_delete(self, conversation_id):
         """대화방과 그 메시지를 지운다. 남의 방은 400(소유권 규칙 그대로), 없는 방은 404."""
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 removed = delete_conversation(con, conversation_id)
         except ConversationOwnerError as err:
             self._error(400, str(err), code='conversation_owner_mismatch')
@@ -1674,7 +1675,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         text = text[:200]
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 items = search_messages(con, text)
         except sqlite3.Error as err:
             self._db_error(err, '대화 검색')
@@ -1716,7 +1717,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._error(415, '첨부는 application/json 또는 multipart/form-data로 보내 주세요.',
                             code='unsupported_media_type')
                 return
-            with connect() as con:
+            with closing(connect()) as con, con:
                 meta = attachments.save(con, filename, data, mime=mime, owner=conversation_owner())
         except attachments.AttachmentError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1728,7 +1729,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_attachment_get(self, attachment_id):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 meta = attachments.get(con, attachment_id, owner=conversation_owner(), with_text=True)
         except attachments.AttachmentError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1740,7 +1741,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_attachment_delete(self, attachment_id):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 meta = attachments.delete(con, attachment_id, owner=conversation_owner())
         except attachments.AttachmentError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1760,7 +1761,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, '지금은 format=json만 지원해요.', code='unsupported_format')
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 data = backup.build(con, conversation_owner(), version=VERSION)
         except sqlite3.Error as err:
             self._db_error(err, '내보내기')
@@ -1848,7 +1849,7 @@ class Handler(BaseHTTPRequestHandler):
         attachment_info = {'count': 0, 'chars': 0, 'truncated': False, 'items': []}
         owner = conversation_owner()
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 try:
                     owner, _claim = claim_conversation(con, conversation_id, owner)
                 except ConversationOwnerError as err:
@@ -1901,7 +1902,7 @@ class Handler(BaseHTTPRequestHandler):
         parsed = tools.parse(result['reply'])
         if parsed['calls']:
             try:
-                with connect() as con:
+                with closing(connect()) as con, con:
                     for call in parsed['calls']:
                         if call['name'] in tools.MUTATING_TOOLS:
                             # 실행하지 않는다 — 승인 경로의 작업 하나를 만들 뿐이다.
@@ -2030,7 +2031,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 # 대화방 id를 소유자와 묶는다(v0.3.0) — 남의 방 id를 이어받지 않는다.
                 try:
                     owner, _claim = claim_conversation(con, conversation_id)
