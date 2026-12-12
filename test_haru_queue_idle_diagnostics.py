@@ -181,6 +181,21 @@ class QueueDiagnosticsTests(unittest.TestCase):
                 self.assertEqual(result["parallel_wave_ids"], ["B"])
                 self.assertFalse(result["dispatch_authorized"])
 
+    def test_invalid_scope_does_not_inflate_ready_count_or_order(self):
+        tasks = self.configure(["H300-041", "UX-06-1", "UX-06-2"])
+        self.q.admit(tasks, {t["id"] for t in tasks}, set())
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE tasks SET paths=? WHERE id='H300-041'", ("{",))
+            db.execute("UPDATE tasks SET paths=? WHERE id='UX-06-2'",
+                       (json.dumps(["personal-agent/server/other.py"]),))
+        before = self.db.read_bytes()
+        result = self.inspect(slots=3)
+        self.assertEqual(result["eligible_ready_ids"], ["UX-06-1"])
+        self.assertEqual(result["parallel_wave_ids"], ["UX-06-1"])
+        self.assertEqual(result["ready_block_reasons"], {"invalid_path_scope": 2})
+        self.assertFalse(result["generic_precedes_user_workflow"])
+        self.assertEqual(self.db.read_bytes(), before)
+
     def test_corrupt_reserved_scope_blocks_other_work(self):
         tasks = self.configure(["A", "B"])
         self.q.admit(tasks, {"A", "B"}, set())

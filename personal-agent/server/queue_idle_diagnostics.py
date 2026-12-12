@@ -87,9 +87,12 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
     empty_reservation = any(not p for p in reserved_paths)
     reasons = Counter()
     eligible = []
+    scopes = {}
+
     def priority(row):
         since = row[10] if row[10] is not None else now
         return min(MAX_PRIORITY, row[9] + int(max(0, now - since) / PRIORITY_AGING_SECONDS))
+
     for row in sorted(rows, key=priority, reverse=True):
         tid, state, payload, _, _, retry_after, *_ = row
         if state != "ready":
@@ -104,26 +107,26 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
             reasons["reconciliation_required"] += 1
         elif len(active) >= slots:
             reasons["author_capacity"] += 1
-        elif reserved_paths and (empty_reservation or not paths(row) or _paths_conflict(occupied, paths(row))):
-            reasons["path_reserved"] += 1
         else:
+            raw_paths = stored_scope(row)
+            expected = validated_scope(approved_paths.get(tid))
+            if raw_paths is None or raw_paths != expected:
+                reasons["invalid_path_scope"] += 1
+                continue
+            scope = {_path_key(p) for p in raw_paths}
+            if reserved_paths and (empty_reservation or _paths_conflict(occupied, scope)):
+                reasons["path_reserved"] += 1
+                continue
+            scopes[tid] = scope
             eligible.append(tid)
     # Report the same bounded aging order as claim; ties preserve rowid.
     generic_precedes_ux = bool(eligible and eligible[0].startswith("H300-")
                                and any(t.startswith("UX-") for t in eligible[1:]))
-    # A path-safe wave is narrower than the individual eligibility list.
-    # Re-check stored scope against the approved manifest; stale snapshots
-    # still require the existing transactional claim before any execution.
-    scopes = {}
-    for row in rows:
-        if row[0] not in eligible:
-            continue
-        raw_paths = stored_scope(row)
-        expected = validated_scope(approved_paths.get(row[0]))
-        if raw_paths is not None and raw_paths == expected:
-            scopes[row[0]] = {_path_key(p) for p in raw_paths}
     capacity = max(0, slots - len(active))
     wave, wave_blocked = _parallel_plan(eligible, scopes, occupied, capacity=capacity)
+    # Preserve the existing parallel diagnostic used by downstream summaries.
+    if reasons["invalid_path_scope"]:
+        wave_blocked["invalid_path_scope"] = reasons["invalid_path_scope"]
     return {
         "eligible_ready_ids": eligible,
         "parallel_wave_ids": wave,
