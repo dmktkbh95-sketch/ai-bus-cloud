@@ -25,6 +25,16 @@ class MacAdaptiveBudgetTests(unittest.TestCase):
         self.assertGreaterEqual(args.kwargs["options"]["num_ctx"],8192)
         self.assertIn("Preserve policy.",args.args[1][-1]["content"])
 
+    def test_compact_edit_instructions_survive_mac_rewrite(self):
+        messages = self.messages("x = 1\n")
+        context = json.loads(messages[-1]["content"])
+        context["edit_format"] = "search_replace"
+        messages[-1]["content"] = json.dumps(context)
+        messages[0]["content"] = "Return exact search/replace blocks"
+        with patch("haru_mac_development.ollama_request", return_value="{}") as transport:
+            mac_ollama_request("local", messages, {"type": "object"}, 4096, 240)
+        self.assertEqual(transport.call_args.args[1], messages)
+
     def test_larger_source_selects_larger_context(self):
         short=_mac_request_budget(self.messages("x"),{},1024,code_generation=True)
         longer=_mac_request_budget(self.messages("x"*5000),{},1024,code_generation=True)

@@ -170,7 +170,7 @@ def mac_ollama_request(model, messages, schema, max_tokens, timeout, *, runtime=
     if paths is not None:
         task = context.get("task", {})
         brief = task.get("text", "").partition("\nImplementation constraints: ")[2]
-        if brief:
+        if brief and context.get("edit_format") != "search_replace":
             source = {path: value for path, value in paths.items() if value is not None}
             previous = task.get("prior_test_failure", "")
             messages = [
