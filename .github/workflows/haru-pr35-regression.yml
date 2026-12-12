@@ -20,6 +20,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Check staging queue and archive first
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/haru/staging') ||
+          (github.event_name == 'pull_request' && github.base_ref == 'haru/staging')
+        env:
+          HARU_ALLOW_EXTERNAL: "0"
+          PYTHONPATH: personal-agent/server
+        run: |
+          set -euo pipefail
+          python -B -m unittest discover -s haru-tools/pr-integration -p test_archive_preflight.py -q
+          python -B -m unittest discover -s haru-tools/pr-integration -p test_intake_worker.py -q
+          python -B -m unittest discover -s personal-agent/tests -p test_durable_task_queue.py -q
       - name: Execute explicit regression modules
         working-directory: personal-agent/server
         run: python -m unittest -v test_pr35_regression test_pr35_http_approval
