@@ -1,0 +1,7 @@
+# Optional candidate dependencies; install only after host sandbox and dependency review.
+playwright==1.57.0
+aider-chat==0.86.2
+
+# Public reader candidates; review and hash lock before install.
+urllib3==2.8.0
+trafilatura==2.4.0

@@ -79,11 +79,13 @@ import sqlite3
 import sys
 import time
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlparse
 
+import action_preview
 import context
 import jobs
 import memory
@@ -94,6 +96,9 @@ import attachments
 import backup
 import pwa
 import tools
+import web_search
+import oss_public_reader
+import oss_web_research
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT.parent / 'app'
@@ -399,7 +404,7 @@ def migrate(con):
 def init_db():
     """schema.sql을 그대로 실행하고 빠진 컬럼을 메운다(이미 있는 DB도 안전)."""
     schema = SCHEMA_PATH.read_text(encoding='utf-8')
-    with connect() as con:
+    with closing(connect()) as con, con:
         con.executescript(schema)
         migrate(con)
     return DB_PATH
@@ -408,7 +413,7 @@ def init_db():
 def save_exchange(conversation_id, user_text, reply, provider, model, persona_id='default', owner=None):
     now = datetime.now(timezone.utc).isoformat(timespec='seconds')
     title = user_text.strip().replace('\n', ' ')[:40] or '새 대화'
-    with connect() as con:
+    with closing(connect()) as con, con:
         con.execute(
             'INSERT INTO conversations (id, persona_id, title, owner, created_at, updated_at) '
             'VALUES (?, ?, ?, ?, ?, ?) '
@@ -431,28 +436,28 @@ def save_exchange(conversation_id, user_text, reply, provider, model, persona_id
 def save_memories(items):
     if not items:
         return []
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.add_many(con, items)
 
 
 def list_memories(limit=50, only_approved=False):
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.list_recent(con, limit, only_approved=only_approved)
 
 
 def add_memory(body, source='user', consent=1):
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.add(con, body, source=source, consent=consent)
 
 
 def delete_memory(memory_id):
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.delete(con, memory_id)
 
 
 def conversation_messages(conversation_id, limit=200):
     limit = max(1, min(int(limit), 500))
-    with connect() as con:
+    with closing(connect()) as con, con:
         conversation = con.execute(
             'SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?',
             (conversation_id,),
@@ -466,7 +471,7 @@ def conversation_messages(conversation_id, limit=200):
 
 
 def db_summary():
-    with connect() as con:
+    with closing(connect()) as con, con:
         messages = con.execute('SELECT COUNT(*) FROM messages').fetchone()[0]
         memories = con.execute('SELECT COUNT(*) FROM memories').fetchone()[0]
         jobs_count = con.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
@@ -1214,7 +1219,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_persona_get(self):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 row = con.execute(
                     'SELECT id, version, policy, body, theme, updated_at FROM persona '
                     'ORDER BY created_at LIMIT 1'
@@ -1278,7 +1283,7 @@ class Handler(BaseHTTPRequestHandler):
             body = body.strip()[:800]
         now = datetime.now(timezone.utc).isoformat(timespec='seconds')
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 row = con.execute(
                     'SELECT id, version, body, theme FROM persona ORDER BY created_at LIMIT 1'
                 ).fetchone()
@@ -1366,6 +1371,9 @@ class Handler(BaseHTTPRequestHandler):
             'runtimeInventory': self._runtime_inventory(worker_info),
             # 도구 스펙(v0.4.3): 로컬 모델이 부를 수 있는 것과, 그중 스텁인 것을 이름으로 보여 준다.
             'tools': tools.health_list(),
+            'webSearch': web_search.status(),
+            'publicReader': oss_public_reader.status(),
+            'webResearch': {'explicitUserQueryOnly': True, 'maxPages': 1, 'liveVerified': False},
             'db': db,
         })
 
@@ -1428,7 +1436,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, 'limit은 숫자여야 해요.')
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 items = jobs.list_jobs(con, state=state, limit=limit, conversation_id=conversation_id)
         except jobs.JobError as err:
             self._error(err.status, str(err))
@@ -1440,7 +1448,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_job_get(self, job_id):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.get(con, job_id)
         except jobs.JobError as err:
             self._error(err.status, str(err))
@@ -1460,7 +1468,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._error(400, '%s는 문자열이어야 해요.' % field)
                 return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job, created = jobs.create(
                     con,
                     title=payload.get('title'),
@@ -1495,7 +1503,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         error_text = payload.get('error') if isinstance(payload.get('error'), str) else None
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.set_state(con, job_id, state.strip(), error=error_text)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1523,7 +1531,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, 'expectedActionHash는 문자열이어야 해요.')
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job, token, current = jobs.approve(con, job_id, expected, request_started_at=arrived)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1560,7 +1568,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         expected = payload.get('expectedActionHash')
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.run(con, job_id, token, expected_hash=expected)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code, extra=err.extra)
@@ -1590,7 +1598,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(*problem)
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.cancel(con, job_id)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1613,7 +1621,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             limit = 200
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 # 소유권(v0.3.0): 남의 방의 이력을 읽어 가지 않는다.
                 if not conversation_owner_matches(con, conversation_id):
                     self._error(400, '이 대화방 id는 다른 사용자의 것입니다: %s' % conversation_id,
@@ -1641,7 +1649,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             limit = 50
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 items = list_conversations(con, limit)
         except sqlite3.Error as err:
             self._db_error(err, '대화 목록 조회')
@@ -1651,7 +1659,7 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_conversation_delete(self, conversation_id):
         """대화방과 그 메시지를 지운다. 남의 방은 400(소유권 규칙 그대로), 없는 방은 404."""
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 removed = delete_conversation(con, conversation_id)
         except ConversationOwnerError as err:
             self._error(400, str(err), code='conversation_owner_mismatch')
@@ -1674,7 +1682,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         text = text[:200]
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 items = search_messages(con, text)
         except sqlite3.Error as err:
             self._db_error(err, '대화 검색')
@@ -1716,7 +1724,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._error(415, '첨부는 application/json 또는 multipart/form-data로 보내 주세요.',
                             code='unsupported_media_type')
                 return
-            with connect() as con:
+            with closing(connect()) as con, con:
                 meta = attachments.save(con, filename, data, mime=mime, owner=conversation_owner())
         except attachments.AttachmentError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1728,7 +1736,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_attachment_get(self, attachment_id):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 meta = attachments.get(con, attachment_id, owner=conversation_owner(), with_text=True)
         except attachments.AttachmentError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1740,7 +1748,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_attachment_delete(self, attachment_id):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 meta = attachments.delete(con, attachment_id, owner=conversation_owner())
         except attachments.AttachmentError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1760,7 +1768,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, '지금은 format=json만 지원해요.', code='unsupported_format')
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 data = backup.build(con, conversation_owner(), version=VERSION)
         except sqlite3.Error as err:
             self._db_error(err, '내보내기')
@@ -1806,6 +1814,81 @@ class Handler(BaseHTTPRequestHandler):
             'duplicated': not created,
         }, None
 
+    def _handle_web_research(self, query, message, conversation_id, id_generated):
+        owner = conversation_owner()
+        try:
+            with closing(connect()) as con, con:
+                owner, _ = claim_conversation(con, conversation_id, owner)
+                continued = v1_conversation_has_messages(con, conversation_id)
+            outcome = oss_web_research.run(query)
+            reply = oss_web_research.format_reply(outcome)
+            save_exchange(conversation_id, message, reply, 'web-research', 'search-reader', owner=owner)
+        except ConversationOwnerError as err:
+            self._error(400, str(err), code='conversation_owner_mismatch')
+            return
+        except web_search.SearchError as err:
+            self._error(err.status, str(err), code=err.code)
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '웹 조사 기록 저장')
+            return
+        self._json(200, {'ok': True, 'conversationId': conversation_id,
+                         'conversationIdGenerated': id_generated,
+                         'context_continued': continued, 'reply': reply,
+                         'provider': 'web-research', 'model': 'search-reader',
+                         'memoryUsed': 0, 'toolCalls': [], 'toolErrors': [],
+                         'toolResults': [{'name': 'web_research', **outcome}]})
+
+    def _handle_public_reader(self, url, message, conversation_id, id_generated):
+        owner = conversation_owner()
+        try:
+            with closing(connect()) as con, con:
+                owner, _ = claim_conversation(con, conversation_id, owner)
+                continued = v1_conversation_has_messages(con, conversation_id)
+            outcome = oss_public_reader.read(url)
+            reply = oss_public_reader.format_reply(outcome)
+            save_exchange(conversation_id, message, reply, 'web-reader', 'oss-reader', owner=owner)
+        except ConversationOwnerError as err:
+            self._error(400, str(err), code='conversation_owner_mismatch')
+            return
+        except oss_public_reader.ReaderError as err:
+            self._error(err.status, '웹페이지 조회가 완료되지 않았어요.', code=err.code)
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '웹페이지 조회 기록 저장')
+            return
+        self._json(200, {'ok': True, 'conversationId': conversation_id,
+                         'conversationIdGenerated': id_generated,
+                         'context_continued': continued, 'reply': reply,
+                         'provider': 'web-reader', 'model': 'oss-reader',
+                         'memoryUsed': 0, 'toolCalls': [], 'toolErrors': [],
+                         'toolResults': [{'name': 'public_reader', **outcome}]})
+
+    def _handle_explicit_search(self, query, message, conversation_id, id_generated):
+        owner = conversation_owner()
+        try:
+            with closing(connect()) as con, con:
+                owner, _ = claim_conversation(con, conversation_id, owner)
+                continued = v1_conversation_has_messages(con, conversation_id)
+            outcome = web_search.search(query)
+            reply = web_search.format_reply(outcome)
+            save_exchange(conversation_id, message, reply, 'searxng', 'search-results', owner=owner)
+        except ConversationOwnerError as err:
+            self._error(400, str(err), code='conversation_owner_mismatch')
+            return
+        except web_search.SearchError as err:
+            self._error(err.status, str(err), code=err.code)
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '검색 결과 저장')
+            return
+        self._json(200, {'ok': True, 'conversationId': conversation_id,
+                         'conversationIdGenerated': id_generated,
+                         'context_continued': continued, 'reply': reply,
+                         'provider': 'searxng', 'model': 'search-results',
+                         'memoryUsed': 0, 'toolCalls': [], 'toolErrors': [],
+                         'toolResults': [{'name': 'web_search', **outcome}]})
+
     def _handle_chat(self):
         payload, problem = self._read_json()
         if problem:
@@ -1842,13 +1925,30 @@ class Handler(BaseHTTPRequestHandler):
             # 이상한 문자(공백·경로·제어문자)가 섞인 id는 받지 않고 새로 만든다.
             conversation_id = wanted if CONVERSATION_ID_OK.match(wanted) else 'conv_' + uuid.uuid4().hex[:16]
 
+        research_query = oss_web_research.explicit_query(message)
+        if research_query is not None:
+            self._handle_web_research(research_query, message, conversation_id, id_generated)
+            return
+
+        # Public reading uses an explicit user URL only, not model-generated actions.
+        read_url = oss_public_reader.explicit_url(message)
+        if read_url is not None:
+            self._handle_public_reader(read_url, message, conversation_id, id_generated)
+            return
+
+        # Explicit user search is separate from model calls and memory context.
+        query = web_search.explicit_query(message)
+        if query is not None:
+            self._handle_explicit_search(query, message, conversation_id, id_generated)
+            return
+
         # context 조립은 build_context 한 곳에서만: persona + 최근 대화 + 승인된 기억 + 첨부 글자.
         # 대화방 id는 소유자와 묶는다(v0.3.0) — 남의 방 id를 이어받지 않는다.
         context_continued = False
         attachment_info = {'count': 0, 'chars': 0, 'truncated': False, 'items': []}
         owner = conversation_owner()
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 try:
                     owner, _claim = claim_conversation(con, conversation_id, owner)
                 except ConversationOwnerError as err:
@@ -1885,8 +1985,18 @@ class Handler(BaseHTTPRequestHandler):
             self._error(500, '서버 내부 오류가 났어요.')
             return
 
+        reply = result['reply']
+        parsed = tools.parse(reply)
+        preview = None
+        if not parsed['calls'] and action_preview.is_candidate(reply):
+            try:
+                with closing(connect()) as con, con:
+                    preview = action_preview.preview_model_reply(reply, message, con)
+            except sqlite3.Error:
+                preview = action_preview.evidence_unavailable()
+
         try:
-            save_exchange(conversation_id, message, result['reply'], result['provider'],
+            save_exchange(conversation_id, message, reply, result['provider'],
                           result['model'], built['persona']['id'], owner=owner)
             save_memories(memory.normalize_many(payload.get('memory')))
         except sqlite3.Error as err:
@@ -1898,10 +2008,9 @@ class Handler(BaseHTTPRequestHandler):
         tool_calls = []
         tool_results = []
         tool_errors = []
-        parsed = tools.parse(result['reply'])
         if parsed['calls']:
             try:
-                with connect() as con:
+                with closing(connect()) as con, con:
                     for call in parsed['calls']:
                         if call['name'] in tools.MUTATING_TOOLS:
                             # 실행하지 않는다 — 승인 경로의 작업 하나를 만들 뿐이다.
@@ -1922,7 +2031,7 @@ class Handler(BaseHTTPRequestHandler):
                 sys.stderr.write('DB 오류(도구 호출): %s\n' % err)
                 tool_errors.append({'name': 'job', 'code': 'db_error'})
 
-        self._json(200, {
+        response = {
             'ok': True,
             'conversationId': conversation_id,
             'conversationIdGenerated': id_generated,
@@ -1930,7 +2039,7 @@ class Handler(BaseHTTPRequestHandler):
             'conversationSource': 'server_new' if id_generated else 'body',
             # 이 방의 이력이 우리 DB에 있었는가 — 새 방('server_new')을 "이어졌다"고 표시하지 않는다.
             'context_continued': bool(context_continued),
-            'reply': result['reply'],
+            'reply': reply,
             'provider': result['provider'],
             'model': result['model'],
             'usage': result.get('usage'),
@@ -1943,7 +2052,10 @@ class Handler(BaseHTTPRequestHandler):
             'toolCalls': tool_calls,
             'toolResults': tool_results,
             'toolErrors': tool_errors,
-        })
+        }
+        if preview is not None:
+            response['actionPreview'] = preview
+        self._json(200, response)
 
 
     # -- OpenAI 호환(/v1) ------------------------------------------
@@ -2030,7 +2142,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 # 대화방 id를 소유자와 묶는다(v0.3.0) — 남의 방 id를 이어받지 않는다.
                 try:
                     owner, _claim = claim_conversation(con, conversation_id)

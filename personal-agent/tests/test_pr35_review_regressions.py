@@ -4,6 +4,7 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 import json
 import os
+import sqlite3
 from pathlib import Path
 import sys
 import tempfile
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
 import app
 import memory
 import tools
+import worker
 
 
 class ReviewRegressions(unittest.TestCase):
@@ -43,6 +45,23 @@ class ReviewRegressions(unittest.TestCase):
             c.request(verb, path, body=body, headers=headers or {})
             x = c.getresponse()
             return x.status, dict(x.getheaders()), x.read()
+
+    def test_idle_worker_and_health_close_connections_each_poll(self):
+        opened = []
+        original = app.connect
+
+        def track_connection():
+            connection = original()
+            opened.append(connection)
+            return connection
+
+        with patch.object(app, 'connect', side_effect=track_connection):
+            self.assertIsNone(worker.Worker().claim_once())
+            self.assertEqual(app.db_summary()['jobs'], 0)
+        self.assertEqual(len(opened), 2)
+        for connection in opened:
+            with self.assertRaisesRegex(sqlite3.ProgrammingError, 'closed database'):
+                connection.execute('SELECT 1')
 
     def test_allowed_mobile_preflight_can_save_persona(self):
         origin = {'Origin': 'capacitor://localhost'}

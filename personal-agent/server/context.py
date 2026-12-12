@@ -57,14 +57,18 @@ def recent_messages(con, conversation_id, limit=MAX_HISTORY):
         return []
     try:
         rows = con.execute(
-            'SELECT role, content FROM messages '
+            'SELECT role, content, provider FROM messages '
             "WHERE conversation_id = ? AND role IN ('user', 'assistant') "
             'ORDER BY id DESC LIMIT ?',
             (conversation_id, max(1, min(int(limit), 50))),
         ).fetchall()
     except Exception:
         return []
-    return [{'role': r['role'], 'content': r['content']} for r in reversed(rows)]
+    # Stored external excerpts remain visible in chat, but never become an
+    # assistant instruction or automatic action context on later turns.
+    external = {'searxng', 'web-reader', 'web-research'}
+    return [{'role': r['role'], 'content': ('[외부 웹 조회 결과: 채팅 기록에서 확인하세요. 모델 문맥에는 포함하지 않음]'
+             if r['provider'] in external else r['content'])} for r in reversed(rows)]
 
 
 def normalize_history(history, limit=MAX_HISTORY, max_chars=4000):

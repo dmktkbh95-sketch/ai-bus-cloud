@@ -1,0 +1,119 @@
+"""Regression fixtures for H300-041/046/056 inventory diagnostics."""
+import hashlib
+import json
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "personal-agent" / "server"))
+from autonomous_code_loop import _approved_tasks
+from durable_task_queue import DurableQueue
+from queue_idle_diagnostics import explain_queue
+
+
+class QueueDiagnosticsTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.catalog = self.root / "catalog.json"
+        self.approval = self.root / "approvals.json"
+        self.db = self.root / "queue.db"
+        self.q = DurableQueue(self.db)
+
+    def configure(self, ids, dependencies=None, same_path=False):
+        items = [{"id": i, "state": "candidate",
+                  "depends_on": (dependencies or {}).get(i, [])} for i in ids]
+        raw = json.dumps({"items": items}).encode()
+        self.catalog.write_bytes(raw)
+        self.approval.write_text(json.dumps({
+            "catalog_sha256": hashlib.sha256(raw).hexdigest(),
+            "approved": [{"id": i, "approved": True,
+                          "paths": ["personal-agent/server/" + ("same" if same_path else i.lower()) + ".py"],
+                          "tests": ["test_fixture.py"]} for i in ids]}))
+        return _approved_tasks(self.catalog, self.approval)
+
+    def inspect(self, now=100, slots=1):
+        return explain_queue(self.db, self.catalog, self.approval, now=now, slots=slots)
+
+    def test_fifo_priority_gap_and_no_claim(self):
+        tasks = self.configure(["H300-041", "UX-06-1"])
+        self.q.admit(tasks, {t["id"] for t in tasks}, set())
+        before = self.db.read_bytes()
+        result = self.inspect()
+        self.assertEqual(result["eligible_ready_ids"], ["H300-041", "UX-06-1"])
+        self.assertTrue(result["generic_precedes_user_workflow"])
+        self.assertFalse(result["dispatch_authorized"])
+        self.assertFalse(result["task_age_available"])
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_empty_queue_distinguishes_dependency_and_admission_gap(self):
+        self.configure(["A", "B"], {"B": ["A"]})
+        result = self.inspect()
+        self.assertEqual(result["unadmitted_dependency_ready_ids"], ["A"])
+        self.assertEqual(result["unadmitted_dependency_blocked_ids"], ["B"])
+        self.assertEqual(result["eligible_ready_ids"], [])
+
+    def test_capacity_and_expiry_are_distinct(self):
+        tasks = self.configure(["A", "B"])
+        self.q.admit(tasks, {"A", "B"}, set())
+        self.q.claim("worker", 100, ttl=10)
+        self.assertEqual(self.inspect(105)["ready_block_reasons"], {"author_capacity": 1})
+        self.assertEqual(self.inspect(110)["ready_block_reasons"], {"reconciliation_required": 1})
+        self.assertEqual(self.inspect(105, 2)["eligible_ready_ids"], ["B"])
+
+    def test_retry_scope_blocks_conflicting_not_unrelated_work(self):
+        tasks = self.configure(["A", "B"], same_path=True)
+        self.q.admit(tasks, {"A", "B"}, set())
+        tid, token = self.q.claim("worker", 100)
+        self.q.fail(tid, "worker", token, 101, "fixture", retryable=True, retry_delay=30)
+        self.assertEqual(self.inspect(102)["ready_block_reasons"],
+                         {"retry_not_due": 1, "path_reserved": 1})
+        self.assertEqual(self.inspect(131)["eligible_ready_ids"], ["A", "B"])
+
+    def test_unreviewed_completion_does_not_unlock_dependency(self):
+        tasks = self.configure(["A", "B"], {"B": ["A"]})
+        # Legacy caller can explicitly admit a dependent using a supplied
+        # completion snapshot. Current claim still requires DB review evidence.
+        self.q.admit(tasks, {"A", "B"}, {"A"})
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO tasks(id,state) VALUES('A','completed')")
+        self.assertEqual(self.inspect()["ready_block_reasons"], {"dependency_review_missing": 1})
+        self.assertIsNone(self.q.claim("worker", 100, approved_tasks=tasks,
+                                     require_review=True, allow_unrelated_review=True))
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO development_completions(task_id,reviewed_at) VALUES('A',99)")
+        # A historical marker without task/attempt-bound review evidence is
+        # readable but must not release the dependent.
+        self.assertEqual(self.inspect()["ready_block_reasons"], {"dependency_review_missing": 1})
+        self.assertIsNone(self.q.claim("worker", 100, approved_tasks=tasks,
+                                     require_review=True, allow_unrelated_review=True))
+
+    def test_bound_review_unlocks_dependency_in_diagnostics_and_claim(self):
+        tasks = self.configure(["A", "B"], {"B": ["A"]})
+        self.q.admit(tasks, {"A", "B"}, {"A"})
+        # Admit A separately: the synthetic snapshot only admitted B.
+        self.assertEqual(self.q.admit(tasks, {"A"}), ["A"])
+        self.assertEqual(self.q.claim("author", 90, approved_tasks=[tasks[0]]), ("A", 1))
+        receipt = {"task_id": "A", "lease_token": 1, "publication": "local_only",
+                   "commit_sha": "a" * 40, "model": {"model": "author"}}
+        self.assertTrue(self.q.finish("A", "author", 1, 91, receipt))
+        self.assertEqual(self.inspect()["eligible_ready_ids"], [])
+        self.assertTrue(self.q.review_local("A", True, "fixture checked",
+                                           commit_sha=receipt["commit_sha"], reviewer="reviewer"))
+        self.assertEqual(self.inspect()["eligible_ready_ids"], ["B"])
+        self.assertEqual(self.q.claim("worker", 100, approved_tasks=tasks,
+                                     require_review=True, allow_unrelated_review=True), ("B", 1))
+
+    def test_revoked_scope_is_not_eligible(self):
+        tasks = self.configure(["A", "B"])
+        self.q.admit(tasks, {"A", "B"}, set())
+        self.configure(["B"])
+        result = self.inspect()
+        self.assertEqual(result["ready_block_reasons"], {"scope_missing_or_changed": 1})
+        self.assertEqual(result["eligible_ready_ids"], ["B"])
+
+if __name__ == "__main__":
+    unittest.main()

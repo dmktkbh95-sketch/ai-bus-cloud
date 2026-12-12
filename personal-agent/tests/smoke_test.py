@@ -4334,8 +4334,6 @@ def main():
             worker._record_started_evidence(p02b['id'], 1, base_meta)
         finally:
             worker._connect = real_worker_connect
-            trace_con.set_trace_callback(None)
-            trace_con.close()
         started_statements = [s for s in cancel_sql if 'UPDATE JOBS SET EVIDENCE' in s.upper()]
         check('P0-2② started 기록은 cancel_requested_at IS NULL을 같은 문장에 건다(원자 판정)',
               len(started_statements) == 1 and 'CANCEL_REQUESTED_AT IS NULL' in started_statements[0].upper(),

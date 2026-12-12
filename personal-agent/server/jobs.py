@@ -602,6 +602,7 @@ def approve(con, job_id, expected_hash=None, request_started_at=None):
       그 뒤에 만들어진 승인도 같은 승인으로 보고 거부한다 — 두 요청이 동시에 읽고 순서대로 쓴 경우까지 막는다.
     """
     job_id = _as_id(job_id)
+    _begin_write(con)
     row = con.execute('SELECT %s FROM jobs WHERE id = ?' % _COLUMNS, (job_id,)).fetchone()
     if row is None:
         raise JobError('그 작업을 찾지 못했어요: %s' % job_id, status=404)
@@ -904,6 +905,7 @@ def cancel(con, job_id):
     - 새 state를 만들지 않는다. 클라이언트가 아는 상태는 pending_approval/running/done/failed뿐이다.
     """
     job_id = _as_id(job_id)
+    _begin_write(con)
     row = con.execute('SELECT %s FROM jobs WHERE id = ?' % _COLUMNS, (job_id,)).fetchone()
     if row is None:
         raise JobError('그 작업을 찾지 못했어요: %s' % job_id, status=404)
@@ -1006,8 +1008,10 @@ def recover_orphans(con):
 
 def list_jobs(con, state=None, limit=LIST_DEFAULT, conversation_id=None):
     try:
+        if isinstance(limit, bool):
+            raise ValueError('boolean limit')
         limit = max(1, min(int(limit), 200))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise JobError('limit은 숫자여야 해요.', status=400)
     sql = 'SELECT %s FROM jobs' % _COLUMNS
     where = []
@@ -1032,6 +1036,7 @@ def set_state(con, job_id, state, error=None, code=None):
     """상태 전이. 허용되지 않는 전이는 409. `code`는 실패 사유의 기계용 이름(errorCode)."""
     if not valid_state(state):
         raise JobError('state는 %s 중 하나여야 해요.' % '|'.join(STATES), status=400)
+    _begin_write(con)
     current = get(con, job_id)
     if current['state'] == 'pending_approval' and state == 'running':
         # 실행은 승인 토큰을 가진 /api/jobs/{id}/run 한 곳에서만 열린다(모델·내부 호출자 포함).

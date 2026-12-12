@@ -1,0 +1,3790 @@
+{
+  "schema_version": 1,
+  "tag": "HARU-BACKLOG-300-20261208",
+  "scope": "Candidate catalog only; not runtime queue or execution authorization. Preserve existing backlog and receipts. Admit only dependency-ready approved tasks.",
+  "minimum_ready_target": 50,
+  "order": [
+    "H300-001",
+    "H300-002",
+    "H300-003",
+    "H300-004",
+    "H300-005",
+    "H300-006",
+    "H300-007",
+    "H300-008",
+    "H300-009",
+    "H300-010",
+    "H300-011",
+    "H300-012",
+    "H300-013",
+    "H300-014",
+    "H300-015",
+    "H300-016",
+    "H300-017",
+    "H300-018",
+    "H300-019",
+    "H300-020",
+    "H300-021",
+    "H300-022",
+    "H300-023",
+    "H300-024",
+    "H300-025",
+    "H300-026",
+    "H300-027",
+    "H300-028",
+    "H300-029",
+    "H300-030",
+    "H300-031",
+    "H300-032",
+    "H300-033",
+    "H300-034",
+    "H300-035",
+    "H300-036",
+    "H300-037",
+    "H300-038",
+    "H300-039",
+    "H300-040",
+    "H300-041",
+    "H300-042",
+    "H300-043",
+    "H300-044",
+    "H300-045",
+    "H300-046",
+    "H300-047",
+    "H300-048",
+    "H300-049",
+    "H300-050",
+    "H300-051",
+    "H300-052",
+    "H300-053",
+    "H300-054",
+    "H300-055",
+    "H300-056",
+    "H300-057",
+    "H300-058",
+    "H300-059",
+    "H300-060",
+    "H300-061",
+    "H300-062",
+    "H300-063",
+    "H300-064",
+    "H300-065",
+    "H300-066",
+    "H300-067",
+    "H300-068",
+    "H300-069",
+    "H300-070",
+    "H300-071",
+    "H300-072",
+    "H300-073",
+    "H300-074",
+    "H300-075",
+    "H300-076",
+    "H300-077",
+    "H300-078",
+    "H300-079",
+    "H300-080",
+    "H300-081",
+    "H300-082",
+    "H300-083",
+    "H300-084",
+    "H300-085",
+    "H300-086",
+    "H300-087",
+    "H300-088",
+    "H300-089",
+    "H300-090",
+    "H300-091",
+    "H300-092",
+    "H300-093",
+    "H300-094",
+    "H300-095",
+    "H300-096",
+    "H300-097",
+    "H300-098",
+    "H300-099",
+    "H300-100",
+    "H300-101",
+    "H300-102",
+    "H300-103",
+    "H300-104",
+    "H300-105",
+    "H300-106",
+    "H300-107",
+    "H300-108",
+    "H300-109",
+    "H300-110",
+    "H300-111",
+    "H300-112",
+    "H300-113",
+    "H300-114",
+    "H300-115",
+    "H300-116",
+    "H300-117",
+    "H300-118",
+    "H300-119",
+    "H300-120",
+    "H300-121",
+    "H300-122",
+    "H300-123",
+    "H300-124",
+    "H300-125",
+    "H300-126",
+    "H300-127",
+    "H300-128",
+    "H300-129",
+    "H300-130",
+    "H300-131",
+    "H300-132",
+    "H300-133",
+    "H300-134",
+    "H300-135",
+    "H300-136",
+    "H300-137",
+    "H300-138",
+    "H300-139",
+    "H300-140",
+    "H300-141",
+    "H300-142",
+    "H300-143",
+    "H300-144",
+    "H300-145",
+    "H300-146",
+    "H300-147",
+    "H300-148",
+    "H300-149",
+    "H300-150",
+    "H300-151",
+    "H300-152",
+    "H300-153",
+    "H300-154",
+    "H300-155",
+    "H300-156",
+    "H300-157",
+    "H300-158",
+    "H300-159",
+    "H300-160",
+    "H300-161",
+    "H300-162",
+    "H300-163",
+    "H300-164",
+    "H300-165",
+    "H300-166",
+    "H300-167",
+    "H300-168",
+    "H300-169",
+    "H300-170",
+    "H300-171",
+    "H300-172",
+    "H300-173",
+    "H300-174",
+    "H300-175",
+    "H300-176",
+    "H300-177",
+    "H300-178",
+    "H300-179",
+    "H300-180",
+    "H300-181",
+    "H300-182",
+    "H300-183",
+    "H300-184",
+    "H300-185",
+    "H300-186",
+    "H300-187",
+    "H300-188",
+    "H300-189",
+    "H300-190",
+    "H300-191",
+    "H300-192",
+    "H300-193",
+    "H300-194",
+    "H300-195",
+    "H300-196",
+    "H300-197",
+    "H300-198",
+    "H300-199",
+    "H300-200",
+    "H300-201",
+    "H300-202",
+    "H300-203",
+    "H300-204",
+    "H300-205",
+    "H300-206",
+    "H300-207",
+    "H300-208",
+    "H300-209",
+    "H300-210",
+    "H300-211",
+    "H300-212",
+    "H300-213",
+    "H300-214",
+    "H300-215",
+    "H300-216",
+    "H300-217",
+    "H300-218",
+    "H300-219",
+    "H300-220",
+    "H300-221",
+    "H300-222",
+    "H300-223",
+    "H300-224",
+    "H300-225",
+    "H300-226",
+    "H300-227",
+    "H300-228",
+    "H300-229",
+    "H300-230",
+    "H300-231",
+    "H300-232",
+    "H300-233",
+    "H300-234",
+    "H300-235",
+    "H300-236",
+    "H300-237",
+    "H300-238",
+    "H300-239",
+    "H300-240",
+    "H300-241",
+    "H300-242",
+    "H300-243",
+    "H300-244",
+    "H300-245",
+    "H300-246",
+    "H300-247",
+    "H300-248",
+    "H300-249",
+    "H300-250",
+    "H300-251",
+    "H300-252",
+    "H300-253",
+    "H300-254",
+    "H300-255",
+    "H300-256",
+    "H300-257",
+    "H300-258",
+    "H300-259",
+    "H300-260",
+    "H300-261",
+    "H300-262",
+    "H300-263",
+    "H300-264",
+    "H300-265",
+    "H300-266",
+    "H300-267",
+    "H300-268",
+    "H300-269",
+    "H300-270",
+    "H300-271",
+    "H300-272",
+    "H300-273",
+    "H300-274",
+    "H300-275",
+    "H300-276",
+    "H300-277",
+    "H300-278",
+    "H300-279",
+    "H300-280",
+    "H300-281",
+    "H300-282",
+    "H300-283",
+    "H300-284",
+    "H300-285",
+    "H300-286",
+    "H300-287",
+    "H300-288",
+    "H300-289",
+    "H300-290",
+    "H300-291",
+    "H300-292",
+    "H300-293",
+    "H300-294",
+    "H300-295",
+    "H300-296",
+    "H300-297",
+    "H300-298",
+    "H300-299",
+    "H300-300"
+  ],
+  "items": [
+    {
+      "id": "H300-001",
+      "phase": "P0",
+      "title": "queue refill / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: queue refill. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-002",
+      "phase": "P0",
+      "title": "queue refill / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: queue refill. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-001"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-003",
+      "phase": "P0",
+      "title": "queue refill / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: queue refill. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-002"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-004",
+      "phase": "P0",
+      "title": "queue refill / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: queue refill. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-003"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-005",
+      "phase": "P0",
+      "title": "queue refill / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: queue refill. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-004"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-006",
+      "phase": "P0",
+      "title": "task deduplication / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: task deduplication. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-007",
+      "phase": "P0",
+      "title": "task deduplication / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: task deduplication. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-006"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-008",
+      "phase": "P0",
+      "title": "task deduplication / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: task deduplication. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-007"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-009",
+      "phase": "P0",
+      "title": "task deduplication / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: task deduplication. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-008"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-010",
+      "phase": "P0",
+      "title": "task deduplication / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: task deduplication. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-009"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-011",
+      "phase": "P0",
+      "title": "lease fencing / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: lease fencing. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-012",
+      "phase": "P0",
+      "title": "lease fencing / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: lease fencing. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-011"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-013",
+      "phase": "P0",
+      "title": "lease fencing / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: lease fencing. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-012"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-014",
+      "phase": "P0",
+      "title": "lease fencing / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: lease fencing. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-013"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-015",
+      "phase": "P0",
+      "title": "lease fencing / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: lease fencing. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-014"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-016",
+      "phase": "P0",
+      "title": "worker recovery / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: worker recovery. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-017",
+      "phase": "P0",
+      "title": "worker recovery / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: worker recovery. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-016"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-018",
+      "phase": "P0",
+      "title": "worker recovery / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: worker recovery. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-017"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-019",
+      "phase": "P0",
+      "title": "worker recovery / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: worker recovery. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-018"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-020",
+      "phase": "P0",
+      "title": "worker recovery / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: worker recovery. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-019"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-021",
+      "phase": "P0",
+      "title": "dependency scheduling / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: dependency scheduling. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-022",
+      "phase": "P0",
+      "title": "dependency scheduling / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: dependency scheduling. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-021"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-023",
+      "phase": "P0",
+      "title": "dependency scheduling / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: dependency scheduling. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-022"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-024",
+      "phase": "P0",
+      "title": "dependency scheduling / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: dependency scheduling. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-023"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-025",
+      "phase": "P0",
+      "title": "dependency scheduling / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: dependency scheduling. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-024"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-026",
+      "phase": "P0",
+      "title": "task cancellation / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: task cancellation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-027",
+      "phase": "P0",
+      "title": "task cancellation / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: task cancellation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-026"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-028",
+      "phase": "P0",
+      "title": "task cancellation / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: task cancellation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-027"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-029",
+      "phase": "P0",
+      "title": "task cancellation / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: task cancellation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-028"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-030",
+      "phase": "P0",
+      "title": "task cancellation / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: task cancellation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-029"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-031",
+      "phase": "P0",
+      "title": "retry backoff / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: retry backoff. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-032",
+      "phase": "P0",
+      "title": "retry backoff / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: retry backoff. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-031"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-033",
+      "phase": "P0",
+      "title": "retry backoff / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: retry backoff. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-032"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-034",
+      "phase": "P0",
+      "title": "retry backoff / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: retry backoff. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-033"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-035",
+      "phase": "P0",
+      "title": "retry backoff / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: retry backoff. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-034"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-036",
+      "phase": "P0",
+      "title": "followup generation / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: followup generation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-037",
+      "phase": "P0",
+      "title": "followup generation / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: followup generation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-036"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-038",
+      "phase": "P0",
+      "title": "followup generation / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: followup generation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-037"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-039",
+      "phase": "P0",
+      "title": "followup generation / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: followup generation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-038"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-040",
+      "phase": "P0",
+      "title": "followup generation / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: followup generation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-039"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-041",
+      "phase": "P0",
+      "title": "priority aging / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: priority aging. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-042",
+      "phase": "P0",
+      "title": "priority aging / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: priority aging. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-041"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-043",
+      "phase": "P0",
+      "title": "priority aging / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: priority aging. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-042"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-044",
+      "phase": "P0",
+      "title": "priority aging / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: priority aging. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-043"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-045",
+      "phase": "P0",
+      "title": "priority aging / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: priority aging. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-044"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-046",
+      "phase": "P0",
+      "title": "worker admission / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: worker admission. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-047",
+      "phase": "P0",
+      "title": "worker admission / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: worker admission. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-046"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-048",
+      "phase": "P0",
+      "title": "worker admission / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: worker admission. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-047"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-049",
+      "phase": "P0",
+      "title": "worker admission / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: worker admission. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-048"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-050",
+      "phase": "P0",
+      "title": "worker admission / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: worker admission. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-049"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-051",
+      "phase": "P0",
+      "title": "task receipts / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: task receipts. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-052",
+      "phase": "P0",
+      "title": "task receipts / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: task receipts. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-051"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-053",
+      "phase": "P0",
+      "title": "task receipts / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: task receipts. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-052"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-054",
+      "phase": "P0",
+      "title": "task receipts / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: task receipts. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-053"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-055",
+      "phase": "P0",
+      "title": "task receipts / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: task receipts. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-054"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-056",
+      "phase": "P0",
+      "title": "idle detection / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: idle detection. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-057",
+      "phase": "P0",
+      "title": "idle detection / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: idle detection. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "contract",
+      "depends_on": [
+        "H300-056"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-058",
+      "phase": "P0",
+      "title": "idle detection / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: idle detection. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-057"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-059",
+      "phase": "P0",
+      "title": "idle detection / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: idle detection. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "regression",
+      "depends_on": [
+        "H300-058"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-060",
+      "phase": "P0",
+      "title": "idle detection / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: idle detection. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "autonomy",
+      "kind": "review",
+      "depends_on": [
+        "H300-059"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-061",
+      "phase": "P0",
+      "title": "PR dependency graph / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: PR dependency graph. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-062",
+      "phase": "P0",
+      "title": "PR dependency graph / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: PR dependency graph. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "contract",
+      "depends_on": [
+        "H300-061"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-063",
+      "phase": "P0",
+      "title": "PR dependency graph / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: PR dependency graph. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-062"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-064",
+      "phase": "P0",
+      "title": "PR dependency graph / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: PR dependency graph. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "regression",
+      "depends_on": [
+        "H300-063"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-065",
+      "phase": "P0",
+      "title": "PR dependency graph / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: PR dependency graph. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "review",
+      "depends_on": [
+        "H300-064"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-066",
+      "phase": "P0",
+      "title": "exact head review / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: exact head review. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-067",
+      "phase": "P0",
+      "title": "exact head review / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: exact head review. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "contract",
+      "depends_on": [
+        "H300-066"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-068",
+      "phase": "P0",
+      "title": "exact head review / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: exact head review. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-067"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-069",
+      "phase": "P0",
+      "title": "exact head review / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: exact head review. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "regression",
+      "depends_on": [
+        "H300-068"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-070",
+      "phase": "P0",
+      "title": "exact head review / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: exact head review. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "review",
+      "depends_on": [
+        "H300-069"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-071",
+      "phase": "P0",
+      "title": "base drift / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: base drift. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-072",
+      "phase": "P0",
+      "title": "base drift / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: base drift. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "contract",
+      "depends_on": [
+        "H300-071"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-073",
+      "phase": "P0",
+      "title": "base drift / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: base drift. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-072"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-074",
+      "phase": "P0",
+      "title": "base drift / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: base drift. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "regression",
+      "depends_on": [
+        "H300-073"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-075",
+      "phase": "P0",
+      "title": "base drift / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: base drift. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "review",
+      "depends_on": [
+        "H300-074"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-076",
+      "phase": "P0",
+      "title": "merge conflict / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: merge conflict. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-077",
+      "phase": "P0",
+      "title": "merge conflict / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: merge conflict. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "contract",
+      "depends_on": [
+        "H300-076"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-078",
+      "phase": "P0",
+      "title": "merge conflict / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: merge conflict. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-077"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-079",
+      "phase": "P0",
+      "title": "merge conflict / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: merge conflict. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "regression",
+      "depends_on": [
+        "H300-078"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-080",
+      "phase": "P0",
+      "title": "merge conflict / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: merge conflict. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "review",
+      "depends_on": [
+        "H300-079"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-081",
+      "phase": "P0",
+      "title": "merge receipt / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: merge receipt. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-082",
+      "phase": "P0",
+      "title": "merge receipt / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: merge receipt. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "contract",
+      "depends_on": [
+        "H300-081"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-083",
+      "phase": "P0",
+      "title": "merge receipt / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: merge receipt. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-082"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-084",
+      "phase": "P0",
+      "title": "merge receipt / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: merge receipt. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "regression",
+      "depends_on": [
+        "H300-083"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-085",
+      "phase": "P0",
+      "title": "merge receipt / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: merge receipt. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "review",
+      "depends_on": [
+        "H300-084"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-086",
+      "phase": "P0",
+      "title": "branch isolation / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: branch isolation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-087",
+      "phase": "P0",
+      "title": "branch isolation / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: branch isolation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "contract",
+      "depends_on": [
+        "H300-086"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-088",
+      "phase": "P0",
+      "title": "branch isolation / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: branch isolation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-087"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-089",
+      "phase": "P0",
+      "title": "branch isolation / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: branch isolation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "regression",
+      "depends_on": [
+        "H300-088"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-090",
+      "phase": "P0",
+      "title": "branch isolation / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: branch isolation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "review",
+      "depends_on": [
+        "H300-089"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-091",
+      "phase": "P0",
+      "title": "rollback / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: rollback. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-092",
+      "phase": "P0",
+      "title": "rollback / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: rollback. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "contract",
+      "depends_on": [
+        "H300-091"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-093",
+      "phase": "P0",
+      "title": "rollback / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: rollback. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-092"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-094",
+      "phase": "P0",
+      "title": "rollback / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: rollback. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "regression",
+      "depends_on": [
+        "H300-093"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-095",
+      "phase": "P0",
+      "title": "rollback / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: rollback. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "review",
+      "depends_on": [
+        "H300-094"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-096",
+      "phase": "P0",
+      "title": "shared file collision / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: shared file collision. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-097",
+      "phase": "P0",
+      "title": "shared file collision / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: shared file collision. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "contract",
+      "depends_on": [
+        "H300-096"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-098",
+      "phase": "P0",
+      "title": "shared file collision / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: shared file collision. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-097"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-099",
+      "phase": "P0",
+      "title": "shared file collision / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: shared file collision. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "regression",
+      "depends_on": [
+        "H300-098"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-100",
+      "phase": "P0",
+      "title": "shared file collision / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: shared file collision. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "review",
+      "depends_on": [
+        "H300-099"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-101",
+      "phase": "P0",
+      "title": "CI gate / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: CI gate. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-102",
+      "phase": "P0",
+      "title": "CI gate / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: CI gate. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "contract",
+      "depends_on": [
+        "H300-101"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-103",
+      "phase": "P0",
+      "title": "CI gate / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: CI gate. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-102"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-104",
+      "phase": "P0",
+      "title": "CI gate / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: CI gate. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "regression",
+      "depends_on": [
+        "H300-103"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-105",
+      "phase": "P0",
+      "title": "CI gate / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: CI gate. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "review",
+      "depends_on": [
+        "H300-104"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-106",
+      "phase": "P0",
+      "title": "draft promotion / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: draft promotion. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-107",
+      "phase": "P0",
+      "title": "draft promotion / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: draft promotion. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "contract",
+      "depends_on": [
+        "H300-106"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-108",
+      "phase": "P0",
+      "title": "draft promotion / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: draft promotion. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-107"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-109",
+      "phase": "P0",
+      "title": "draft promotion / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: draft promotion. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "regression",
+      "depends_on": [
+        "H300-108"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-110",
+      "phase": "P0",
+      "title": "draft promotion / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: draft promotion. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "integration",
+      "kind": "review",
+      "depends_on": [
+        "H300-109"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-111",
+      "phase": "P1",
+      "title": "Gemini / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: Gemini. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-112",
+      "phase": "P1",
+      "title": "Gemini / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: Gemini. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "contract",
+      "depends_on": [
+        "H300-111"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-113",
+      "phase": "P1",
+      "title": "Gemini / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: Gemini. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-112"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-114",
+      "phase": "P1",
+      "title": "Gemini / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: Gemini. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "regression",
+      "depends_on": [
+        "H300-113"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-115",
+      "phase": "P1",
+      "title": "Gemini / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: Gemini. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "review",
+      "depends_on": [
+        "H300-114"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-116",
+      "phase": "P1",
+      "title": "Claude / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: Claude. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-117",
+      "phase": "P1",
+      "title": "Claude / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: Claude. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "contract",
+      "depends_on": [
+        "H300-116"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-118",
+      "phase": "P1",
+      "title": "Claude / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: Claude. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-117"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-119",
+      "phase": "P1",
+      "title": "Claude / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: Claude. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "regression",
+      "depends_on": [
+        "H300-118"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-120",
+      "phase": "P1",
+      "title": "Claude / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: Claude. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "review",
+      "depends_on": [
+        "H300-119"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-121",
+      "phase": "P1",
+      "title": "DeepSeek / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: DeepSeek. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-122",
+      "phase": "P1",
+      "title": "DeepSeek / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: DeepSeek. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "contract",
+      "depends_on": [
+        "H300-121"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-123",
+      "phase": "P1",
+      "title": "DeepSeek / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: DeepSeek. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-122"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-124",
+      "phase": "P1",
+      "title": "DeepSeek / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: DeepSeek. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "regression",
+      "depends_on": [
+        "H300-123"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-125",
+      "phase": "P1",
+      "title": "DeepSeek / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: DeepSeek. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "review",
+      "depends_on": [
+        "H300-124"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-126",
+      "phase": "P1",
+      "title": "Groq / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: Groq. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-127",
+      "phase": "P1",
+      "title": "Groq / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: Groq. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "contract",
+      "depends_on": [
+        "H300-126"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-128",
+      "phase": "P1",
+      "title": "Groq / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: Groq. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-127"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-129",
+      "phase": "P1",
+      "title": "Groq / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: Groq. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "regression",
+      "depends_on": [
+        "H300-128"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-130",
+      "phase": "P1",
+      "title": "Groq / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: Groq. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "review",
+      "depends_on": [
+        "H300-129"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-131",
+      "phase": "P1",
+      "title": "Ollama / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: Ollama. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-132",
+      "phase": "P1",
+      "title": "Ollama / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: Ollama. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "contract",
+      "depends_on": [
+        "H300-131"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-133",
+      "phase": "P1",
+      "title": "Ollama / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: Ollama. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-132"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-134",
+      "phase": "P1",
+      "title": "Ollama / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: Ollama. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "regression",
+      "depends_on": [
+        "H300-133"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-135",
+      "phase": "P1",
+      "title": "Ollama / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: Ollama. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "review",
+      "depends_on": [
+        "H300-134"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-136",
+      "phase": "P1",
+      "title": "NVIDIA / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: NVIDIA. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-137",
+      "phase": "P1",
+      "title": "NVIDIA / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: NVIDIA. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "contract",
+      "depends_on": [
+        "H300-136"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-138",
+      "phase": "P1",
+      "title": "NVIDIA / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: NVIDIA. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-137"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-139",
+      "phase": "P1",
+      "title": "NVIDIA / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: NVIDIA. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "regression",
+      "depends_on": [
+        "H300-138"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-140",
+      "phase": "P1",
+      "title": "NVIDIA / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: NVIDIA. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "review",
+      "depends_on": [
+        "H300-139"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-141",
+      "phase": "P1",
+      "title": "Cloudflare / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: Cloudflare. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-142",
+      "phase": "P1",
+      "title": "Cloudflare / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: Cloudflare. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "contract",
+      "depends_on": [
+        "H300-141"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-143",
+      "phase": "P1",
+      "title": "Cloudflare / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: Cloudflare. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-142"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-144",
+      "phase": "P1",
+      "title": "Cloudflare / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: Cloudflare. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "regression",
+      "depends_on": [
+        "H300-143"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-145",
+      "phase": "P1",
+      "title": "Cloudflare / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: Cloudflare. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "review",
+      "depends_on": [
+        "H300-144"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-146",
+      "phase": "P1",
+      "title": "OpenRouter / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: OpenRouter. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-147",
+      "phase": "P1",
+      "title": "OpenRouter / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: OpenRouter. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "contract",
+      "depends_on": [
+        "H300-146"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-148",
+      "phase": "P1",
+      "title": "OpenRouter / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: OpenRouter. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-147"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-149",
+      "phase": "P1",
+      "title": "OpenRouter / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: OpenRouter. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "regression",
+      "depends_on": [
+        "H300-148"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-150",
+      "phase": "P1",
+      "title": "OpenRouter / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: OpenRouter. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "review",
+      "depends_on": [
+        "H300-149"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-151",
+      "phase": "P1",
+      "title": "Cohere / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: Cohere. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-152",
+      "phase": "P1",
+      "title": "Cohere / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: Cohere. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "contract",
+      "depends_on": [
+        "H300-151"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-153",
+      "phase": "P1",
+      "title": "Cohere / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: Cohere. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-152"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-154",
+      "phase": "P1",
+      "title": "Cohere / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: Cohere. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "regression",
+      "depends_on": [
+        "H300-153"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-155",
+      "phase": "P1",
+      "title": "Cohere / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: Cohere. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "review",
+      "depends_on": [
+        "H300-154"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-156",
+      "phase": "P1",
+      "title": "provider router / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: provider router. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-157",
+      "phase": "P1",
+      "title": "provider router / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: provider router. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "contract",
+      "depends_on": [
+        "H300-156"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-158",
+      "phase": "P1",
+      "title": "provider router / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: provider router. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-157"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-159",
+      "phase": "P1",
+      "title": "provider router / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: provider router. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "regression",
+      "depends_on": [
+        "H300-158"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-160",
+      "phase": "P1",
+      "title": "provider router / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: provider router. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "providers",
+      "kind": "review",
+      "depends_on": [
+        "H300-159"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-161",
+      "phase": "P1",
+      "title": "memory retrieval / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: memory retrieval. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-162",
+      "phase": "P1",
+      "title": "memory retrieval / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: memory retrieval. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "contract",
+      "depends_on": [
+        "H300-161"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-163",
+      "phase": "P1",
+      "title": "memory retrieval / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: memory retrieval. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-162"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-164",
+      "phase": "P1",
+      "title": "memory retrieval / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: memory retrieval. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "regression",
+      "depends_on": [
+        "H300-163"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-165",
+      "phase": "P1",
+      "title": "memory retrieval / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: memory retrieval. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "review",
+      "depends_on": [
+        "H300-164"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-166",
+      "phase": "P1",
+      "title": "memory provenance / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: memory provenance. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-167",
+      "phase": "P1",
+      "title": "memory provenance / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: memory provenance. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "contract",
+      "depends_on": [
+        "H300-166"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-168",
+      "phase": "P1",
+      "title": "memory provenance / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: memory provenance. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-167"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-169",
+      "phase": "P1",
+      "title": "memory provenance / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: memory provenance. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "regression",
+      "depends_on": [
+        "H300-168"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-170",
+      "phase": "P1",
+      "title": "memory provenance / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: memory provenance. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "review",
+      "depends_on": [
+        "H300-169"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-171",
+      "phase": "P1",
+      "title": "Korean intent / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: Korean intent. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-172",
+      "phase": "P1",
+      "title": "Korean intent / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: Korean intent. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "contract",
+      "depends_on": [
+        "H300-171"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-173",
+      "phase": "P1",
+      "title": "Korean intent / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: Korean intent. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-172"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-174",
+      "phase": "P1",
+      "title": "Korean intent / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: Korean intent. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "regression",
+      "depends_on": [
+        "H300-173"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-175",
+      "phase": "P1",
+      "title": "Korean intent / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: Korean intent. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "review",
+      "depends_on": [
+        "H300-174"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-176",
+      "phase": "P1",
+      "title": "context truncation / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: context truncation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-177",
+      "phase": "P1",
+      "title": "context truncation / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: context truncation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "contract",
+      "depends_on": [
+        "H300-176"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-178",
+      "phase": "P1",
+      "title": "context truncation / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: context truncation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-177"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-179",
+      "phase": "P1",
+      "title": "context truncation / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: context truncation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "regression",
+      "depends_on": [
+        "H300-178"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-180",
+      "phase": "P1",
+      "title": "context truncation / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: context truncation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "review",
+      "depends_on": [
+        "H300-179"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-181",
+      "phase": "P1",
+      "title": "memory deletion / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: memory deletion. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-182",
+      "phase": "P1",
+      "title": "memory deletion / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: memory deletion. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "contract",
+      "depends_on": [
+        "H300-181"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-183",
+      "phase": "P1",
+      "title": "memory deletion / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: memory deletion. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-182"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-184",
+      "phase": "P1",
+      "title": "memory deletion / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: memory deletion. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "regression",
+      "depends_on": [
+        "H300-183"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-185",
+      "phase": "P1",
+      "title": "memory deletion / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: memory deletion. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "review",
+      "depends_on": [
+        "H300-184"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-186",
+      "phase": "P1",
+      "title": "tool selection / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: tool selection. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-187",
+      "phase": "P1",
+      "title": "tool selection / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: tool selection. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "contract",
+      "depends_on": [
+        "H300-186"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-188",
+      "phase": "P1",
+      "title": "tool selection / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: tool selection. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-187"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-189",
+      "phase": "P1",
+      "title": "tool selection / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: tool selection. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "regression",
+      "depends_on": [
+        "H300-188"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-190",
+      "phase": "P1",
+      "title": "tool selection / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: tool selection. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "review",
+      "depends_on": [
+        "H300-189"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-191",
+      "phase": "P1",
+      "title": "reasoning evaluation / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: reasoning evaluation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-192",
+      "phase": "P1",
+      "title": "reasoning evaluation / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: reasoning evaluation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "contract",
+      "depends_on": [
+        "H300-191"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-193",
+      "phase": "P1",
+      "title": "reasoning evaluation / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: reasoning evaluation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-192"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-194",
+      "phase": "P1",
+      "title": "reasoning evaluation / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: reasoning evaluation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "regression",
+      "depends_on": [
+        "H300-193"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-195",
+      "phase": "P1",
+      "title": "reasoning evaluation / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: reasoning evaluation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "review",
+      "depends_on": [
+        "H300-194"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-196",
+      "phase": "P1",
+      "title": "conversation continuity / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: conversation continuity. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-197",
+      "phase": "P1",
+      "title": "conversation continuity / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: conversation continuity. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "contract",
+      "depends_on": [
+        "H300-196"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-198",
+      "phase": "P1",
+      "title": "conversation continuity / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: conversation continuity. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-197"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-199",
+      "phase": "P1",
+      "title": "conversation continuity / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: conversation continuity. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "regression",
+      "depends_on": [
+        "H300-198"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-200",
+      "phase": "P1",
+      "title": "conversation continuity / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: conversation continuity. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "memory",
+      "kind": "review",
+      "depends_on": [
+        "H300-199"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-201",
+      "phase": "P1",
+      "title": "queue concurrency / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: queue concurrency. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-202",
+      "phase": "P1",
+      "title": "queue concurrency / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: queue concurrency. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "contract",
+      "depends_on": [
+        "H300-201"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-203",
+      "phase": "P1",
+      "title": "queue concurrency / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: queue concurrency. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-202"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-204",
+      "phase": "P1",
+      "title": "queue concurrency / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: queue concurrency. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "regression",
+      "depends_on": [
+        "H300-203"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-205",
+      "phase": "P1",
+      "title": "queue concurrency / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: queue concurrency. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "review",
+      "depends_on": [
+        "H300-204"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-206",
+      "phase": "P1",
+      "title": "budget ledger / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: budget ledger. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-207",
+      "phase": "P1",
+      "title": "budget ledger / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: budget ledger. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "contract",
+      "depends_on": [
+        "H300-206"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-208",
+      "phase": "P1",
+      "title": "budget ledger / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: budget ledger. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-207"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-209",
+      "phase": "P1",
+      "title": "budget ledger / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: budget ledger. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "regression",
+      "depends_on": [
+        "H300-208"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-210",
+      "phase": "P1",
+      "title": "budget ledger / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: budget ledger. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "review",
+      "depends_on": [
+        "H300-209"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-211",
+      "phase": "P1",
+      "title": "API contracts / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: API contracts. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-212",
+      "phase": "P1",
+      "title": "API contracts / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: API contracts. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "contract",
+      "depends_on": [
+        "H300-211"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-213",
+      "phase": "P1",
+      "title": "API contracts / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: API contracts. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-212"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-214",
+      "phase": "P1",
+      "title": "API contracts / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: API contracts. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "regression",
+      "depends_on": [
+        "H300-213"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-215",
+      "phase": "P1",
+      "title": "API contracts / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: API contracts. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "review",
+      "depends_on": [
+        "H300-214"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-216",
+      "phase": "P1",
+      "title": "security guard / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: security guard. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-217",
+      "phase": "P1",
+      "title": "security guard / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: security guard. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "contract",
+      "depends_on": [
+        "H300-216"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-218",
+      "phase": "P1",
+      "title": "security guard / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: security guard. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-217"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-219",
+      "phase": "P1",
+      "title": "security guard / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: security guard. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "regression",
+      "depends_on": [
+        "H300-218"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-220",
+      "phase": "P1",
+      "title": "security guard / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: security guard. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "review",
+      "depends_on": [
+        "H300-219"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-221",
+      "phase": "P1",
+      "title": "worker recovery / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: worker recovery. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-222",
+      "phase": "P1",
+      "title": "worker recovery / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: worker recovery. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "contract",
+      "depends_on": [
+        "H300-221"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-223",
+      "phase": "P1",
+      "title": "worker recovery / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: worker recovery. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-222"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-224",
+      "phase": "P1",
+      "title": "worker recovery / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: worker recovery. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "regression",
+      "depends_on": [
+        "H300-223"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-225",
+      "phase": "P1",
+      "title": "worker recovery / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: worker recovery. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "review",
+      "depends_on": [
+        "H300-224"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-226",
+      "phase": "P1",
+      "title": "integration regression / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: integration regression. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-227",
+      "phase": "P1",
+      "title": "integration regression / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: integration regression. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "contract",
+      "depends_on": [
+        "H300-226"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-228",
+      "phase": "P1",
+      "title": "integration regression / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: integration regression. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-227"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-229",
+      "phase": "P1",
+      "title": "integration regression / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: integration regression. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "regression",
+      "depends_on": [
+        "H300-228"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-230",
+      "phase": "P1",
+      "title": "integration regression / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: integration regression. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "testing",
+      "kind": "review",
+      "depends_on": [
+        "H300-229"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-231",
+      "phase": "P1",
+      "title": "live worker dashboard / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: live worker dashboard. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-232",
+      "phase": "P1",
+      "title": "live worker dashboard / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: live worker dashboard. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "contract",
+      "depends_on": [
+        "H300-231"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-233",
+      "phase": "P1",
+      "title": "live worker dashboard / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: live worker dashboard. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-232"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-234",
+      "phase": "P1",
+      "title": "live worker dashboard / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: live worker dashboard. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "regression",
+      "depends_on": [
+        "H300-233"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-235",
+      "phase": "P1",
+      "title": "live worker dashboard / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: live worker dashboard. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "review",
+      "depends_on": [
+        "H300-234"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-236",
+      "phase": "P1",
+      "title": "task queue view / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: task queue view. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-237",
+      "phase": "P1",
+      "title": "task queue view / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: task queue view. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "contract",
+      "depends_on": [
+        "H300-236"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-238",
+      "phase": "P1",
+      "title": "task queue view / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: task queue view. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-237"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-239",
+      "phase": "P1",
+      "title": "task queue view / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: task queue view. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "regression",
+      "depends_on": [
+        "H300-238"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-240",
+      "phase": "P1",
+      "title": "task queue view / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: task queue view. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "review",
+      "depends_on": [
+        "H300-239"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-241",
+      "phase": "P1",
+      "title": "provider health / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: provider health. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-242",
+      "phase": "P1",
+      "title": "provider health / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: provider health. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "contract",
+      "depends_on": [
+        "H300-241"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-243",
+      "phase": "P1",
+      "title": "provider health / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: provider health. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-242"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-244",
+      "phase": "P1",
+      "title": "provider health / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: provider health. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "regression",
+      "depends_on": [
+        "H300-243"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-245",
+      "phase": "P1",
+      "title": "provider health / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: provider health. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "review",
+      "depends_on": [
+        "H300-244"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-246",
+      "phase": "P1",
+      "title": "conversation view / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: conversation view. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-247",
+      "phase": "P1",
+      "title": "conversation view / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: conversation view. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "contract",
+      "depends_on": [
+        "H300-246"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-248",
+      "phase": "P1",
+      "title": "conversation view / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: conversation view. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-247"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-249",
+      "phase": "P1",
+      "title": "conversation view / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: conversation view. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "regression",
+      "depends_on": [
+        "H300-248"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-250",
+      "phase": "P1",
+      "title": "conversation view / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: conversation view. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "review",
+      "depends_on": [
+        "H300-249"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-251",
+      "phase": "P1",
+      "title": "mobile layout / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: mobile layout. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-252",
+      "phase": "P1",
+      "title": "mobile layout / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: mobile layout. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "contract",
+      "depends_on": [
+        "H300-251"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-253",
+      "phase": "P1",
+      "title": "mobile layout / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: mobile layout. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-252"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-254",
+      "phase": "P1",
+      "title": "mobile layout / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: mobile layout. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "regression",
+      "depends_on": [
+        "H300-253"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-255",
+      "phase": "P1",
+      "title": "mobile layout / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: mobile layout. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "review",
+      "depends_on": [
+        "H300-254"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-256",
+      "phase": "P1",
+      "title": "accessibility / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: accessibility. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-257",
+      "phase": "P1",
+      "title": "accessibility / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: accessibility. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "contract",
+      "depends_on": [
+        "H300-256"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-258",
+      "phase": "P1",
+      "title": "accessibility / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: accessibility. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-257"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-259",
+      "phase": "P1",
+      "title": "accessibility / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: accessibility. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "regression",
+      "depends_on": [
+        "H300-258"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-260",
+      "phase": "P1",
+      "title": "accessibility / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: accessibility. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ui",
+      "kind": "review",
+      "depends_on": [
+        "H300-259"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-261",
+      "phase": "P1",
+      "title": "systemd worker / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: systemd worker. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-262",
+      "phase": "P1",
+      "title": "systemd worker / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: systemd worker. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "contract",
+      "depends_on": [
+        "H300-261"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-263",
+      "phase": "P1",
+      "title": "systemd worker / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: systemd worker. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-262"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-264",
+      "phase": "P1",
+      "title": "systemd worker / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: systemd worker. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "regression",
+      "depends_on": [
+        "H300-263"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-265",
+      "phase": "P1",
+      "title": "systemd worker / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: systemd worker. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "review",
+      "depends_on": [
+        "H300-264"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-266",
+      "phase": "P1",
+      "title": "relay telemetry / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: relay telemetry. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-267",
+      "phase": "P1",
+      "title": "relay telemetry / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: relay telemetry. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "contract",
+      "depends_on": [
+        "H300-266"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-268",
+      "phase": "P1",
+      "title": "relay telemetry / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: relay telemetry. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-267"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-269",
+      "phase": "P1",
+      "title": "relay telemetry / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: relay telemetry. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "regression",
+      "depends_on": [
+        "H300-268"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-270",
+      "phase": "P1",
+      "title": "relay telemetry / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: relay telemetry. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "review",
+      "depends_on": [
+        "H300-269"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-271",
+      "phase": "P1",
+      "title": "SQLite durability / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: SQLite durability. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-272",
+      "phase": "P1",
+      "title": "SQLite durability / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: SQLite durability. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "contract",
+      "depends_on": [
+        "H300-271"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-273",
+      "phase": "P1",
+      "title": "SQLite durability / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: SQLite durability. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-272"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-274",
+      "phase": "P1",
+      "title": "SQLite durability / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: SQLite durability. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "regression",
+      "depends_on": [
+        "H300-273"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-275",
+      "phase": "P1",
+      "title": "SQLite durability / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: SQLite durability. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "review",
+      "depends_on": [
+        "H300-274"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-276",
+      "phase": "P1",
+      "title": "resource limits / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: resource limits. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-277",
+      "phase": "P1",
+      "title": "resource limits / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: resource limits. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "contract",
+      "depends_on": [
+        "H300-276"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-278",
+      "phase": "P1",
+      "title": "resource limits / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: resource limits. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-277"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-279",
+      "phase": "P1",
+      "title": "resource limits / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: resource limits. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "regression",
+      "depends_on": [
+        "H300-278"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-280",
+      "phase": "P1",
+      "title": "resource limits / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: resource limits. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "review",
+      "depends_on": [
+        "H300-279"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-281",
+      "phase": "P1",
+      "title": "deployment rollback / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: deployment rollback. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-282",
+      "phase": "P1",
+      "title": "deployment rollback / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: deployment rollback. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "contract",
+      "depends_on": [
+        "H300-281"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-283",
+      "phase": "P1",
+      "title": "deployment rollback / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: deployment rollback. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-282"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-284",
+      "phase": "P1",
+      "title": "deployment rollback / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: deployment rollback. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "regression",
+      "depends_on": [
+        "H300-283"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-285",
+      "phase": "P1",
+      "title": "deployment rollback / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: deployment rollback. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "ops",
+      "kind": "review",
+      "depends_on": [
+        "H300-284"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-286",
+      "phase": "P1",
+      "title": "credential isolation / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: credential isolation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-287",
+      "phase": "P1",
+      "title": "credential isolation / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: credential isolation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "contract",
+      "depends_on": [
+        "H300-286"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-288",
+      "phase": "P1",
+      "title": "credential isolation / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: credential isolation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-287"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-289",
+      "phase": "P1",
+      "title": "credential isolation / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: credential isolation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "regression",
+      "depends_on": [
+        "H300-288"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-290",
+      "phase": "P1",
+      "title": "credential isolation / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: credential isolation. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "review",
+      "depends_on": [
+        "H300-289"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-291",
+      "phase": "P1",
+      "title": "budget enforcement / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: budget enforcement. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-292",
+      "phase": "P1",
+      "title": "budget enforcement / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: budget enforcement. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "contract",
+      "depends_on": [
+        "H300-291"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-293",
+      "phase": "P1",
+      "title": "budget enforcement / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: budget enforcement. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-292"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-294",
+      "phase": "P1",
+      "title": "budget enforcement / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: budget enforcement. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "regression",
+      "depends_on": [
+        "H300-293"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-295",
+      "phase": "P1",
+      "title": "budget enforcement / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: budget enforcement. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "review",
+      "depends_on": [
+        "H300-294"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-296",
+      "phase": "P1",
+      "title": "outbound action approval / inventory",
+      "text": "Inspect existing implementation and record exact gaps with file references; no external calls. Subject: outbound action approval. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "inventory",
+      "depends_on": [],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-297",
+      "phase": "P1",
+      "title": "outbound action approval / contract",
+      "text": "Define minimal compatible interface and failure behavior; include acceptance criteria. Subject: outbound action approval. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "contract",
+      "depends_on": [
+        "H300-296"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-298",
+      "phase": "P1",
+      "title": "outbound action approval / implementation",
+      "text": "Implement the smallest isolated change after contract approval; submit draft PR. Subject: outbound action approval. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "implementation",
+      "depends_on": [
+        "H300-297"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-299",
+      "phase": "P1",
+      "title": "outbound action approval / regression",
+      "text": "Add and execute offline regression tests including failure cases; record actual results. Subject: outbound action approval. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "regression",
+      "depends_on": [
+        "H300-298"
+      ],
+      "state": "candidate"
+    },
+    {
+      "id": "H300-300",
+      "phase": "P1",
+      "title": "outbound action approval / review",
+      "text": "Independently review exact commit and test evidence; report blockers without merging. Subject: outbound action approval. Personal HARU only. No paid calls, email, deployment or automatic merge.",
+      "group": "security",
+      "kind": "review",
+      "depends_on": [
+        "H300-299"
+      ],
+      "state": "candidate"
+    }
+  ]
+}
