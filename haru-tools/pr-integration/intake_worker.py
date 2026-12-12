@@ -71,7 +71,7 @@ def cycle(queue, spool, worker, max_workers=1):
         ok = queue.fail(tid, worker, token, int(time.time()), type(error).__name__)
         return {"id": tid, "status": "invalid_archive" if ok else "lease_lost"}
     timestamp = int(time.time())
-    receipt = {"archive_sha256": tid.removeprefix("zip:"), "finished_at": timestamp,
+    receipt = {"task_id": tid, "archive_sha256": tid.removeprefix("zip:"), "finished_at": timestamp,
                "worker": worker, "lease_token": token, "report": report}
     ok = queue.finish(tid, worker, token, timestamp, receipt)
     return {"id": tid, "status": "awaiting_review" if ok else "lease_lost",
