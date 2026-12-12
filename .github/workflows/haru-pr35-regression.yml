@@ -26,7 +26,32 @@ jobs:
       - name: Execute full HARU loopback suites
         working-directory: personal-agent
         run: |
-          python -B tests/test_pr35_review_regressions.py
-          python -B tests/smoke_test.py
-          python -B tests/acceptance_loopback.py
-          python -B tests/e2e_demo.py
+          # Independent processes, with the original four suites preserved.
+          # Fixed loopback ports are distinct; each suite owns its temporary DB.
+          set -euo pipefail
+          logs="$(mktemp -d)"
+          trap 'rm -rf "$logs"' EXIT
+          suites=(test_pr35_review_regressions smoke_test acceptance_loopback e2e_demo)
+          pids=()
+          started=$SECONDS
+          for suite in "${suites[@]}"; do
+            (
+              begin=$SECONDS
+              code=0
+              python -B "tests/$suite.py" >"$logs/$suite.log" 2>&1 || code=$?
+              printf '%s\n' "$((SECONDS - begin))" >"$logs/$suite.seconds"
+              exit "$code"
+            ) &
+            pids+=("$!")
+          done
+          failed=0
+          for i in "${!suites[@]}"; do
+            suite="${suites[$i]}"
+            code=0
+            wait "${pids[$i]}" || code=$?
+            printf '\n=== %s | exit %s | seconds %s ===\n' "$suite" "$code" "$(cat "$logs/$suite.seconds" 2>/dev/null || echo unknown)"
+            cat "$logs/$suite.log"
+            if (( code != 0 )); then failed=1; fi
+          done
+          printf 'HARU loopback: 4/4 suites attempted; wall=%ss; failed=%s\n' "$((SECONDS - started))" "$failed"
+          exit "$failed"
