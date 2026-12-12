@@ -18,6 +18,29 @@ class FactoryScaleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 f.capacity(invalid, 24, 40*f.GIB)
 
+    def test_nested_cgroup_and_parent_limits(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            proc = root / "proc"
+            proc.mkdir()
+            mount = root / "cgroup"
+            child = mount / "system.slice" / "runner"
+            child.mkdir(parents=True)
+            (proc / "cgroup").write_text("0::/system.slice/runner\n")
+            (proc / "mountinfo").write_text(f"29 23 0:26 / {mount} rw - cgroup2 cgroup rw\n")
+            for node, quota, maximum, current in (
+                (child, "max 100000", "max", "0"),
+                (child.parent, "200000 100000", str(4*f.GIB), str(f.GIB)),
+            ):
+                for name, value in (("cpu.max", quota), ("memory.max", maximum),
+                                    ("memory.current", current), ("memory.high", "max")):
+                    (node / name).write_text(value)
+            self.assertEqual(f.linux_limits(24, 40*f.GIB, proc), (2, 3*f.GIB, True))
+            with patch.object(f, "linux_limits", return_value=(2, 3*f.GIB, True)):
+                self.assertEqual(f.capacity(20, cpus=24), 1)
+            (proc / "mountinfo").write_text(f"29 23 0:26 /hidden {mount} rw - cgroup2 cgroup rw\n")
+            self.assertEqual(f.linux_limits(24, 40*f.GIB, proc), (1, 40*f.GIB, False))
+
     def test_full_coverage_and_failed_module(self):
         names = f.offline_ci.FULL
         with patch.object(f, "capacity", return_value=5), patch.object(
