@@ -1,0 +1,387 @@
+--- a/src/components/chat/Composer.jsx
++++ b/src/components/chat/Composer.jsx
+@@ -5,6 +5,7 @@
+ import { MODES } from "@/lib/haru";
+ 
+ import { cn } from "@/lib/utils";
++import { createVoiceChat } from "@/lib/voice-chat.mjs";
+ 
+ const MODE_ICONS = { search: Globe, think: Brain, auto: Workflow };
+ 
+@@ -16,7 +17,8 @@
+   const [listening, setListening] = useState(false);
+   const textareaRef = useRef(null);
+   const fileRef = useRef(null);
+-  const recognitionRef = useRef(null);
++  const voiceRef = useRef(false);
++  const submitting = useRef(false);
+ 
+   useEffect(() => {
+     const el = textareaRef.current;
+@@ -31,13 +33,18 @@
+     );
+   };
+ 
+-  const submit = () => {
++  const submit = async () => {
+     const value = text.trim();
+     if (modes.some(mode => mode !== "auto") || files.length) { toast("현재 서버에서는 검색·심층 사고·첨부 API가 확인되지 않았습니다."); return; }
+-    if (busy || (!value && files.length === 0)) return;
+-    onSubmit?.({ text: value, modes, files });
+-    setText("");
+-    setFiles([]);
++    if (busy || voiceRef.current || submitting.current || !value) return;
++    submitting.current = true;
++    try {
++      if ((await onSubmit?.({ text: value, modes, files })) === true) {
++        setText((current) => current.trim() === value ? "" : current);
++      }
++    } finally {
++      submitting.current = false;
++    }
+   };
+ 
+   const handleFiles = async (fileList) => {
+@@ -58,35 +65,49 @@
+     }
+   };
+ 
+-  const toggleVoice = () => {
+-    if (listening) {
+-      recognitionRef.current?.stop();
++  const toggleVoice = async () => {
++    const cap = window.Capacitor;
++    const native = cap?.getPlatform?.() === "android" && typeof cap.nativePromise === "function"
++      ? { listen: () => cap.nativePromise("HaruVoice", "listen", {}), stop: () => cap.nativePromise("HaruVoice", "stop", {}) }
++      : null;
++    if (voiceRef.current && listening) {
++      try { await native?.stop(); } catch {}
+       return;
+     }
+-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+-    if (!SpeechRecognition) {
+-      toast("이 브라우저에서는 음성 입력을 사용할 수 없습니다");
++    if (voiceRef.current || busy || submitting.current || uploading) return;
++    if (text.trim() || files.length) {
++      toast("작성 중인 메시지를 먼저 보내거나 비워 주세요.");
+       return;
+     }
+-    const recognition = new SpeechRecognition();
+-    recognition.lang = "ko-KR";
+-    recognition.interimResults = true;
+-    recognition.continuous = false;
+-    const base = text;
+-    recognition.onresult = (event) => {
+-      const transcript = Array.from(event.results)
+-        .map((result) => result[0].transcript)
+-        .join("");
+-      setText(`${base}${base ? " " : ""}${transcript}`);
+-    };
+-    recognition.onend = () => setListening(false);
+-    recognition.onerror = () => {
++    if (!native?.listen) {
++      toast("이 앱에서 기기 내 음성 인식을 사용할 수 없습니다.");
++      return;
++    }
++    voiceRef.current = true;
++    setListening(true);
++    try {
++      const run = createVoiceChat({
++        recognize: async () => {
++          try { return (await native.listen()).text; }
++          finally { setListening(false); }
++        },
++        send: (payload) => onSubmit?.(payload),
++        preserve: setText,
++      });
++      const result = await run();
++      if (result.state === "sent") setText((current) => current === result.text ? "" : current);
++      if (result.state === "unconfirmed") toast("서버 수신을 확인하지 못했어요. 입력을 남겼습니다.");
++      if (result.state === "no_speech") toast("인식한 문장이 없어요.");
++    } catch (error) {
++      const messages = {
++        MIC_DENIED: "앱 설정에서 마이크 권한을 허용해 주세요.",
++        OFFLINE_UNAVAILABLE: "이 기기에서 오프라인 음성 인식을 사용할 수 없어요.",
++      };
++      toast(messages[error?.code] || "음성 입력에 실패했어요.");
++    } finally {
++      voiceRef.current = false;
+       setListening(false);
+-      toast("음성 입력을 시작하지 못했습니다");
+-    };
+-    recognition.start();
+-    recognitionRef.current = recognition;
+-    setListening(true);
++    }
+   };
+ 
+   return (
+@@ -152,8 +173,8 @@
+         </button>
+         <button
+           type="button"
+-          title="음성 입력"
+-          aria-label="음성 입력"
++          title={listening ? "음성 입력 끝내기" : "음성 입력 후 보내기"}
++          aria-label={listening ? "음성 입력 끝내기" : "음성 입력 후 보내기"}
+           onClick={toggleVoice}
+           className={cn(
+             "flex h-8 w-8 items-center justify-center rounded-full transition-colors",
+--- a/src/hooks/useHaruChat.js
++++ b/src/hooks/useHaruChat.js
+@@ -88,7 +88,7 @@
+ 
+   const send = useCallback(
+     async ({ text, modes = [], files = [] }) => {
+-      if (busyRef.current) return;
++      if (busyRef.current) return false;
+       busyRef.current = true;
+       stopped.current = false;
+       setError("");
+@@ -141,11 +141,14 @@
+         if (!conversationId) onConversationCreated?.(result.conversation.id);
+ 
+         if (modes.includes("auto") && !stopped.current) {
+-          await runAutonomous(text, result.conversation, result.assistantMessage.id);
++          try { await runAutonomous(text, result.conversation, result.assistantMessage.id); }
++          catch (err) { setError(err?.message || "작업 상태를 확인해 주세요."); }
+         }
++        return true;
+       } catch (err) {
+         setMessages((prev) => prev.filter((message) => message.id !== streamId));
+         setError(err?.message || "응답을 받지 못했어요.");
++        return false;
+       } finally {
+         busyRef.current = false;
+         setBusy(false);
+--- /dev/null
++++ b/src/lib/voice-chat.mjs
+@@ -0,0 +1,25 @@
++export function voicePayload(transcript) {
++  const text = typeof transcript === 'string' ? transcript.trim() : '';
++  if (!text || text.length > 2000) return null;
++  // A dictated sentence is a chat message only. Never carry "auto", attachments, or approvals.
++  return { text, modes: [], files: [] };
++}
++
++export function createVoiceChat({ recognize, send, preserve }) {
++  let running = false;
++  return async () => {
++    if (running) return { state: 'busy' };
++    running = true;
++    try {
++      const payload = voicePayload(await recognize());
++      if (!payload) return { state: 'no_speech' };
++      preserve(payload.text);
++      // No automatic retry: a failed response does not prove the server never received it.
++      let accepted = false;
++      try { accepted = (await send(payload)) === true; } catch {}
++      return { state: accepted ? 'sent' : 'unconfirmed', text: payload.text };
++    } finally {
++      running = false;
++    }
++  };
++}
+--- /dev/null
++++ b/native-android/HaruVoicePlugin.java
+@@ -0,0 +1,107 @@
++package com.haru.base44.integration;
++
++import android.Manifest;
++import android.content.Intent;
++import android.os.Build;
++import android.os.Bundle;
++import android.speech.RecognitionListener;
++import android.speech.RecognizerIntent;
++import android.speech.SpeechRecognizer;
++import com.getcapacitor.JSObject;
++import com.getcapacitor.PermissionState;
++import com.getcapacitor.Plugin;
++import com.getcapacitor.PluginCall;
++import com.getcapacitor.PluginMethod;
++import com.getcapacitor.annotation.CapacitorPlugin;
++import com.getcapacitor.annotation.Permission;
++import com.getcapacitor.annotation.PermissionCallback;
++import java.util.ArrayList;
++
++@CapacitorPlugin(name="HaruVoice", permissions={
++    @Permission(alias="microphone", strings={Manifest.permission.RECORD_AUDIO})
++})
++public final class HaruVoicePlugin extends Plugin {
++    private SpeechRecognizer recognizer;
++    private PluginCall pending;
++    private boolean started;
++
++    @PluginMethod public void listen(PluginCall call) {
++        getActivity().runOnUiThread(() -> {
++            if (pending != null) { call.reject("Recognition already active", "BUSY"); return; }
++            if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(getContext())) {
++                call.reject("On-device recognition unavailable", "OFFLINE_UNAVAILABLE"); return;
++            }
++            pending = call;
++            if (getPermissionState("microphone") == PermissionState.GRANTED) begin(call);
++            else requestPermissionForAlias("microphone", call, "microphoneResult");
++        });
++    }
++
++    @PermissionCallback private void microphoneResult(PluginCall call) {
++        getActivity().runOnUiThread(() -> {
++            if (pending != call) return;
++            if (getPermissionState("microphone") == PermissionState.GRANTED) begin(call);
++            else finish(call, null, "MIC_DENIED");
++        });
++    }
++
++    @PluginMethod public void stop(PluginCall call) {
++        getActivity().runOnUiThread(() -> {
++            if (started && recognizer != null) recognizer.stopListening();
++            else if (pending != null) finish(pending, "", null);
++            call.resolve();
++        });
++    }
++
++    private void begin(PluginCall call) {
++        try {
++            recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext());
++            recognizer.setRecognitionListener(new RecognitionListener() {
++                public void onReadyForSpeech(Bundle p) {}
++                public void onBeginningOfSpeech() {}
++                public void onRmsChanged(float rms) {}
++                public void onBufferReceived(byte[] buffer) {}
++                public void onEndOfSpeech() {}
++                public void onPartialResults(Bundle p) {}
++                public void onEvent(int type, Bundle p) {}
++                public void onError(int code) {
++                    if (code == SpeechRecognizer.ERROR_NO_MATCH || code == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
++                        finish(call, "", null);
++                    else finish(call, null, "RECOGNITION_FAILED");
++                }
++                public void onResults(Bundle results) {
++                    ArrayList<String> items = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
++                    finish(call, items == null || items.isEmpty() ? "" : items.get(0), null);
++                }
++            });
++            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
++                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
++                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
++                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
++                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
++            recognizer.startListening(intent);
++            started = true;
++        } catch (RuntimeException e) {
++            finish(call, null, "OFFLINE_UNAVAILABLE");
++        }
++    }
++
++    private void finish(PluginCall call, String transcript, String error) {
++        if (pending != call) return;
++        pending = null;
++        started = false;
++        if (recognizer != null) { recognizer.destroy(); recognizer = null; }
++        if (error != null) call.reject("Voice input unavailable", error);
++        else { JSObject value = new JSObject(); value.put("text", transcript); call.resolve(value); }
++    }
++
++    @Override protected void handleOnPause() {
++        if (started && pending != null) finish(pending, "", null);
++        super.handleOnPause();
++    }
++
++    @Override protected void handleOnDestroy() {
++        if (pending != null) finish(pending, "", null);
++        super.handleOnDestroy();
++    }
++}
+--- /dev/null
++++ b/native-android/install-voice.py
+@@ -0,0 +1,37 @@
++#!/usr/bin/env python3
++"""Run on a newly generated Capacitor Android wrapper after cap add android."""
++import shutil
++import sys
++from pathlib import Path
++from xml.etree import ElementTree as ET
++source = Path(__file__).parent
++app = Path(sys.argv[1]) / "android/app/src/main"
++manifest = app / "AndroidManifest.xml"
++ns = "http://schemas.android.com/apk/res/android"
++ET.register_namespace("android", ns)
++doc = ET.parse(manifest)
++root = doc.getroot()
++for tag, parent in [("uses-permission", root)]:
++    if not any(item.get(f"{{{ns}}}name") == "android.permission.RECORD_AUDIO" for item in parent.findall(tag)):
++        ET.SubElement(parent, tag, {f"{{{ns}}}name": "android.permission.RECORD_AUDIO"})
++queries = root.find("queries")
++if queries is None:
++    queries = ET.SubElement(root, "queries")
++if not any(i.get(f"{{{ns}}}name") == "android.speech.RecognitionService" for i in queries.findall("./intent/action")):
++    ET.SubElement(ET.SubElement(queries, "intent"), "action", {f"{{{ns}}}name": "android.speech.RecognitionService"})
++doc.write(manifest, encoding="utf-8", xml_declaration=True)
++java = app / "java/com/haru/base44/integration"
++main = java / "MainActivity.java"
++text = main.read_text()
++if "registerPlugin(HaruVoicePlugin.class)" not in text:
++    marker = "extends BridgeActivity {"
++    if text.count(marker) != 1:
++        raise SystemExit("Unexpected Capacitor MainActivity; register HaruVoicePlugin manually.")
++    text = text.replace(marker, marker + """
++    @Override public void onCreate(android.os.Bundle state) {
++        registerPlugin(HaruVoicePlugin.class);
++        super.onCreate(state);
++    }
++""")
++    main.write_text(text)
++shutil.copyfile(source / "HaruVoicePlugin.java", java / "HaruVoicePlugin.java")
+--- /dev/null
++++ b/tests/voice-chat.test.mjs
+@@ -0,0 +1,50 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {createVoiceChat, voicePayload} from '../src/lib/voice-chat.mjs';
++import {createRuntime} from '../src/lib/haru-runtime.mjs';
++
++test('final Korean transcript hits chat once, no job/approval writes', async () => {
++  const calls=[];
++  const line='일정을 확인해줘';
++  const rt=createRuntime({getSession:()=>({origin:'https://haru.example',token:'test',model:'qwen2.5:14b-instruct'})});
++  const prior=globalThis.fetch;
++  globalThis.fetch=async (url,opts)=>{
++    const path=new URL(url).pathname;
++    calls.push([opts.method,path,opts.body && JSON.parse(opts.body)]);
++    const shape=path.endsWith('/health')?{app:'haru'}:path==='/api/chat'?{conversationId:'conv_abc'}:{messages:[{role:'user',id:'u',content:line},{role:'assistant',id:'a',content:'확인할게요.'}]};
++    return Response.json({ok:true,...shape});
++  };
++  let draft;
++  try {
++    const run=createVoiceChat({recognize:async()=>line, preserve:v=>draft=v, send:async p=>{
++      assert.deepEqual(p,{text:line,modes:[],files:[]});
++      await rt.chat({data:{message:p.text,modes:p.modes,attachments:p.files}});
++      return true;
++    }});
++    assert.deepEqual(await run(),{state:'sent',text:line});
++    assert.equal(draft,line);
++    const writes=calls.filter(([method])=>method!=='GET');
++    assert.deepEqual(writes,[['POST','/api/chat',{message:line,provider:'ollama',model:'qwen2.5:14b-instruct'}]]);
++  } finally { globalThis.fetch=prior; }
++});
++test('empty or invalid final text sends nothing',async()=>{
++  let count=0;
++  const run=createVoiceChat({recognize:async()=>'  ', preserve:()=>count++, send:()=>count++});
++  assert.equal((await run()).state,'no_speech');assert.equal(count,0);
++  assert.equal(voicePayload('가'.repeat(2001)),null);
++});
++test('parallel starts and ambiguous transport error do not resend and draft stays',async()=>{
++  let resolveRecognition;
++  let draft=''; let count=0;
++  const run=createVoiceChat({recognize:()=>new Promise(res=>{resolveRecognition=res;}),preserve:v=>draft=v,send:async()=>{count++;throw Error('network');}});
++  const first=run();
++  assert.equal((await run()).state,'busy');
++  resolveRecognition('  안녕 하루  ');
++  assert.deepEqual(await first,{state:'unconfirmed',text:'안녕 하루'});
++  assert.equal(draft,'안녕 하루');
++  assert.equal(count,1);
++});
++test('recognition denial creates zero chat requests',async()=>{
++ const run=createVoiceChat({recognize:async()=>{throw Error('MIC_DENIED');},preserve:()=>assert.fail(),send:()=>assert.fail()});
++ await assert.rejects(run(),/MIC_DENIED/);
++});
