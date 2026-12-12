@@ -525,7 +525,13 @@ class DurableQueue:
                 AND (? IS NULL OR review_after<=?) ORDER BY rowid LIMIT 1""", (now, now)).fetchone()
             if row is None:
                 return None
-            return row[0], json.loads(row[1]) if row[1] is not None else None
+            try:
+                receipt = json.loads(row[1]) if row[1] is not None else None
+            except (TypeError, ValueError):
+                # Retain the task identity so the reviewer can quarantine the
+                # malformed receipt rather than stall every later review.
+                receipt = None
+            return row[0], receipt
 
     def defer_review(self, tid, now, reason, delay=120):
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
