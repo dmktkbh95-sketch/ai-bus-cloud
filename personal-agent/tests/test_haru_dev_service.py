@@ -227,8 +227,10 @@ class IndependentServiceTests(unittest.TestCase):
                 self.assertEqual(service().tick(catalog, approval, work, evidence).get("task_id"), "task-2")
                 self.assertEqual(self.queue.completed_ids(), {"task-1"})
                 self.assertEqual(self.queue.pending_review()[0], "task-2")
-                self.assertEqual(service().tick(catalog, approval, work, evidence)["state"], "idle")
-                self.assertEqual(service().tick(catalog, approval, work, evidence)["state"], "idle")
+                self.assertEqual(service().tick(catalog, approval, work, evidence),
+                                 {"state": "idle", "idle_reason": "no_ready_work"})
+                self.assertEqual(service().tick(catalog, approval, work, evidence),
+                                 {"state": "idle", "idle_reason": "no_ready_work"})
         self.assertEqual(self.queue.completed_ids(), {"task-1", "task-2"})
         self.assertIsNone(self.queue.pending_review())
         self.assertEqual([m for m, _ in self.requests],

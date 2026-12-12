@@ -87,7 +87,8 @@ def admit_approved(queue, catalog_path, approval_path):
 def run_approved_code_task(queue, catalog_path, approval_path, worker, *,
                            scheduler, ledger, repo_root, work_root, evidence_root,
                            paid_enabled=False, base="haru/backlog-300", allow_unrelated_review=False,
-                           prepare_author=None, local_validation=False, independent_author_slots=1):
+                           prepare_author=None, local_validation=False, independent_author_slots=1,
+                           include_idle_reason=False):
     """Run one worker tick using host-owned, trusted adapters."""
     runner = CodeRunner(queue, repo_root, work_root, evidence_root,
                         BudgetedModelPatch(scheduler, ledger, paid_enabled=paid_enabled),
@@ -96,11 +97,12 @@ def run_approved_code_task(queue, catalog_path, approval_path, worker, *,
     if tasks and prepare_author is not None:
         prepare_author()
     _admit_tasks(queue, tasks)
+    idle_options = {"include_idle_reason": True} if include_idle_reason else {}
     if allow_unrelated_review:
         return runner.run_once(worker, require_review=True, approved_tasks=tasks,
                                allow_unrelated_review=True,
-                               independent_author_slots=independent_author_slots)
-    return runner.run_once(worker, require_review=True, approved_tasks=tasks)
+                               independent_author_slots=independent_author_slots, **idle_options)
+    return runner.run_once(worker, require_review=True, approved_tasks=tasks, **idle_options)
 
 
 def run_forever(queue, catalog_path, approval_path, runner_factory, stop=None, idle_seconds=5):
