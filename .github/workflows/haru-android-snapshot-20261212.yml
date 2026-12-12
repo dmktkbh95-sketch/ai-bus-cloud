@@ -1,0 +1,84 @@
+name: HARU Android snapshot 20261212
+on:
+  push:
+    branches: [build/haru-android-20261212]
+    paths:
+      - '.github/workflows/haru-android-snapshot-20261212.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: personal-agent
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check original frontend
+        run: |
+          python -B tests/verify_frontend.py
+          for f in app/js/*.js; do node --input-type=module --check < "$f"; done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+      - name: Generate native Android client
+        run: |
+          npm install --ignore-scripts --no-audit --no-fund --save-exact @capacitor/core@6.2.0 @capacitor/android@6.2.0 @capacitor/cli@6.2.0
+          npx --no-install cap add android
+          npx --no-install cap sync android
+      - name: Set private preview version and manifest
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+          ns = 'http://schemas.android.com/apk/res/android'
+          ET.register_namespace('android', ns)
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          tree = ET.parse(p)
+          app = tree.find('application')
+          assert app is not None
+          app.set('{'+ns+'}allowBackup', 'false')
+          app.set('{'+ns+'}usesCleartextTraffic', 'false')
+          tree.write(p, encoding='utf-8', xml_declaration=True)
+          p = Path('android/app/build.gradle')
+          s = p.read_text()
+          s, n = re.subn(r'versionName\s+"[^"]+"', 'versionName "0.4.3-preview.20261212"', s)
+          assert n == 1
+          s, n = re.subn(r'versionCode\s+\d+', 'versionCode 20261212', s)
+          assert n == 1
+          p.write_text(s)
+          PY
+      - name: Build signed debug APK and record provenance
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+          cd ..
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/HARU-20261212-preview.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/HARU-20261212-preview.apk
+          (cd dist && sha256sum HARU-20261212-preview.apk > SHA256SUMS.txt)
+          printf '%s\n' "$GITHUB_SHA" > dist/SOURCE_COMMIT.txt
+          printf '%s\n' 'd2fa8757a6556ae75482b87e149879f61f22d336' > dist/APP_BASE_COMMIT.txt
+          TZ=Asia/Seoul date -Iseconds > dist/BUILT_AT_KST.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HARU-20261212-preview-apk
+          path: personal-agent/dist/
+          if-no-files-found: error
+          retention-days: 7
