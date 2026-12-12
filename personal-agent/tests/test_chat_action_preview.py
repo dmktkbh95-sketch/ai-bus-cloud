@@ -30,7 +30,9 @@ class ShadowHTTPTest(TestCase):
         app.init_db()
         self.server=app.ThreadingHTTPServer(("127.0.0.1",0),app.Handler)
         self.addCleanup(self.server.server_close)
-        self.thread=threading.Thread(target=self.server.serve_forever,daemon=True)
+        # The loopback fixture shuts down after each case, not every 0.5 seconds.
+        self.thread=threading.Thread(target=self.server.serve_forever,
+                                     kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
         self.addCleanup(self.thread.join,4)
         self.addCleanup(self.server.shutdown)
