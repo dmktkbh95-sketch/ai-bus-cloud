@@ -17,34 +17,80 @@ SHA = re.compile(r"[0-9a-f]{40}")
 MAX_WORKERS = 20
 GIB = 1024 ** 3
 
+def linux_limits(cpus, available, proc=Path("/proc/self")):
+    """Read cgroup-v2 limits at the process and visible ancestors."""
+    try:
+        entries = [row.split(":", 2)[2] for row in (proc / "cgroup").read_text().splitlines() if row.startswith("0::")]
+        if len(entries) != 1:
+            raise ValueError("unknown cgroup")
+        relative = Path(entries[0])
+        if not relative.is_absolute() or ".." in relative.parts:
+            raise ValueError("invalid cgroup")
+        mounts = []
+        for row in (proc / "mountinfo").read_text().splitlines():
+            left, sep, right = row.partition(" - ")
+            if sep and right.split()[0] == "cgroup2":
+                fields = left.split()
+                if fields[3] == "/" and chr(92) not in fields[4]:
+                    mounts.append(Path(fields[4]))
+        if len(mounts) != 1 or available is None:
+            raise ValueError("unresolved cgroup mount or memory")
+        mount = mounts[0].resolve(strict=True)
+        group = (mount / relative.relative_to("/")).resolve(strict=True)
+        if not group.is_relative_to(mount):
+            raise ValueError("invalid cgroup path")
+        for node in (group, *group.parents):
+            if not node.is_relative_to(mount):
+                break
+            cpu_file, mem_file = node / "cpu.max", node / "memory.max"
+            if node == mount and not cpu_file.exists() and not mem_file.exists():
+                break
+            quota, period = cpu_file.read_text().split()
+            period = int(period)
+            if period <= 0:
+                raise ValueError("invalid cpu period")
+            if quota != "max":
+                quota = int(quota)
+                if quota <= 0:
+                    raise ValueError("invalid cpu quota")
+                cpus = min(cpus, max(1, quota // period))
+            current = int((node / "memory.current").read_text())
+            if current < 0:
+                raise ValueError("invalid memory use")
+            for name in ("memory.max", "memory.high"):
+                limit = (node / name).read_text().strip()
+                if limit != "max":
+                    maximum = int(limit)
+                    if maximum < 0:
+                        raise ValueError("invalid memory limit")
+                    available = min(available, max(0, maximum - current))
+            if node == mount:
+                break
+        return cpus, available, True
+    except (OSError, ValueError, IndexError, RuntimeError):
+        return min(cpus, 1), available, False
+
+
 def capacity(requested, cpus=None, available=None):
     if type(requested) is not int or not 1 <= requested <= MAX_WORKERS:
         raise ValueError("workers must be 1..20")
+    observed = cpus is None or available is None
     if cpus is None:
         cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
-        try:
-            quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
-            if quota != "max":
-                cpus = min(cpus, max(1, int(quota) // int(period)))
-        except (OSError, ValueError, ZeroDivisionError):
-            pass
     if available is None:
         try:
             fields = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
             available = int(fields["MemAvailable"].split()[0]) * 1024
-            limit = Path("/sys/fs/cgroup/memory.max")
-            if limit.exists() and limit.read_text().strip() != "max":
-                available = min(available, int(limit.read_text()) - int(Path("/sys/fs/cgroup/memory.current").read_text()))
         except (OSError, KeyError, ValueError):
             available = None
     if type(cpus) is not int or cpus < 1:
         raise ValueError("invalid cpu measurement")
     if available is not None and (type(available) is not int or available < 0):
         return 0
-    # Unknown memory => do not expand beyond existing baseline.
+    if observed and os.name == "posix" and Path("/proc/self").exists():
+        cpus, available, _ = linux_limits(cpus, available)
     if available is None:
-        return min(requested, max(1, cpus - 1), 2)
-    # Reserve 1 GiB for host and 1.5 GiB per independent test process.
+        return min(requested, 1)
     memory_slots = max(0, (available - GIB) // (3 * GIB // 2))
     return min(requested, max(1, cpus - 1), memory_slots)
 
