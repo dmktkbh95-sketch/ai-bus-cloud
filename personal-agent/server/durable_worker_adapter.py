@@ -6,14 +6,16 @@ class SafeRetry(Exception):
 
 def run_once(queue: DurableQueue, worker, clock, executor, receipt_validator, *,
              require_review=False, approved_tasks=None, allow_unrelated_review=False,
-             independent_author_slots=1, max_attempts=2):
+             independent_author_slots=1, max_attempts=2, include_idle_reason=False):
     if type(max_attempts) is not int or not 1 <= max_attempts <= 5:
         raise ValueError("invalid_retry_attempt_limit")
+    idle_details = {}
+    extra = {"idle_details": idle_details} if include_idle_reason else {}
     claim = queue.claim(worker, int(clock()), require_review=require_review,
                         approved_tasks=approved_tasks, allow_unrelated_review=allow_unrelated_review,
-                        independent_author_slots=independent_author_slots)
+                        independent_author_slots=independent_author_slots, **extra)
     if claim is None:
-        return {"state": "idle"}
+        return {"state": "idle", **idle_details}
     task_id, token = claim
     stale = {"state": "stale_lease", "task_id": task_id}
     try:

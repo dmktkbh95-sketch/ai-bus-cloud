@@ -317,8 +317,12 @@ class DurableQueue:
 
     def claim(self, worker, now, ttl=300, max_workers=2, *,
               require_review=False, approved_tasks=None, allow_unrelated_review=False,
-              independent_author_slots=1):
-        """Claim a task, optionally waiting for review before starting another."""
+              independent_author_slots=1, idle_details=None):
+        """Claim a task; optionally report a fixed idle code from the same transaction."""
+        def idle(reason):
+            if idle_details is not None:
+                idle_details["idle_reason"] = reason
+            return None
         if (not isinstance(worker, str) or not worker.strip()
                 or not _positive_number(ttl) or type(max_workers) is not int or max_workers <= 0
                 or type(now) not in (int, float) or not math.isfinite(now)
@@ -328,30 +332,37 @@ class DurableQueue:
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
             approved = None
+            unfinished_dependency = False
             if approved_tasks is not None:
                 completed = _reviewed_completed_ids(c)
-                approved = {
-                    task["id"]: json.dumps(task, sort_keys=True, ensure_ascii=False)
-                    for task in approved_tasks if _dependencies(task).issubset(completed)
-                }
+                approved = {}
+                for task in approved_tasks:
+                    if _dependencies(task).issubset(completed):
+                        approved[task["id"]] = json.dumps(task, sort_keys=True, ensure_ascii=False)
+                    elif idle_details is not None:
+                        unfinished_dependency = True
             expired = c.execute("SELECT id FROM tasks WHERE state='leased' AND expires<=?", (now,)).fetchall()
             for (tid,) in expired:
                 c.execute("UPDATE tasks SET state='review_required',failure='lease_expired_unknown_effect' WHERE id=?", (tid,))
                 c.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'lease_expired','{}')", (tid,))
-            if require_review and not allow_unrelated_review and c.execute("""SELECT 1 FROM tasks
-                WHERE state IN ('leased', 'awaiting_review', 'review_required') LIMIT 1""").fetchone():
-                return None
+            if require_review and not allow_unrelated_review:
+                blocker = c.execute("""SELECT state FROM tasks
+                    WHERE state IN ('leased', 'awaiting_review', 'review_required') LIMIT 1""").fetchone()
+                if blocker:
+                    return idle({"leased": "serial_lease_active",
+                                 "awaiting_review": "awaiting_independent_review",
+                                 "review_required": "review_required"}[blocker[0]])
             if require_review and allow_unrelated_review and c.execute("""SELECT 1 FROM tasks
                 WHERE state='review_required' AND receipt IS NULL AND publication_ref IS NULL LIMIT 1""").fetchone():
-                return None
+                return idle("reconciliation_required")
             # One active lease per worker identity, even across independent DB connections.
             if c.execute("SELECT 1 FROM tasks WHERE state='leased' AND worker=?", (worker,)).fetchone():
-                return None
+                return idle("worker_has_lease")
             active = c.execute("SELECT paths FROM tasks WHERE state='leased'").fetchall()
             author_capacity = (independent_author_slots if require_review and allow_unrelated_review
                                else max_workers)
             if len(active) >= author_capacity:
-                return None
+                return idle("author_capacity")
             reserved = active
             if require_review and allow_unrelated_review:
                 reserved += c.execute("""SELECT paths FROM tasks
@@ -368,21 +379,39 @@ class DurableQueue:
             # Older databases have no trustworthy enqueue time for existing rows.
             c.execute("""UPDATE tasks SET ready_since=? WHERE state='ready'
                          AND ready_since IS NULL AND retry_after<=?""", (now, now))
+            scope_mismatch = reserved_path = retry_path = False
             for candidate in c.execute("""SELECT id,token,paths,payload FROM tasks
                 WHERE state='ready' AND retry_after<=?
                 ORDER BY MIN(?, base_priority +
                     CAST(MAX(0, ? - ready_since) / ? AS INTEGER)) DESC, rowid""",
                 (now, MAX_PRIORITY, now, PRIORITY_AGING_SECONDS)):
                 if approved is not None and approved.get(candidate[0]) != candidate[3]:
+                    scope_mismatch = True
                     continue
                 paths = {_path_key(p) for p in json.loads(candidate[2])}
-                if (reserved and (not paths or active_empty or paths & occupied)
-                        or delayed and (not paths or delayed_empty or paths & delayed_paths)):
+                if reserved and (not paths or active_empty or paths & occupied):
+                    reserved_path = True
+                    continue
+                if delayed and (not paths or delayed_empty or paths & delayed_paths):
+                    retry_path = True
                     continue
                 row = candidate[:2]
                 break
             if not row:
-                return None
+                # Prefer an actual eligible contender's blocker to unrelated rows.
+                if reserved_path:
+                    return idle("path_reserved")
+                if retry_path:
+                    return idle("retry_path_reserved")
+                if delayed:
+                    return idle("retry_not_due")
+                if unfinished_dependency:
+                    return idle("dependency_review_missing")
+                if scope_mismatch:
+                    return idle("scope_missing_or_changed")
+                if approved == {}:
+                    return idle("no_approved_work")
+                return idle("no_ready_work")
             tid, token = row
             c.execute("""UPDATE tasks SET state='leased',token=?,worker=?,expires=?,attempts=attempts+1,
                          publication_ref=NULL WHERE id=?""",

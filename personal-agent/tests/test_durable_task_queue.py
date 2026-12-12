@@ -170,6 +170,94 @@ class DurableQueueTests(unittest.TestCase):
             self.assertEqual(executions, [])
             self.assertIsNone(q.pending_review())
 
+    def test_idle_diagnostics_use_the_actual_claim_decision(self):
+        def item(tid, path=None, deps=()):
+            return {"id": tid, "state": "candidate", "paths": [path or tid + ".py"],
+                    "depends_on": list(deps)}
+
+        a, b, c = (item(tid) for tid in "abc")
+        overlap = item("b", "a.py")
+        dependency = item("d", deps=("a",))
+
+        def seed(q, *tasks):
+            q.admit(tasks, {t["id"] for t in tasks}, now=100)
+
+        def awaiting_review(q):
+            seed(q, a, b)
+            self.assertEqual(q.claim("first", 100), ("a", 1))
+            self.assertTrue(q.finish("a", "first", 1, 101, {
+                "task_id": "a", "lease_token": 1, "commit_sha": "a" * 40,
+            }))
+
+        def full_capacity(q):
+            seed(q, a, b, c)
+            self.assertEqual(q.claim("first", 100), ("a", 1))
+            self.assertEqual(q.claim("second", 100), ("b", 1))
+
+        def path_held(q):
+            seed(q, a, overlap)
+            self.assertEqual(q.claim("first", 100), ("a", 1))
+
+        def retry(q, *more):
+            seed(q, a, *more)
+            self.assertEqual(q.claim("first", 100), ("a", 1))
+            self.assertTrue(q.fail("a", "first", 1, 101, "fixture",
+                                   retryable=True, retry_delay=60))
+
+        scenarios = [
+            ("no_ready_work", lambda q: None, {}),
+            ("no_approved_work", lambda q: None, {"approved_tasks": []}),
+            ("scope_missing_or_changed", lambda q: seed(q, a), {"approved_tasks": []}),
+            ("dependency_review_missing", lambda q: seed(q, dependency),
+             {"approved_tasks": [dependency]}),
+            ("awaiting_independent_review", awaiting_review, {"require_review": True}),
+            ("author_capacity", full_capacity, {}),
+            ("path_reserved", path_held, {}),
+            ("retry_not_due", retry, {}),
+            ("retry_path_reserved", lambda q: retry(q, overlap), {}),
+            ("worker_has_lease", path_held, {"worker": "first"}),
+        ]
+        for reason, prepare, opts in scenarios:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as d:
+                q = DurableQueue(Path(d) / "queue.db")
+                prepare(q)
+                opts = dict(opts)
+                worker = opts.pop("worker", "next")
+                def dispatch(*_):
+                    self.fail("idle diagnostics must not dispatch")
+                before = q.path.read_bytes()
+                result = run_once(q, worker, lambda: 102, dispatch, lambda *_: False,
+                                  include_idle_reason=True, **opts)
+                self.assertEqual(result, {"state": "idle", "idle_reason": reason})
+                self.assertEqual(q.path.read_bytes(), before)
+
+    def test_idle_diagnostics_preserve_expired_unknown_effect_reconciliation(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(Path(d) / "queue.db")
+            q.admit([{"id": tid, "state": "candidate", "paths": [tid + ".py"]}
+                     for tid in "ab"], {"a", "b"}, now=100)
+            self.assertEqual(q.claim("first", 100, ttl=1), ("a", 1))
+            def dispatch(*_):
+                self.fail("an expired unknown effect must not dispatch unrelated work")
+            result = run_once(q, "next", lambda: 102, dispatch, lambda *_: False,
+                              require_review=True, allow_unrelated_review=True,
+                              include_idle_reason=True)
+            self.assertEqual(result, {"state": "idle", "idle_reason": "reconciliation_required"})
+            self.assertIsNone(q.pending_review())
+            with sqlite3.connect(q.path) as db:
+                self.assertEqual(dict(db.execute("SELECT id,state FROM tasks")),
+                                 {"a": "review_required", "b": "ready"})
+
+    def test_idle_diagnostics_leave_successful_claim_result_unchanged(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(Path(d) / "queue.db")
+            q.admit([{"id": "a", "state": "candidate", "paths": ["a.py"]}], {"a"}, now=100)
+            def execute(tid, token):
+                return {"task_id": tid, "lease_token": token, "commit_sha": "a" * 40}
+            self.assertEqual(run_once(q, "w", lambda: 102, execute, lambda *_: True,
+                                      include_idle_reason=True),
+                             {"state": "awaiting_review", "task_id": "a"})
+
     def test_adapter_rejects_invalid_receipt_without_replay(self):
         with tempfile.TemporaryDirectory() as d:
             q = DurableQueue(str(Path(d)/"queue.db"))
