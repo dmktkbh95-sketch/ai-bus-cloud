@@ -68,8 +68,20 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
     reserved = [r for r in rows if r[1] in ("leased", "awaiting_review", "review_required")]
     delayed = [r for r in rows if r[1] == "ready" and r[4] > 0 and r[5] > now
                and r[0] in eligible_scope and approved.get(r[0]) == r[2]]
+    def validated_scope(value):
+        if type(value) is not list or not value or any(
+                type(p) is not str or not _valid_path(p) for p in value):
+            return None
+        return frozenset(value)
+
+    def stored_scope(r):
+        try:
+            return validated_scope(json.loads(r[3]))
+        except (TypeError, ValueError, RecursionError):
+            return None
+
     def paths(r):
-        return {_path_key(p) for p in json.loads(r[3])}
+        return {_path_key(p) for p in (stored_scope(r) or ())}
     reserved_paths = [paths(r) for r in reserved + delayed]
     occupied = set().union(*reserved_paths)
     empty_reservation = any(not p for p in reserved_paths)
@@ -92,7 +104,7 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
             reasons["reconciliation_required"] += 1
         elif len(active) >= slots:
             reasons["author_capacity"] += 1
-        elif reserved_paths and (empty_reservation or not paths(row) or occupied & paths(row)):
+        elif reserved_paths and (empty_reservation or not paths(row) or _paths_conflict(occupied, paths(row))):
             reasons["path_reserved"] += 1
         else:
             eligible.append(tid)
@@ -106,10 +118,9 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
     for row in rows:
         if row[0] not in eligible:
             continue
-        raw_paths = json.loads(row[3])
-        if (isinstance(raw_paths, list) and raw_paths
-                and all(_valid_path(p) for p in raw_paths)
-                and raw_paths == approved_paths.get(row[0])):
+        raw_paths = stored_scope(row)
+        expected = validated_scope(approved_paths.get(row[0]))
+        if raw_paths is not None and raw_paths == expected:
             scopes[row[0]] = {_path_key(p) for p in raw_paths}
     capacity = max(0, slots - len(active))
     wave, wave_blocked = _parallel_plan(eligible, scopes, occupied, capacity=capacity)
