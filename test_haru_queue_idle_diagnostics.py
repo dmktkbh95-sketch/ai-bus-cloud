@@ -115,5 +115,46 @@ class QueueDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result["ready_block_reasons"], {"scope_missing_or_changed": 1})
         self.assertEqual(result["eligible_ready_ids"], ["B"])
 
+    def test_parallel_wave_uses_available_slots_and_preserves_order(self):
+        tasks = self.configure(["A", "B", "C"])
+        self.q.admit(tasks, {"A", "B", "C"}, set())
+        self.assertEqual(self.inspect(slots=2)["parallel_wave_ids"], ["A", "B"])
+        self.q.claim("worker", 100, ttl=30)
+        result = self.inspect(101, 2)
+        self.assertEqual(result["parallel_wave_ids"], ["B"])
+        self.assertEqual(result["parallel_wave_capacity"], 1)
+        self.assertTrue(result["parallel_wave_advisory_only"])
+        self.assertFalse(result["dispatch_authorized"])
+
+    def test_parallel_wave_does_not_select_mutually_conflicting_tasks(self):
+        tasks = self.configure(["A", "B", "C"], same_path=True)
+        self.q.admit(tasks, {"A", "B", "C"}, set())
+        result = self.inspect(slots=3)
+        self.assertEqual(result["eligible_ready_ids"], ["A", "B", "C"])
+        self.assertEqual(result["parallel_wave_ids"], ["A"])
+        self.assertEqual(result["parallel_wave_block_reasons"],
+                         {"parallel_path_conflict": 2})
+
+    def test_parallel_wave_refuses_stored_scope_drift(self):
+        tasks = self.configure(["A", "B"])
+        self.q.admit(tasks, {"A", "B"}, set())
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE tasks SET paths=? WHERE id='A'",
+                       (json.dumps(["personal-agent/server/other.py"]),))
+        result = self.inspect(slots=2)
+        self.assertEqual(result["parallel_wave_ids"], ["B"])
+        self.assertEqual(result["parallel_wave_block_reasons"],
+                         {"invalid_path_scope": 1})
+
+    def test_parallel_wave_checks_parent_child_and_case_aliases(self):
+        from queue_idle_diagnostics import _parallel_plan
+        wave, blocked = _parallel_plan(
+            ["A", "B", "C", "D"],
+            {"A": {"src/a"}, "B": {"src/a/b.py"}, "C": {"src/c.py"},
+             "D": {"src/locked/file.py"}},
+            {"src/locked"}, capacity=4)
+        self.assertEqual(wave, ["A", "C"])
+        self.assertEqual(blocked, {"parallel_path_conflict": 2})
+
 if __name__ == "__main__":
     unittest.main()

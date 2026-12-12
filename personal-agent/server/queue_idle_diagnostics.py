@@ -6,7 +6,30 @@ import sqlite3
 from pathlib import Path
 
 from autonomous_code_loop import _approved_tasks
-from durable_task_queue import _path_key, _dependencies, _reviewed_completed_ids, MAX_PRIORITY, PRIORITY_AGING_SECONDS
+from durable_task_queue import _path_key, _dependencies, _reviewed_completed_ids, _valid_path, MAX_PRIORITY, PRIORITY_AGING_SECONDS
+
+
+def _paths_conflict(left, right):
+    return any(a == b or a.startswith(b + "/") or b.startswith(a + "/")
+               for a in left for b in right)
+
+
+def _parallel_plan(ordered, scopes, occupied, *, capacity):
+    """Conservative priority-preserving advice, never a claim or dispatch."""
+    chosen, used = [], set(occupied)
+    blocked = Counter()
+    for tid in ordered:
+        scope = scopes.get(tid)
+        if not scope:
+            blocked["invalid_path_scope"] += 1
+        elif _paths_conflict(scope, used):
+            blocked["parallel_path_conflict"] += 1
+        elif len(chosen) >= capacity:
+            blocked["parallel_capacity"] += 1
+        else:
+            chosen.append(tid)
+            used.update(scope)
+    return chosen, dict(blocked)
 
 
 def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
@@ -32,6 +55,7 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
         # read transaction. A raw completed state alone is not enough.
         completed = _reviewed_completed_ids(db)
     eligible_scope = {t["id"] for t in tasks if _dependencies(t).issubset(completed)}
+    approved_paths = {t["id"]: t["paths"] for t in tasks}
     existing = {r[0] for r in rows}
     missing = [t["id"] for t in tasks if t["id"] not in existing
                and t["id"] in eligible_scope]
@@ -74,8 +98,26 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
     # Report the same bounded aging order as claim; ties preserve rowid.
     generic_precedes_ux = bool(eligible and eligible[0].startswith("H300-")
                                and any(t.startswith("UX-") for t in eligible[1:]))
+    # A path-safe wave is narrower than the individual eligibility list.
+    # Re-check stored scope against the approved manifest; stale snapshots
+    # still require the existing transactional claim before any execution.
+    scopes = {}
+    for row in rows:
+        if row[0] not in eligible:
+            continue
+        raw_paths = json.loads(row[3])
+        if (isinstance(raw_paths, list) and raw_paths
+                and all(_valid_path(p) for p in raw_paths)
+                and raw_paths == approved_paths.get(row[0])):
+            scopes[row[0]] = {_path_key(p) for p in raw_paths}
+    capacity = max(0, slots - len(active))
+    wave, wave_blocked = _parallel_plan(eligible, scopes, occupied, capacity=capacity)
     return {
         "eligible_ready_ids": eligible,
+        "parallel_wave_ids": wave,
+        "parallel_wave_block_reasons": wave_blocked,
+        "parallel_wave_capacity": capacity,
+        "parallel_wave_advisory_only": True,
         "unadmitted_dependency_ready_ids": missing,
         "unadmitted_dependency_blocked_ids": blocked_deps,
         "ready_block_reasons": dict(reasons),
