@@ -65,6 +65,42 @@ class IndependentServiceTests(unittest.TestCase):
             with self.assertRaises(ReachedInitialization):
                 main()
 
+    def test_compact_author_keeps_reservation_and_reconstructs_exact_source(self):
+        path = next(iter(self.source))
+        source = {path: "x = 1\ny = 2\n"}
+        calls = []
+        def transport(model, messages, schema, *args):
+            calls.append(json.loads(messages[-1]["content"]))
+            self.assertEqual(schema["properties"][path]["type"], "array")
+            return json.dumps({path: [{"search": "x = 1", "replace": "x = 3"}]})
+        scheduler = LocalScheduler(self.path, ["code-model"], "review-model", transport=transport)
+        scheduler.compact_edits = True
+        patcher = BudgetedModelPatch(scheduler, None)
+        result = patcher(self.task, source)
+        self.assertEqual(result.files[path], "x = 3\ny = 2\n")
+        self.assertEqual(calls[0]["edit_format"], "search_replace")
+        self.assertEqual(result.evidence["reserved_krw"], 0)
+        with self.assertRaisesRegex(ValueError, "free_quota_not_reserved"):
+            patcher(self.task, source)
+        self.assertEqual(len(calls), 1)
+
+    def test_compact_ambiguous_or_invalid_edits_fail_closed(self):
+        path = next(iter(self.source))
+        source = {path: "x = 1\nx = 1\n"}
+        replies = iter([
+            {path: [{"search": "x = 1", "replace": "x = 2"}]},
+            {path: [{"search": source[path], "replace": "def invalid("}]},
+        ])
+        scheduler = LocalScheduler(self.path, ["code-model"], "review-model",
+                                   transport=lambda *_: json.dumps(next(replies)))
+        scheduler.compact_edits = True
+        for attempt in (1, 2):
+            with self.assertRaisesRegex(ValueError, "compact_edit_rejected"):
+                BudgetedModelPatch(scheduler, None)(self.task, source, attempt=attempt)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT state FROM model_calls ORDER BY rowid").fetchall(),
+                             [("rejected",), ("rejected",)])
+
     def test_local_author_dispatch_survives_restart_without_replay(self):
         result = BudgetedModelPatch(self.scheduler(), None)(self.task, self.source)
         self.assertEqual(result.files, dict.fromkeys(self.source, "new code"))
