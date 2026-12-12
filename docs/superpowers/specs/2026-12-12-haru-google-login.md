@@ -1,0 +1,2 @@
+# HARU Google login
+The Base44 Android app replaces manual server-token entry with Android Credential Manager Sign in with Google. Only the configured verified personal Google account is allowed. The server validates an ID token with Google's official verifier and the Web OAuth client audience plus a short-lived one-use challenge. It grants its own revocable restricted session, never the legacy admin token. Legacy clients and operation remain unchanged. Test in isolation before requesting separate production approval.

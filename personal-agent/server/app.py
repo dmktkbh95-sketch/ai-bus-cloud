@@ -87,6 +87,7 @@ from urllib.parse import parse_qs, urlsplit, urlparse
 
 import action_preview
 import context
+from google_login import GoogleLogin, GoogleLoginError
 import jobs
 import memory
 import providers
@@ -307,19 +308,29 @@ def origin_allowed(origin, host_header=''):
             parts.netloc.lower() == host_header.strip().lower())
 
 
+def google_login_service():
+    client = env_text('HARU_GOOGLE_CLIENT_ID')
+    subject = env_text('HARU_GOOGLE_OWNER_SUB')
+    email = env_text('HARU_GOOGLE_OWNER_EMAIL')
+    if (not auth_token() or not re.fullmatch(r'[A-Za-z0-9_-]+\.apps\.googleusercontent\.com', client)
+            or not re.fullmatch(r'[0-9]{1,64}', subject) or not email or '@' not in email):
+        return None
+    return GoogleLogin(client_id=client, subject=subject, owner_email=email, db=DB_PATH)
+
+
+def request_token(headers):
+    direct = (headers.get('x-haru-token') or '').strip()
+    auth = (headers.get('authorization') or '').strip()
+    return direct or (auth[7:].strip() if auth.lower().startswith('bearer ') else '')
+
+
 def token_matches(headers):
     """헤더의 토큰이 HARU_TOKEN과 같은지(시간 비교). 토큰이 설정돼 있지 않으면 검사하지 않는다."""
     token = auth_token()
     if not token:
         return True
-    given = (headers.get('x-haru-token') or '').strip()
-    if not given:
-        auth = (headers.get('authorization') or '').strip()
-        if auth.lower().startswith('bearer '):
-            given = auth[7:].strip()
-    if not given:
-        return False
-    return hmac.compare_digest(given, token)
+    given = request_token(headers)
+    return bool(given) and hmac.compare_digest(given.encode('utf-8'), token.encode('utf-8'))
 
 
 # ---------------------------------------------------------------- DB
@@ -955,6 +966,14 @@ class Handler(BaseHTTPRequestHandler):
         """토큰이 설정돼 있으면 /api/* · /v1/* 는 토큰이 맞아야 한다."""
         if token_matches(self.headers):
             return True
+        login = google_login_service()
+        if login:
+            try:
+                if login.allows(request_token(self.headers), self.command, urlparse(self.path).path):
+                    return True
+            except sqlite3.Error:
+                self._error(503, '로그인 세션을 확인할 수 없어요.')
+                return False
         message = ('인증이 필요해요. 서버에 설정된 토큰을 X-Haru-Token 헤더(또는 '
                    'Authorization: Bearer <토큰>)로 보내 주세요.')
         if style == 'openai':
@@ -1143,9 +1162,42 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._error(404, '없는 API 경로입니다.')
 
+    def _handle_google_login(self, path):
+        login = google_login_service()
+        if login is None:
+            self._error(503, 'Google 로그인이 아직 연결되지 않았어요.', code='google_not_configured')
+            return
+        try:
+            if path.endswith('/challenge'):
+                self._json(200, {'ok': True, 'clientId': login.client_id, 'nonce': login.challenge()})
+            elif path.endswith('/logout'):
+                login.revoke(request_token(self.headers))
+                self._json(200, {'ok': True})
+            else:
+                body, error = self._read_json(limit=12000)
+                if error:
+                    self._error(*error)
+                    return
+                if not isinstance(body, dict):
+                    self._error(400, '잘못된 Google 로그인 요청이에요.')
+                    return
+                session = login.exchange(body.get('idToken'), body.get('nonce'))
+                self._json(200, {'ok': True, 'session': session})
+        except GoogleLoginError as e:
+            if str(e) == 'login_busy':
+                self._error(429, '잠시 뒤 Google 로그인을 다시 시도해 주세요.')
+            else:
+                self._error(401, '이 Google 계정으로 로그인할 수 없어요.')
+        except sqlite3.Error:
+            self._error(503, '로그인 세션을 처리할 수 없어요.')
+
     def do_POST(self):
         self._started = time.time()
         path = urlparse(self.path).path
+
+        if path in ('/api/auth/google/challenge', '/api/auth/google/exchange', '/api/auth/google/logout'):
+            self._handle_google_login(path)
+            return
 
         if path == '/v1' or path.startswith('/v1/'):
             if not self._require_auth('openai'):

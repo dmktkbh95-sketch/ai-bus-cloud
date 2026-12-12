@@ -1,0 +1,334 @@
+--- a/src/components/auth/LoginPage.jsx
++++ b/src/components/auth/LoginPage.jsx
+@@ -1,53 +1,36 @@
+-import { Lock, LogIn } from 'lucide-react';
++import { LogIn } from 'lucide-react';
+ import { useState } from 'react';
+ import { AuthLayout } from '@/components/auth/AuthLayout';
+ import { AuthError, SubmitButton } from '@/components/auth/parts';
+-import { Input } from '@/components/ui/input';
+-import { Label } from '@/components/ui/label';
+-import { connect } from '@/lib/haru-runtime.mjs';
+-import { DEFAULT_HARU_ORIGIN } from '@/lib/legacy-api.mjs';
++import { GoogleIcon } from '@/components/auth/GoogleIcon';
++import { googleSignIn } from '@/lib/google-login.mjs';
+ import { safeReturnTo } from '@/lib/authReturnTo';
+ 
+ export function LoginPage() {
+-  const [token, setToken] = useState('');
+   const [error, setError] = useState('');
+   const [busy, setBusy] = useState(false);
+ 
+   async function submit(e) {
+     e.preventDefault();
++    if (busy) return;
+     setBusy(true);
+     setError('');
+     try {
+-      await connect(DEFAULT_HARU_ORIGIN, token, 'auto');
++      await googleSignIn();
+       location.assign(safeReturnTo());
+     } catch (err) {
+-      setError(err.message);
++      setError(err.message || 'Google 로그인에 실패했어요. 다시 시도해 주세요.');
+       setBusy(false);
+     }
+   }
+-
+   return (
+     <AuthLayout icon={LogIn} title="HARU" subtitle="내 개인 AI 비서를 시작합니다">
+       <AuthError>{error}</AuthError>
+       <form onSubmit={submit} className="space-y-4">
+-        <div className="space-y-2">
+-          <Label htmlFor="login-token">접속 코드</Label>
+-          <div className="relative">
+-            <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+-            <Input
+-              id="login-token"
+-              type="password"
+-              autoComplete="current-password"
+-              placeholder="접속 코드를 입력하세요"
+-              value={token}
+-              onChange={(e) => setToken(e.target.value)}
+-              className="h-12 pl-10"
+-              required
+-            />
+-          </div>
+-          <p className="text-xs text-muted-foreground">한 번 로그인하면 앱을 다시 열어도 유지됩니다.</p>
+-        </div>
+-        <SubmitButton busy={busy} busyLabel="확인 중...">시작하기</SubmitButton>
++        <SubmitButton busy={busy} busyLabel="로그인 중…">
++          <GoogleIcon className="mr-2 h-5 w-5" /> Google로 계속하기
++        </SubmitButton>
++        <p className="text-center text-xs text-muted-foreground">허용된 Google 계정으로 로그인하세요.</p>
+       </form>
+     </AuthLayout>
+   );
+--- a/src/lib/AuthContext.jsx
++++ b/src/lib/AuthContext.jsx
+@@ -1,6 +1,7 @@
+ import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+ import { createContext, useContext, useMemo } from "react";
+ import { base44 } from "@/api/base44Client";
++import { restoreNativeGoogleSession } from '@/lib/haru-runtime.mjs';
+ import { currentUrl } from "@/lib/authReturnTo";
+ 
+ /**
+@@ -14,6 +15,7 @@
+ export const authQuery = queryOptions({
+   queryKey: ["auth", "me"],
+   queryFn: async () => {
++    await restoreNativeGoogleSession();
+     // No token means no session; /me could only answer 401.
+     if (!base44.auth.hasToken()) return { user: null, error: null };
+     try {
+--- /dev/null
++++ b/src/lib/google-login.mjs
+@@ -0,0 +1,23 @@
++import { DEFAULT_HARU_ORIGIN, request } from './legacy-api.mjs';
++
++export const nativeGoogle = () => globalThis.Capacitor?.getPlatform?.() === 'android'
++  ? globalThis.Capacitor.Plugins?.HaruGoogle : undefined;
++const sessionFormat = /^[A-Za-z0-9_-]{43}$/;
++export const authRequest = (path, body, token = '') => request(DEFAULT_HARU_ORIGIN, path, 'POST', body, 12000, token);
++
++export async function googleSignIn(plugin = nativeGoogle(), send = authRequest) {
++  if (!plugin?.credential || !plugin?.saveSession) throw Error('Google 로그인은 HARU Android 앱에서 사용할 수 있어요.');
++  const {clientId, nonce} = await send('/api/auth/google/challenge', {});
++  if (!/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(clientId) || !sessionFormat.test(nonce))
++    throw Error('Google 로그인 설정을 확인할 수 없어요.');
++  const {idToken} = await plugin.credential({clientId, nonce});
++  if (!idToken) throw Error('Google 로그인에서 계정을 선택하지 않았어요.');
++  const {session} = await send('/api/auth/google/exchange', {idToken, nonce});
++  if (!sessionFormat.test(session)) throw Error('HARU 로그인 세션을 만들지 못했어요.');
++  try {
++    await plugin.saveSession({session});
++  } catch {
++    await send('/api/auth/google/logout', {}, session).catch(() => {});
++    throw Error('이 기기에 로그인 상태를 저장하지 못했어요.');
++  }
++}
+--- a/src/lib/haru-runtime.mjs
++++ b/src/lib/haru-runtime.mjs
+@@ -1,4 +1,15 @@
+ import * as api from './legacy-api.mjs';
++import { authRequest, nativeGoogle } from './google-login.mjs';
++
++let googleSession = null;
++export async function restoreNativeGoogleSession() {
++  const plugin = nativeGoogle();
++  if (!plugin) return;
++  const {session} = await plugin.readSession();
++  googleSession = /^[A-Za-z0-9_-]{43}$/.test(session || '')
++    ? {token:session, origin:api.DEFAULT_HARU_ORIGIN, model:'auto'}
++    : null;
++}
+ 
+ const SESSION = 'haru.aws.session.v1';
+ const unsupported = () => { throw new Error('현재 HARU 서버 계약에서 지원이 확인되지 않은 기능입니다.'); };
+@@ -6,6 +17,7 @@
+ 
+ function readStoredSession() {
+   if (!browser()) return null;
++  if (nativeGoogle()) return googleSession;
+   for (const store of [globalThis.localStorage, globalThis.sessionStorage]) {
+     try {
+       const raw = store?.getItem(SESSION);
+@@ -370,7 +382,13 @@
+     await runtime.health();
+     return { id: 'haru-local-session', full_name: 'HARU', email: readStoredSession()?.origin || api.DEFAULT_HARU_ORIGIN };
+   },
+-  logout: () => {
++  logout: async () => {
++    const session = googleSession;
++    googleSession = null;
++    if (nativeGoogle()) {
++      await nativeGoogle().clearSession();
++      if (session) await authRequest('/api/auth/google/logout', {}, session.token).catch(() => {});
++    }
+     clearStoredSession();
+     location.assign('/login');
+   },
+--- /dev/null
++++ b/native-android/HaruGooglePlugin.java
+@@ -0,0 +1,121 @@
++package com.haru.base44.integration;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++import android.os.CancellationSignal;
++import android.security.keystore.KeyGenParameterSpec;
++import android.security.keystore.KeyProperties;
++import android.util.Base64;
++import androidx.credentials.Credential;
++import androidx.credentials.CredentialManager;
++import androidx.credentials.CredentialManagerCallback;
++import androidx.credentials.CustomCredential;
++import androidx.credentials.GetCredentialRequest;
++import androidx.credentials.GetCredentialResponse;
++import androidx.credentials.exceptions.GetCredentialException;
++import com.getcapacitor.JSObject;
++import com.getcapacitor.Plugin;
++import com.getcapacitor.PluginCall;
++import com.getcapacitor.PluginMethod;
++import com.getcapacitor.annotation.CapacitorPlugin;
++import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
++import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
++import java.nio.charset.StandardCharsets;
++import java.security.KeyStore;
++import javax.crypto.Cipher;
++import javax.crypto.KeyGenerator;
++import javax.crypto.SecretKey;
++import javax.crypto.spec.GCMParameterSpec;
++
++@CapacitorPlugin(name = "HaruGoogle")
++public class HaruGooglePlugin extends Plugin {
++    private static final String KEY_ALIAS = "haru-google-session-v1";
++    private CredentialManager manager() { return CredentialManager.create(getContext()); }
++
++    @PluginMethod public void credential(PluginCall call) {
++        String client = call.getString("clientId", "");
++        String nonce = call.getString("nonce", "");
++        if (!client.matches("[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com")
++                || !nonce.matches("[A-Za-z0-9_-]{43}")) {
++            call.reject("Google 로그인 요청이 올바르지 않아요.");
++            return;
++        }
++        getActivity().runOnUiThread(() -> {
++            try {
++                GetCredentialRequest request = new GetCredentialRequest.Builder()
++                    .addCredentialOption(new GetSignInWithGoogleOption.Builder(client).setNonce(nonce).build())
++                    .build();
++                manager().getCredentialAsync(getActivity(), request, new CancellationSignal(),
++                    getContext().getMainExecutor(),
++                    new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
++                        @Override public void onResult(GetCredentialResponse response) {
++                            try {
++                                Credential credential = response.getCredential();
++                                if (!(credential instanceof CustomCredential)
++                                    || !GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
++                                    call.reject("Google 계정 응답을 확인할 수 없어요.");
++                                    return;
++                                }
++                                String id = GoogleIdTokenCredential.createFrom(credential.getData()).getIdToken();
++                                JSObject out = new JSObject(); out.put("idToken", id); call.resolve(out);
++                            } catch (Exception ex) { call.reject("Google 계정 응답을 읽지 못했어요."); }
++                        }
++                        @Override public void onError(GetCredentialException ex) {
++                            call.reject("Google 로그인에 연결하지 못했어요. 계정을 다시 선택해 주세요.");
++                        }
++                    });
++            } catch (Exception ex) { call.reject("이 기기에서 Google 로그인을 시작하지 못했어요."); }
++        });
++    }
++
++    private SharedPreferences prefs() {
++        return getContext().getSharedPreferences("haru-google", Context.MODE_PRIVATE);
++    }
++
++    private synchronized SecretKey key(boolean create) throws Exception {
++        KeyStore store = KeyStore.getInstance("AndroidKeyStore"); store.load(null);
++        SecretKey value = (SecretKey) store.getKey(KEY_ALIAS, null);
++        if (value != null || !create) return value;
++        KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
++        g.init(new KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
++            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
++            .setKeySize(256).build());
++        return g.generateKey();
++    }
++
++    @PluginMethod public void saveSession(PluginCall call) {
++        String session = call.getString("session", "");
++        if (!session.matches("[A-Za-z0-9_-]{43}")) { call.reject("로그인 세션 형식이 올바르지 않아요."); return; }
++        try {
++            Cipher c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(Cipher.ENCRYPT_MODE, key(true));
++            String iv = Base64.encodeToString(c.getIV(), Base64.NO_WRAP);
++            String encrypted = Base64.encodeToString(c.doFinal(session.getBytes(StandardCharsets.US_ASCII)), Base64.NO_WRAP);
++            if (!prefs().edit().putString("session", iv + ":" + encrypted).commit()) {
++                call.reject("로그인 세션 저장에 실패했어요."); return;
++            }
++            call.resolve();
++        } catch (Exception ex) { call.reject("기기의 안전한 저장소를 사용할 수 없어요."); }
++    }
++
++    @PluginMethod public void readSession(PluginCall call) {
++        JSObject out = new JSObject();
++        String value = prefs().getString("session", "");
++        if (!value.isEmpty()) {
++            try {
++                String[] parts = value.split(":", 2);
++                SecretKey key = key(false);
++                if (key == null || parts.length != 2) throw new IllegalStateException();
++                Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
++                c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
++                String raw = new String(c.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), StandardCharsets.US_ASCII);
++                if (raw.matches("[A-Za-z0-9_-]{43}")) out.put("session", raw);
++            } catch (Exception ex) { prefs().edit().remove("session").commit(); }
++        }
++        call.resolve(out);
++    }
++
++    @PluginMethod public void clearSession(PluginCall call) {
++        if (!prefs().edit().remove("session").commit()) { call.reject("로그아웃 상태를 저장하지 못했어요."); return; }
++        call.resolve();
++    }
++}
+--- /dev/null
++++ b/native-android/install-google.py
+@@ -0,0 +1,25 @@
++"""Run after install-voice.py on the same new Capacitor Android wrapper."""
++import shutil
++import sys
++from pathlib import Path
++root = Path(sys.argv[1]) / 'android/app'
++java = root / 'src/main/java/com/haru/base44/integration'
++main = java / 'MainActivity.java'
++s = main.read_text()
++if 'registerPlugin(HaruGooglePlugin.class)' not in s:
++    marker = 'registerPlugin(HaruVoicePlugin.class);'
++    if s.count(marker) != 1:
++        raise SystemExit('Voice plugin setup is required')
++    main.write_text(s.replace(marker, marker + '\n        registerPlugin(HaruGooglePlugin.class);'))
++shutil.copyfile(Path(__file__).with_name('HaruGooglePlugin.java'), java / 'HaruGooglePlugin.java')
++gradle = root / 'build.gradle'
++s = gradle.read_text()
++if 'androidx.credentials:credentials:' not in s:
++    s += '''
++dependencies {
++    implementation "androidx.credentials:credentials:1.5.0"
++    implementation "androidx.credentials:credentials-play-services-auth:1.5.0"
++    implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"
++}
++'''
++    gradle.write_text(s)
+--- /dev/null
++++ b/tests/google-login.test.mjs
+@@ -0,0 +1,28 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { googleSignIn } from '../src/lib/google-login.mjs';
++test('exchanges the Android assertion and saves only the scoped HARU session', async () => {
++  const calls = [];
++  const plugin = {
++    credential: async (input) => { calls.push(['credential', input]); return {idToken:'google-id'}; },
++    saveSession: async (input) => { calls.push(['save', input]); },
++  };
++  await googleSignIn(plugin, async (path, body) => {
++    calls.push([path, body]);
++    return path.endsWith('/challenge')
++      ? {clientId:'client.apps.googleusercontent.com',nonce:'n'.repeat(43)}
++      : {session:'s'.repeat(43)};
++  });
++  assert.deepEqual(calls, [
++    ['/api/auth/google/challenge',{}],
++    ['credential',{clientId:'client.apps.googleusercontent.com',nonce:'n'.repeat(43)}],
++    ['/api/auth/google/exchange',{idToken:'google-id',nonce:'n'.repeat(43)}],
++    ['save',{session:'s'.repeat(43)}],
++  ]);
++});
++test('fails closed when the plugin or the HARU session is missing', async () => {
++  await assert.rejects(googleSignIn(null, () => { throw Error('network must not run'); }), /Android/);
++  const plugin = { credential: async () => ({idToken:'google-id'}), saveSession: async () => assert.fail() };
++  await assert.rejects(googleSignIn(plugin, async (path) =>
++    path.endsWith('/challenge') ? {clientId:'a.apps.googleusercontent.com',nonce:'n'.repeat(43)} : {}), /세션/);
++});
