@@ -15,6 +15,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         persist-credentials: false
+        fetch-depth: 3
     - uses: actions/setup-node@v4
       with:
         node-version: '24'
@@ -31,7 +32,7 @@ jobs:
         patch -d /tmp/haru-ui -p1 < "$GITHUB_WORKSPACE/haru-android-build/voice-review/voice.patch"
     - name: Verify and integrate pinned app changes
       run: |
-        test "$(git rev-parse HEAD^)" = d2fa8757a6556ae75482b87e149879f61f22d336
+        test "$(git rev-parse HEAD~2)" = d2fa8757a6556ae75482b87e149879f61f22d336
         node --test personal-agent/tests/test_site_handoff.mjs
         python3 haru-android-build/integration-135/integrate_web.py "$GITHUB_WORKSPACE" /tmp/haru-ui
     - name: Test and build Base44 frontend
@@ -94,7 +95,7 @@ jobs:
         PY_APK
         (cd output && sha256sum *.apk > SHA256SUMS.txt)
         printf '%s\n' "$GITHUB_SHA" > output/SOURCE_COMMIT.txt
-        git rev-parse HEAD^ > output/APP_BASE_COMMIT.txt
+        git rev-parse HEAD~2 > output/APP_BASE_COMMIT.txt
         TZ=Asia/Seoul date -Iseconds > output/BUILT_AT_KST.txt
     - uses: actions/upload-artifact@v4
       with:
