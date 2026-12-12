@@ -1,0 +1,8 @@
+# Optional development-only inputs; resolve a reviewed hash lock before installation.
+# Existing Aider pin is in personal-agent/requirements-oss-workers.txt.
+tree-sitter>=0.25,<0.28
+tree-sitter-python>=0.23,<0.27
+ast-grep-py>=0.38,<1
+diskcache>=5.6,<6
+# LiteLLM and SGLang belong in distinct, isolated backend environments.
+# Do not install them in the active HARU service.

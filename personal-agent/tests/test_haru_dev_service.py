@@ -84,6 +84,39 @@ class IndependentServiceTests(unittest.TestCase):
             patcher(self.task, source)
         self.assertEqual(len(calls), 1)
 
+    def test_optional_structure_hints_are_dropped_before_exceeding_budget(self):
+        path = next(iter(self.source))
+        source = {path: "x = 1\n" + "# padding\n" * 800}
+        seen = []
+        def transport(model, messages, schema, *args):
+            seen.append(json.loads(messages[-1]["content"]))
+            return json.dumps({path: [{"search": "x = 1", "replace": "x = 3"}]})
+        scheduler = LocalScheduler(self.path, ["code-model"], "review-model", transport=transport)
+        scheduler.compact_edits = True
+        with patch.dict(os.environ, {"HARU_AUTHOR_SOURCE_INDEX": "1"}), patch(
+                "author_source_index.source_index",
+                return_value={path: {"symbols": [{"first": 1, "last": 2}] * 128, "function_count": 128}}):
+            result = BudgetedModelPatch(scheduler, None)(self.task, source)
+        self.assertNotIn("structure_hints", seen[0])
+        self.assertEqual(seen[0]["source"], source)
+        self.assertEqual(result.files[path], source[path].replace("x = 1", "x = 3", 1))
+        self.assertEqual(len(seen), 1)
+
+    def test_small_optional_structure_hints_are_preserved(self):
+        path = next(iter(self.source))
+        source = {path: "x = 1\n"}
+        seen = []
+        def transport(model, messages, schema, *args):
+            seen.append(json.loads(messages[-1]["content"]))
+            return json.dumps({path: [{"search": "x = 1", "replace": "x = 2"}]})
+        scheduler = LocalScheduler(self.path, ["code-model"], "review-model", transport=transport)
+        scheduler.compact_edits = True
+        hints = {path: {"symbols": [], "function_count": 0}}
+        with patch.dict(os.environ, {"HARU_AUTHOR_SOURCE_INDEX": "1"}), patch(
+                "author_source_index.source_index", return_value=hints):
+            BudgetedModelPatch(scheduler, None)(self.task, source)
+        self.assertEqual(seen[0]["structure_hints"], hints)
+
     def test_compact_ambiguous_or_invalid_edits_fail_closed(self):
         path = next(iter(self.source))
         source = {path: "x = 1\nx = 1\n"}

@@ -28,6 +28,7 @@ jobs:
       - name: Check offline runner and bounded regression modules
         run: |
           python -m unittest discover -s haru-tools -p test_offline_ci.py -v
+          python -m unittest discover -s haru-tools -p test_author_oss_toolkit.py -v
           python -m unittest discover -s personal-agent/tests -p test_local_model_availability.py -v
           python -m unittest discover -s personal-agent/tests -p test_mac_worker_roster.py -v
           python -m unittest discover -s personal-agent/tests -p test_free_quota_reservation.py -v
