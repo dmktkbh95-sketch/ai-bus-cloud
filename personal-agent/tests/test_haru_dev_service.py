@@ -65,6 +65,21 @@ class IndependentServiceTests(unittest.TestCase):
             with self.assertRaises(ReachedInitialization):
                 main()
 
+    def test_compact_symbol_hints_are_scoped_and_cache_is_content_bound(self):
+        from author_symbol_index import symbols, task_hints
+        symbols.cache_clear()
+        first = "def calculate():\n    return 1\n"
+        second = "\n" + first
+        source = {"a.py": first, "b.json": first, "c.py": None}
+        task = {"title": "Modify calculate"}
+        self.assertEqual(task_hints(task, source),
+                         [{"path": "a.py", "symbol": "calculate", "start": 1, "end": 2}])
+        task_hints(task, source)
+        self.assertEqual(symbols.cache_info().hits, 1)
+        self.assertEqual(task_hints(task, {"a.py": second})[0]["start"], 2)
+        self.assertEqual(task_hints(task, {"a.py": "def broken("}), [])
+        self.assertEqual(task_hints({"title": "other"}, source), [])
+
     def test_compact_author_keeps_reservation_and_reconstructs_exact_source(self):
         path = next(iter(self.source))
         source = {path: "x = 1\ny = 2\n"}
