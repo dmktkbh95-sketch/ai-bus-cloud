@@ -325,7 +325,8 @@ class DevelopmentService:
         return run_approved_code_task(
             self.queue, catalog, approvals, "haru-dev", scheduler=self.scheduler,
             ledger=self.ledger, repo_root=self.repo, work_root=work, evidence_root=evidence,
-            allow_unrelated_review=True, prepare_author=prepare_author)
+            allow_unrelated_review=True, prepare_author=prepare_author,
+            include_idle_reason=True)
 
     def snapshot(self):
         now = int(time.time())
