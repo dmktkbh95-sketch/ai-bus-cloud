@@ -1,0 +1,60 @@
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "haru-tools"))
+import factory_acceleration as f
+
+class FactoryScaleTests(unittest.TestCase):
+    def test_capacity_limits(self):
+        self.assertEqual(f.capacity(20, 24, 40*f.GIB), 20)
+        self.assertEqual(f.capacity(20, 6, 40*f.GIB), 5)
+        self.assertEqual(f.capacity(20, 24, 4*f.GIB), 2)
+        self.assertEqual(f.capacity(20, 24, f.GIB), 0)
+        for invalid in (0, 21, True):
+            with self.assertRaises(ValueError):
+                f.capacity(invalid, 24, 40*f.GIB)
+
+    def test_full_coverage_and_failed_module(self):
+        names = f.offline_ci.FULL
+        with patch.object(f, "capacity", return_value=5), patch.object(
+            f.offline_ci, "run_one", side_effect=lambda name:
+                f.offline_ci.Result(name, int(name == names[0]), .01, "", 3)
+        ):
+            result = f.test_lane(8)
+        self.assertEqual([x["name"] for x in result["modules"]], list(names))
+        self.assertFalse(result["passed"])
+        self.assertFalse(result["merge_authorized"])
+
+    def test_speculative_batch_conflict_and_ancestry(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+            git("init", "-q")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@localhost")
+            def write(name, body):
+                (root/name).write_text(body)
+                git("add", name)
+                git("commit", "-qm", name)
+                return git("rev-parse", "HEAD")
+            base = write("shared.txt", "base\n")
+            left = write("shared.txt", "left\n")
+            git("checkout", "--detach", base)
+            right = write("new.txt", "right\n")
+            git("checkout", "--detach", base)
+            conflict = write("shared.txt", "conflict\n")
+            before = git("rev-parse", "HEAD")
+            result = f.batch(root, base, [left, right, conflict])
+            self.assertEqual([r["state"] for r in result["items"]],
+                             ["candidate_requires_full_ci", "candidate_requires_full_ci", "conflict"])
+            self.assertEqual(git("rev-parse", "HEAD"), before)
+            self.assertFalse(result["merge_authorized"])
+            self.assertEqual(f.batch(root, left, [base])["items"][0]["state"], "ancestry_included")
+
+if __name__ == "__main__":
+    unittest.main()
