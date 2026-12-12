@@ -1,0 +1,125 @@
+name: HARU Base44 offline demo 20261212
+on:
+  push:
+    branches: [build/haru-base44-offline-20261212]
+    paths:
+    - 'haru-android-build/**'
+    - '.github/workflows/haru-base44-offline-20261212.yml'
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        fetch-depth: 2
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+    - name: Extract exact integration archive
+      run: |
+        mkdir -p /tmp/haru-ui
+        base64 -d haru-android-build/source.zip.b64 > /tmp/haru-ui.zip
+        echo '80c8bdebadcfd6ab290a72c62ae06f068f30090727d87a3a763d061ac9933aee /tmp/haru-ui.zip' | sha256sum -c -
+        unzip -q /tmp/haru-ui.zip -d /tmp/haru-ui
+        patch -d /tmp/haru-ui -p1 < "$GITHUB_WORKSPACE/haru-android-build/voice-review/voice.patch"
+    - name: Verify and integrate pinned app changes
+      run: |
+        test "$(git rev-parse HEAD^)" = 02593400b522feb306d1c757f4a11c9b691d1e31
+        node --test personal-agent/tests/test_site_handoff.mjs
+        python3 haru-android-build/integration-135/integrate_web.py "$GITHUB_WORKSPACE" /tmp/haru-ui
+        node --test haru-android-build/offline/test_offline.mjs
+        python3 haru-android-build/offline/prepare.py haru-android-build/offline /tmp/haru-ui
+    - name: Test and build Base44 frontend
+      working-directory: /tmp/haru-ui
+      run: |
+        npm ci --no-audit --no-fund
+        sed -i "s/routeTree.gen.js/routeTree.gen.ts/g" vite.spa.config.js
+        npm run build
+        test -s dist-spa/index.html
+        python3 "$GITHUB_WORKSPACE/haru-android-build/integration-135/verify_preview.py" dist-spa
+    - name: Create Android wrapper without altering web assets
+      run: |
+        mkdir -p /tmp/haru-native
+        cd /tmp/haru-native
+        npm init -y
+        npm install --no-audit --no-fund --save-exact @capacitor/core@7 @capacitor/android@7 @capacitor/cli@7
+        cp -a /tmp/haru-ui/dist-spa www
+        printf '%s\n' '{"appId":"com.haru.base44.integration","appName":"HARU","webDir":"www","server":{"androidScheme":"https"}}' > capacitor.config.json
+        npx cap add android
+        python3 - <<'PY'
+        from pathlib import Path
+        import xml.etree.ElementTree as ET
+        android = 'http://schemas.android.com/apk/res/android'
+        tools = 'http://schemas.android.com/tools'
+        ET.register_namespace('android', android)
+        ET.register_namespace('tools', tools)
+        p=Path('android/app/src/main/AndroidManifest.xml')
+        xml=ET.parse(p)
+        root=xml.getroot()
+        for item in root.findall('uses-permission'):
+            if item.get(f'{{{android}}}name') == 'android.permission.INTERNET':
+                root.remove(item)
+        for permission in ('INTERNET','RECORD_AUDIO'):
+            ET.SubElement(root,'uses-permission',{f'{{{android}}}name':'android.permission.'+permission,f'{{{tools}}}node':'remove'})
+        app=root.find('application')
+        app.set(f'{{{android}}}allowBackup','false')
+        app.set(f'{{{android}}}usesCleartextTraffic','false')
+        xml.write(p,encoding='utf-8')
+        PY
+        npx cap sync android
+        python3 -c "from pathlib import Path; a=Path('www'); b=Path('android/app/src/main/assets/public'); assert all((b/p.relative_to(a)).read_bytes()==p.read_bytes() for p in a.rglob('*') if p.is_file())"
+        python3 - <<'PY'
+        from pathlib import Path
+        import re
+        p = Path('android/app/build.gradle')
+        s = p.read_text()
+        s,n = re.subn(r'applicationId\s+["\']com\.haru\.base44\.integration["\']', 'applicationId "com.haru.base44.integration.offline20261212"', s)
+        assert n == 1
+        p.write_text(s)
+        p = Path('android/app/src/main/res/values/strings.xml')
+        s = p.read_text()
+        s,n = re.subn(r'(<string name="app_name">)[^<]*(</string>)', r'\g<1>HARU Offline\g<2>', s)
+        assert n == 1
+        p.write_text(s)
+        PY
+        cd android
+        chmod +x gradlew
+        ./gradlew --no-daemon assembleDebug
+    - name: Verify signed APK
+      run: |
+        mkdir -p output
+        cp /tmp/haru-native/android/app/build/outputs/apk/debug/app-debug.apk output/HARU-Base44-Offline-20261212.apk
+        signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+        test -n "$signer"
+        "$signer" verify --verbose output/HARU-Base44-Offline-20261212.apk
+        aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+        "$aapt" dump badging output/HARU-Base44-Offline-20261212.apk > output/APK_BADGING.txt
+        grep -F "package: name='com.haru.base44.integration.offline20261212'" output/APK_BADGING.txt
+        "$aapt" dump permissions output/HARU-Base44-Offline-20261212.apk > output/APK_PERMISSIONS.txt
+        if grep -E 'android.permission.(INTERNET|RECORD_AUDIO)' output/APK_PERMISSIONS.txt; then exit 1; fi
+        python3 - <<'PY_APK'
+        from pathlib import Path
+        from zipfile import ZipFile
+        root=Path('/tmp/haru-ui/dist-spa')
+        with ZipFile('output/HARU-Base44-Offline-20261212.apk') as apk:
+            for p in root.rglob('*'):
+                if p.is_file():
+                    assert apk.read('assets/public/'+p.relative_to(root).as_posix()) == p.read_bytes(), p
+        PY_APK
+        (cd output && sha256sum *.apk > SHA256SUMS.txt)
+        printf '%s\n' "$GITHUB_SHA" > output/SOURCE_COMMIT.txt
+        git rev-parse HEAD^ > output/APP_BASE_COMMIT.txt
+        TZ=Asia/Seoul date -Iseconds > output/BUILT_AT_KST.txt
+    - uses: actions/upload-artifact@v4
+      with:
+        name: HARU-Base44-Offline-20261212-apk
+        path: output/
+
