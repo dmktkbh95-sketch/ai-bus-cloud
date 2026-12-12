@@ -351,6 +351,9 @@ class DevelopmentService:
         pending = self.queue.pending_review(now=now)
         if pending is None:
             return
+        return self._handle_pending_review(pending)
+
+    def _handle_pending_review(self, pending):
         tid, receipt = pending
         try:
             if not isinstance(receipt, dict):
@@ -360,6 +363,21 @@ class DevelopmentService:
             self.queue.block_review(tid, str(exc))
         except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
             self.queue.defer_review(tid, int(time.time()), type(exc).__name__)
+        return tid
+
+    def drain_reviews(self, *, limit=3):
+        """One existing review lane; bounded distinct due tasks, never concurrent."""
+        if type(limit) is not int or not 1 <= limit <= 3:
+            raise ValueError("invalid_review_drain_limit")
+        processed = []
+        seen = set()
+        for _ in range(limit):
+            pending = self.queue.pending_review(now=int(time.time()))
+            if pending is None or pending[0] in seen:
+                break
+            seen.add(pending[0])
+            processed.append(self._handle_pending_review(pending))
+        return {"handled": len(processed)}
 
     def tick(self, catalog, approvals, work, evidence, *, finish_review=True, prepare_author=None):
         if finish_review:
@@ -432,14 +450,14 @@ def main():
             scheduler.set_status("running")
             # Do not consume a lease while local inference is unavailable.
             require_local_models(scheduler)
-            pending = queue.pending_review()
+            pending = queue.pending_review(now=int(time.time()))
             if pending is not None:
                 github.authenticate()
             if pending is not None and reviewer is not None and (review_run is None or review_run.done()):
                 if review_run is not None and review_run.exception() is not None:
                     queue.record_event("haru-dev", "review_lane_error",
                                        {"error_type": type(review_run.exception()).__name__})
-                review_run = reviewer.submit(service.review_tick)
+                review_run = reviewer.submit(service.drain_reviews)
             if args.once and pending is not None:
                 service.review_tick()
             try:
