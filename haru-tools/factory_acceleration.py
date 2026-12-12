@@ -111,18 +111,26 @@ def batch(repo, base, heads):
             "merge_authorized": False, "deployment_performed": False}
 
 def test_lane(requested):
-    workers = capacity(requested)
+    slots = capacity(requested)
+    modules = tuple(offline_ci.FULL)
+    workers = min(slots, len(modules))
     if workers < 1:
-        raise RuntimeError("insufficient host memory")
+        raise RuntimeError("insufficient host capacity or empty regression suite")
     start = time.monotonic()
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        results = tuple(pool.map(offline_ci.run_one, offline_ci.FULL))
-    return {"workers": workers, "requested": requested,
+        results = tuple(pool.map(offline_ci.run_one, modules))
+    module_execution_passed = all(
+        r.code == 0 and r.ran > r.skipped + r.expected_failures for r in results)
+    coverage_complete = all(
+        r.ran > 0 and r.skipped == 0 and r.expected_failures == 0 for r in results)
+    return {"workers": workers, "capacity_slots": slots, "requested": requested,
             "seconds": round(time.monotonic() - start, 3),
             "modules": [{"name": r.name, "exit_code": r.code, "ran": r.ran,
                          "skipped": r.skipped, "expected_failures": r.expected_failures,
                          "seconds": round(r.seconds, 3)} for r in results],
-            "passed": all(r.code == 0 and r.ran > r.skipped + r.expected_failures for r in results),
+            "module_execution_passed": module_execution_passed,
+            "coverage_complete": coverage_complete,
+            "passed": module_execution_passed and coverage_complete,
             "merge_authorized": False}
 
 def main():
