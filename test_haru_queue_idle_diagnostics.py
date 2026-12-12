@@ -196,6 +196,45 @@ class QueueDiagnosticsTests(unittest.TestCase):
         self.assertFalse(result["generic_precedes_user_workflow"])
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_claim_matches_diagnostics_for_bad_ready_scopes(self):
+        bad = ("{", '[{}]', '[]', '["different.py"]', '["../escape"]')
+        for index, raw in enumerate(bad):
+            with self.subTest(raw=raw):
+                tasks = self.configure(["A", "B"])
+                q = DurableQueue(self.root / f"ready-{index}")
+                self.db = q.path
+                q.admit(tasks, {"A", "B"}, now=99)
+                with sqlite3.connect(self.db) as db:
+                    db.execute("UPDATE tasks SET paths=? WHERE id='A'", (raw,))
+                self.assertEqual(self.inspect()["eligible_ready_ids"], ["B"])
+                self.assertEqual(q.claim("w1", 100, approved_tasks=tasks), ("B", 1))
+
+    def test_unknown_reserved_scope_blocks_in_both_views(self):
+        for phase in ("leased", "retry", "awaiting_review"):
+            with self.subTest(phase=phase):
+                tasks = self.configure(["A", "B"])
+                q = DurableQueue(self.root / phase)
+                self.db = q.path
+                q.admit(tasks, {"A", "B"}, now=99)
+                self.assertEqual(q.claim("w1", 100), ("A", 1))
+                if phase == "retry":
+                    self.assertTrue(q.fail("A", "w1", 1, 101, "fixture",
+                                           retryable=True, retry_delay=60))
+                if phase == "awaiting_review":
+                    self.assertTrue(q.finish("A", "w1", 1, 101, {
+                        "task_id": "A", "lease_token": 1, "commit_sha": "a" * 40}))
+                for raw in ('["different.py"]', "{", '[{}]'):
+                    with self.subTest(raw=raw), sqlite3.connect(self.db) as db:
+                        db.execute("UPDATE tasks SET paths=? WHERE id='A'", (raw,))
+                        db.commit()
+                        self.assertEqual(self.inspect(102, 2)["eligible_ready_ids"], [])
+                        idle = {}
+                        self.assertIsNone(q.claim("w2", 102, approved_tasks=tasks,
+                                                  require_review=True, allow_unrelated_review=True,
+                                                  independent_author_slots=2, idle_details=idle))
+                        expected = "retry_path_reserved" if phase == "retry" else "path_reserved"
+                        self.assertEqual(idle["idle_reason"], expected)
+
     def test_corrupt_reserved_scope_blocks_other_work(self):
         tasks = self.configure(["A", "B"])
         self.q.admit(tasks, {"A", "B"}, set())

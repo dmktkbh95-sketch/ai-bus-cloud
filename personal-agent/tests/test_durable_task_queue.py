@@ -10,6 +10,45 @@ from durable_worker_adapter import SafeRetry, run_once
 import sqlite3
 
 class DurableQueueTests(unittest.TestCase):
+    def test_claim_skips_directory_conflicts_in_both_directions(self):
+        for a, b in (("Src/Café", "src/cafe\u0301/x.py"), ("src/a/x.py", "SRC/A")):
+            with self.subTest(a=a, b=b), tempfile.TemporaryDirectory() as d:
+                q = DurableQueue(Path(d) / "queue.db")
+                tasks = [{"id": i, "state": "candidate", "paths": [p]}
+                         for i, p in zip("abc", (a, b, "src/another/file.py"))]
+                q.admit(tasks, set("abc"), now=100)
+                opts = dict(approved_tasks=tasks, require_review=True,
+                            allow_unrelated_review=True, independent_author_slots=2)
+                self.assertEqual(q.claim("w1", 100, **opts), ("a", 1))
+                self.assertEqual(q.claim("w2", 101, **opts), ("c", 1))
+
+    def test_retry_and_stall_refill_respect_ancestor_reservations(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(Path(d) / "queue.db")
+            tasks = [{"id": i, "state": "candidate", "paths": [p]}
+                     for i, p in zip("abc", ("src/x.py", "SRC", "src2/y.py"))]
+            q.admit(tasks, set("abc"), limit=1, now=100)
+            self.assertEqual(q.claim("w1", 100), ("a", 1))
+            self.assertTrue(q.fail("a", "w1", 1, 101, "fixture", retryable=True, retry_delay=60))
+            self.assertEqual(q.admit(tasks, set("abc"), limit=1, now=102,
+                                     count_only_approved=True, stall_relief=True), ["c"])
+            q.admit(tasks, set("abc"), now=102)
+            self.assertEqual(q.claim("w2", 103), ("c", 1))
+            idle = {}
+            self.assertIsNone(q.claim("w3", 104, idle_details=idle))
+            self.assertEqual(idle["idle_reason"], "retry_path_reserved")
+
+    def test_invalid_ready_scope_does_not_consume_approved_capacity(self):
+        with tempfile.TemporaryDirectory() as d:
+            q = DurableQueue(Path(d) / "queue.db")
+            tasks = [{"id": i, "state": "candidate", "paths": [i + ".py"]} for i in "ab"]
+            q.admit(tasks, set("ab"), limit=1, now=100)
+            with sqlite3.connect(q.path) as db:
+                db.execute("UPDATE tasks SET paths='[]' WHERE id='a'")
+            self.assertEqual(q.admit(tasks, set("ab"), limit=1, now=101,
+                                     count_only_approved=True), ["b"])
+            self.assertEqual(q.claim("w1", 102, approved_tasks=tasks), ("b", 1))
+
     def test_shared_completion_evidence_requires_attempt_binding(self):
         tid, token = "a", 1
         receipt = {"task_id": tid, "lease_token": token, "commit_sha": "a" * 40}

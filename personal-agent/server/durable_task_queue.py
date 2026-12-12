@@ -35,6 +35,51 @@ def _valid_path(path):
                         for part in path.split("/")))
 
 
+def _paths_conflict(left, right):
+    """Compare normalized path keys, including parent/child reservations."""
+    return any(a == b or a.startswith(b + "/") or b.startswith(a + "/")
+               for a in left for b in right)
+
+
+def _stored_path_keys(raw_paths, raw_payload, *, allow_legacy=False):
+    """Bind the stored reservation to its task before normalizing aliases.
+
+    None means invalid. An empty set is valid for a serial, unscoped task.
+    """
+    try:
+        paths = json.loads(raw_paths)
+        task = json.loads(raw_payload)
+    except (TypeError, ValueError, RecursionError):
+        return None
+    # Pre-payload rows use the exact schema default. Only the legacy lane
+    # can use those stored paths without a corresponding manifest.
+    if allow_legacy and raw_payload == "{}":
+        task = {"paths": paths}
+    return _task_path_keys(paths, task)
+
+
+def _task_path_keys(paths, task):
+    expected = task.get("paths", []) if isinstance(task, dict) else None
+    if not isinstance(paths, list) or not isinstance(expected, list):
+        return None
+    if any(not _valid_path(p) for p in paths) or any(not _valid_path(p) for p in expected):
+        return None
+    if set(paths) != set(expected):
+        return None
+    return {_path_key(p) for p in paths}
+
+
+def _reservation_keys(rows, *, allow_legacy=False):
+    """A missing or invalid reservation blocks concurrent work."""
+    keys = set()
+    for raw_paths, raw_payload in rows:
+        scope = _stored_path_keys(raw_paths, raw_payload, allow_legacy=allow_legacy)
+        if not scope:
+            return None
+        keys.update(scope)
+    return keys
+
+
 def _positive_number(value):
     return type(value) in (int, float) and math.isfinite(value) and value > 0
 
@@ -121,14 +166,15 @@ def _valid_stored_receipt(receipt, task_id, token):
 
 def _approved_ready_count(connection, approved, completed):
     count = 0
-    for tid, raw in connection.execute("SELECT id,payload FROM tasks WHERE state='ready'"):
+    for tid, raw, paths in connection.execute("SELECT id,payload,paths FROM tasks WHERE state='ready'"):
         if tid not in approved or tid in completed:
             continue
         try:
             task = json.loads(raw)
-            if isinstance(task, dict) and task.get("id") == tid:
+            if (isinstance(task, dict) and task.get("id") == tid
+                    and _task_path_keys(json.loads(paths), task) is not None):
                 count += _dependencies(task).issubset(completed)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             # A malformed historical payload cannot qualify for a new approved lease.
             continue
     return count
@@ -161,21 +207,16 @@ def _stalled_refill_paths(connection, tasks, approved, completed, now, limit):
         return None
 
     paths = set()
-    for state, raw, unknown in connection.execute("""
-        SELECT state,paths,(receipt IS NULL AND publication_ref IS NULL)
+    for state, raw, payload, unknown in connection.execute("""
+        SELECT state,paths,payload,(receipt IS NULL AND publication_ref IS NULL)
         FROM tasks WHERE state IN ('ready','leased','awaiting_review','review_required')
     """):
         if state == "review_required" and unknown:
             return None
-        try:
-            row_paths = json.loads(raw)
-        except (TypeError, ValueError):
+        row_paths = _stored_path_keys(raw, payload)
+        if not row_paths:
             return None
-        if not isinstance(row_paths, list) or not row_paths or any(
-            not _valid_path(path) for path in row_paths
-        ):
-            return None
-        paths.update(map(_path_key, row_paths))
+        paths.update(row_paths)
     return paths
 
 
@@ -251,7 +292,8 @@ class DurableQueue:
                     not _valid_path(p) for p in paths
                 ):
                     raise ValueError("invalid_reserved_paths")
-                if relief_paths is not None and (not paths or relief_paths.intersection(map(_path_key, paths))):
+                if relief_paths is not None and (
+                        not paths or _paths_conflict(map(_path_key, paths), relief_paths)):
                     continue
                 dedup_key = task.get("dedup_key")
                 if dedup_key is not None and (
@@ -358,24 +400,23 @@ class DurableQueue:
             # One active lease per worker identity, even across independent DB connections.
             if c.execute("SELECT 1 FROM tasks WHERE state='leased' AND worker=?", (worker,)).fetchone():
                 return idle("worker_has_lease")
-            active = c.execute("SELECT paths FROM tasks WHERE state='leased'").fetchall()
+            active = c.execute("SELECT paths,payload FROM tasks WHERE state='leased'").fetchall()
             author_capacity = (independent_author_slots if require_review and allow_unrelated_review
                                else max_workers)
             if len(active) >= author_capacity:
                 return idle("author_capacity")
             reserved = active
             if require_review and allow_unrelated_review:
-                reserved += c.execute("""SELECT paths FROM tasks
+                reserved += c.execute("""SELECT paths,payload FROM tasks
                     WHERE state IN ('awaiting_review', 'review_required')""").fetchall()
-            occupied = set().union(*({_path_key(p) for p in json.loads(r[0])} for r in reserved))
-            active_empty = any(not json.loads(r[0]) for r in reserved)
+            occupied = _reservation_keys(reserved, allow_legacy=approved is None)
             row = None
             # An earlier retry owns its path scope until the bounded delay expires.
-            delayed = [row[2:] for row in c.execute("""SELECT id,payload,paths FROM tasks
+            delayed = [(paths, payload) for tid, payload, paths in c.execute("""
+                       SELECT id,payload,paths FROM tasks
                        WHERE state='ready' AND attempts>0 AND retry_after>?""", (now,))
-                       if approved is None or approved.get(row[0]) == row[1]]
-            delayed_paths = set().union(*({_path_key(p) for p in json.loads(r[0])} for r in delayed))
-            delayed_empty = any(not json.loads(r[0]) for r in delayed)
+                       if approved is None or approved.get(tid) == payload]
+            delayed_paths = _reservation_keys(delayed, allow_legacy=approved is None)
             # Older databases have no trustworthy enqueue time for existing rows.
             c.execute("""UPDATE tasks SET ready_since=? WHERE state='ready'
                          AND ready_since IS NULL AND retry_after<=?""", (now, now))
@@ -388,11 +429,14 @@ class DurableQueue:
                 if approved is not None and approved.get(candidate[0]) != candidate[3]:
                     scope_mismatch = True
                     continue
-                paths = {_path_key(p) for p in json.loads(candidate[2])}
-                if reserved and (not paths or active_empty or paths & occupied):
+                paths = _stored_path_keys(candidate[2], candidate[3], allow_legacy=approved is None)
+                if paths is None:
+                    scope_mismatch = True
+                    continue
+                if reserved and (not paths or not occupied or _paths_conflict(paths, occupied)):
                     reserved_path = True
                     continue
-                if delayed and (not paths or delayed_empty or paths & delayed_paths):
+                if delayed and (not paths or not delayed_paths or _paths_conflict(paths, delayed_paths)):
                     retry_path = True
                     continue
                 row = candidate[:2]
