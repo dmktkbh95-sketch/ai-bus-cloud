@@ -1,6 +1,7 @@
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
@@ -39,3 +40,15 @@ class LocalTimeoutRecoveryTests(unittest.TestCase):
             reopened = DurableQueue(queue.path)
             self.assertEqual(reopened.claim("worker-two", 101, require_review=True,
                                             allow_unrelated_review=True), ("second", 1))
+
+    def test_real_loopback_adapter_releases_wrapped_connection_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scheduler = LocalScheduler(root / "models.db", ["author"], "reviewer")
+            task = {"id": "contract", "paths": ["contract.py"]}
+            author = BudgetedModelPatch(scheduler, None)
+            from budgeted_model_patch import ModelOutputRejected
+            with patch("http.client.HTTPConnection.connect", side_effect=ConnectionRefusedError):
+                with self.assertRaisesRegex(ModelOutputRejected, "local_model_transport_unavailable"):
+                    author(task, {"contract.py": None})
+            self.assertEqual(scheduler.scores()[0]["returned"], 0)
