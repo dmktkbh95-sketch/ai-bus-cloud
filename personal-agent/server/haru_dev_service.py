@@ -428,6 +428,7 @@ def main():
     review_run = None
     while True:
         state = "blocked"
+        tick_result = {"state": "blocked"}
         try:
             scheduler.set_status("running")
             # Do not consume a lease while local inference is unavailable.
@@ -453,6 +454,7 @@ def main():
             print(json.dumps(result), flush=True)
             state = result["state"]
             scheduler.set_status(state)
+            tick_result = result
         except (ValueError, OSError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
             detail = {"error_type": type(exc).__name__}
             if isinstance(exc, WorkerPrerequisite):
@@ -464,7 +466,7 @@ def main():
                 return 1
         if args.once:
             return 0
-        time.sleep(backoff.delay(state))
+        time.sleep(backoff.delay_for_result(tick_result))
 
 
 if __name__ == "__main__":
