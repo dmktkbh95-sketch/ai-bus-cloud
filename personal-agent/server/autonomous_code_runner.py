@@ -364,4 +364,5 @@ class CodeRunner:
                         lambda task_id, token: self.execute(task_id, token, worker), valid,
                         require_review=require_review, approved_tasks=approved_tasks,
                         allow_unrelated_review=allow_unrelated_review,
-                        independent_author_slots=independent_author_slots)
+                        independent_author_slots=independent_author_slots,
+                        include_idle_reason=True)
