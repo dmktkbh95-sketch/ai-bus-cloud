@@ -55,7 +55,8 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
         # read transaction. A raw completed state alone is not enough.
         completed = _reviewed_completed_ids(db)
     eligible_scope = {t["id"] for t in tasks if _dependencies(t).issubset(completed)}
-    approved_paths = {t["id"]: t["paths"] for t in tasks}
+    # Match DurableQueue.admit serialization without changing approval identity.
+    approved_paths = {t["id"]: sorted(set(t["paths"])) for t in tasks}
     existing = {r[0] for r in rows}
     missing = [t["id"] for t in tasks if t["id"] not in existing
                and t["id"] in eligible_scope]

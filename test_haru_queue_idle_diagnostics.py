@@ -135,6 +135,19 @@ class QueueDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result["parallel_wave_block_reasons"],
                          {"parallel_path_conflict": 2})
 
+    def test_parallel_wave_accepts_approved_paths_in_manifest_order(self):
+        self.configure(["A"])
+        manifest = json.loads(self.approval.read_text())
+        manifest["approved"][0]["paths"] = [
+            "personal-agent/server/z.py", "personal-agent/server/a.py"]
+        self.approval.write_text(json.dumps(manifest))
+        tasks = _approved_tasks(self.catalog, self.approval)
+        self.assertEqual(self.q.admit(tasks, {"A"}, set()), ["A"])
+        result = self.inspect(slots=2)
+        self.assertEqual(result["eligible_ready_ids"], ["A"])
+        self.assertEqual(result["parallel_wave_ids"], ["A"])
+        self.assertFalse(result["dispatch_authorized"])
+
     def test_parallel_wave_refuses_stored_scope_drift(self):
         tasks = self.configure(["A", "B"])
         self.q.admit(tasks, {"A", "B"}, set())
