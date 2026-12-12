@@ -1,4 +1,4 @@
-name: HARU Base44 voice preview 20261212
+name: HARU Dev side-by-side 20261212
 on:
   push:
     branches: [build/haru-base44-voice-20261212]
@@ -49,20 +49,37 @@ jobs:
         python3 /tmp/haru-ui/native-android/install-voice.py /tmp/haru-native
         npx cap sync android
         python3 -c "from pathlib import Path; a=Path('www'); b=Path('android/app/src/main/assets/public'); assert all((b/p.relative_to(a)).read_bytes()==p.read_bytes() for p in a.rglob('*') if p.is_file())"
+        python3 - <<'PY'
+        from pathlib import Path
+        import re
+        p = Path('android/app/build.gradle')
+        s = p.read_text()
+        s,n = re.subn(r'applicationId\s+["\']com\.haru\.base44\.integration["\']', 'applicationId "com.haru.base44.integration.dev20261212"', s)
+        assert n == 1
+        p.write_text(s)
+        p = Path('android/app/src/main/res/values/strings.xml')
+        s = p.read_text()
+        s,n = re.subn(r'(<string name="app_name">)[^<]*(</string>)', r'\g<1>HARU Dev\g<2>', s)
+        assert n == 1
+        p.write_text(s)
+        PY
         cd android
         chmod +x gradlew
         ./gradlew --no-daemon assembleDebug
     - name: Verify signed APK
       run: |
         mkdir -p output
-        cp /tmp/haru-native/android/app/build/outputs/apk/debug/app-debug.apk output/HARU-Base44-Voice-20261212.apk
+        cp /tmp/haru-native/android/app/build/outputs/apk/debug/app-debug.apk output/HARU-Dev-20261212.apk
         signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
         test -n "$signer"
-        "$signer" verify --verbose output/HARU-Base44-Voice-20261212.apk
+        "$signer" verify --verbose output/HARU-Dev-20261212.apk
+        aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+        "$aapt" dump badging output/HARU-Dev-20261212.apk > output/APK_BADGING.txt
+        grep -F "package: name='com.haru.base44.integration.dev20261212'" output/APK_BADGING.txt
         (cd output && sha256sum *.apk > SHA256SUMS.txt)
         printf '%s\n' "$GITHUB_SHA" > output/SOURCE_COMMIT.txt
         TZ=Asia/Seoul date -Iseconds > output/BUILT_AT_KST.txt
     - uses: actions/upload-artifact@v4
       with:
-        name: HARU-Base44-Voice-20261212-apk
+        name: HARU-Dev-20261212-apk
         path: output/
