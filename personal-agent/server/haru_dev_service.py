@@ -130,6 +130,9 @@ class LocalScheduler:
                 return json.loads(raw), hashlib.sha256(raw.encode()).hexdigest()
             except json.JSONDecodeError as exc:
                 raise ModelOutputRejected("model_response_is_not_json") from exc
+        except TimeoutError as exc:
+            self._record_rejected(call_id)
+            raise ModelOutputRejected("local_model_timeout") from exc
         except ModelOutputRejected:
             self._record_rejected(call_id)
             raise
