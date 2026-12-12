@@ -52,6 +52,29 @@ class FactoryScaleTests(unittest.TestCase):
         self.assertFalse(result["passed"])
         self.assertFalse(result["merge_authorized"])
 
+    def test_partial_coverage_never_reports_full_pass(self):
+        for skipped, expected in ((1, 0), (0, 1), (0, 0)):
+            with self.subTest(skipped=skipped, expected=expected), patch.object(
+                f, "capacity", return_value=20
+            ), patch.object(f.offline_ci, "FULL", ("fixture.py",)), patch.object(
+                f.offline_ci, "run_one", return_value=f.offline_ci.Result(
+                    "fixture.py", 0, .01, "", 3, skipped, expected)
+            ):
+                result = f.test_lane(20)
+                self.assertEqual(result["workers"], 1)
+                self.assertEqual(result["capacity_slots"], 20)
+                self.assertTrue(result["module_execution_passed"])
+                self.assertEqual(result["coverage_complete"], not (skipped or expected))
+                self.assertEqual(result["passed"], not (skipped or expected))
+                self.assertFalse(result["merge_authorized"])
+
+    def test_empty_suite_fails_closed(self):
+        with patch.object(f, "capacity", return_value=20), patch.object(
+            f.offline_ci, "FULL", ()
+        ):
+            with self.assertRaises(RuntimeError):
+                f.test_lane(20)
+
     def test_speculative_batch_conflict_and_ancestry(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
