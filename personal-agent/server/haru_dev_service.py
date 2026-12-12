@@ -11,6 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from urllib.error import URLError
 from urllib.request import Request
 
 import providers
@@ -182,6 +183,12 @@ class LocalScheduler:
                 return json.loads(raw), hashlib.sha256(raw.encode()).hexdigest()
             except json.JSONDecodeError as exc:
                 raise ModelOutputRejected("model_response_is_not_json") from exc
+        except (TimeoutError, ConnectionError, URLError) as exc:
+            cause = exc.reason if isinstance(exc, URLError) else exc
+            if not isinstance(cause, (TimeoutError, ConnectionError)):
+                raise
+            self._record_rejected(call_id)
+            raise ModelOutputRejected("local_model_transport_unavailable") from exc
         except ModelOutputRejected:
             self._record_rejected(call_id)
             raise
