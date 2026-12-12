@@ -169,5 +169,27 @@ class QueueDiagnosticsTests(unittest.TestCase):
         self.assertEqual(wave, ["A", "C"])
         self.assertEqual(blocked, {"parallel_path_conflict": 2})
 
+
+    def test_parallel_wave_isolates_malformed_ready_scope(self):
+        tasks = self.configure(["A", "B"])
+        self.q.admit(tasks, {"A", "B"}, set())
+        for bad in ("{", '[true]', '[{}]', 'null'):
+            with self.subTest(bad=bad):
+                with sqlite3.connect(self.db) as db:
+                    db.execute("UPDATE tasks SET paths=? WHERE id='A'", (bad,))
+                result = self.inspect(slots=2)
+                self.assertEqual(result["parallel_wave_ids"], ["B"])
+                self.assertFalse(result["dispatch_authorized"])
+
+    def test_corrupt_reserved_scope_blocks_other_work(self):
+        tasks = self.configure(["A", "B"])
+        self.q.admit(tasks, {"A", "B"}, set())
+        self.q.claim("worker", 100, ttl=30)
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE tasks SET paths=? WHERE id='A'", ("{",))
+        result = self.inspect(101, 2)
+        self.assertEqual(result["parallel_wave_ids"], [])
+        self.assertEqual(result["ready_block_reasons"], {"path_reserved": 1})
+
 if __name__ == "__main__":
     unittest.main()
