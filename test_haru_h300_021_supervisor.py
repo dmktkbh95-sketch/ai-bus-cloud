@@ -12,7 +12,8 @@ class SupervisorTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.path = Path(self.tmp.name) / "supervisor.sqlite"
+        # macOS can report /var or /tmp aliases for the test sandbox.
+        self.path = Path(self.tmp.name).resolve() / "supervisor.sqlite"
 
     def make(self, **kwargs):
         return AutonomousCycleSupervisor(self.path, **kwargs)
@@ -64,6 +65,15 @@ class SupervisorTests(unittest.TestCase):
         self.make(max_consecutive_failures=2)
         with self.assertRaises(SupervisorBlocked):
             self.make(max_consecutive_failures=3)
+
+    def test_symlink_parent_is_rejected(self):
+        real_directory = self.path.parent / "real"
+        real_directory.mkdir()
+        alias = self.path.parent / "alias"
+        alias.symlink_to(real_directory, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "unsafe_supervisor_path"):
+            AutonomousCycleSupervisor(alias / "supervisor.sqlite")
+        self.assertFalse((real_directory / "supervisor.sqlite").exists())
 
     def test_invalid_path_rejected(self):
         with self.assertRaises(ValueError):
