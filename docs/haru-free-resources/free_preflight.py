@@ -41,10 +41,11 @@ def index_offers(rows):
         cat = row["catalog_id"]
         if cat is not None and (type(cat) is not str or not re.fullmatch(r"FREE-[0-9]{4}", cat)):
             raise ValueError("invalid catalog reference")
-        if key in result or (cat is not None and cat in catalog_ids):
+        canonical = ALIASES.get(cat, cat)
+        if key in result or (canonical is not None and canonical in catalog_ids):
             raise ValueError("duplicate offer")
         if cat is not None:
-            catalog_ids.add(cat)
+            catalog_ids.add(canonical)
         source = urlsplit(row["source_url"])
         if source.scheme != "https" or not source.hostname or source.username or source.password:
             raise ValueError("expected public HTTPS source")

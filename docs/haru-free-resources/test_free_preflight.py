@@ -58,3 +58,10 @@ class FreePreflightTests(unittest.TestCase):
             "FREE-0477": "FREE-0008",
         })
         self.assertNotIn("OSS-083", s["reviewed_aliases"])
+
+    def test_offer_alias_cannot_double_count_the_product(self):
+        catalog, prior, offers = inputs()
+        firecrawl = next(row for row in offers if row["catalog_id"] == "FREE-0007")
+        alternate = firecrawl | {"key": "firecrawl_alias", "catalog_id": "FREE-0320"}
+        with self.assertRaisesRegex(ValueError, "duplicate offer"):
+            build_snapshot(catalog, prior, [*offers, alternate], as_of=date(2026, 12, 13))
