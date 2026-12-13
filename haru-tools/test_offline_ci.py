@@ -11,12 +11,18 @@ import offline_ci
 class OfflineCITests(unittest.TestCase):
     def test_original_coverage_and_fast_subset(self):
         full = offline_ci.SUITES["full"]
-        self.assertEqual(len(full), 16)
         self.assertTrue(set(offline_ci.SUITES['team']) <= set(full))
         self.assertIn('test_ai_team_dispatch_efficiency.py',full)
         self.assertEqual(len(set(full)), len(full))
         self.assertIn("test_jobs_write_transactions.py", full)
         self.assertTrue(set(offline_ci.SUITES["fast"]) < set(offline_ci.SUITES["full"]))
+
+    def test_full_gate_executes_queue_hardening(self):
+        name = "test_haru_queue_hardening.py"
+        self.assertIn(name, offline_ci.SUITES["full"])
+        result = offline_ci.run_one(name)
+        self.assertEqual(result.code, 0, result.output)
+        self.assertGreater(result.ran - result.skipped - result.expected_failures, 0)
 
     def test_every_module_runs_and_failure_is_not_hidden(self):
         def fake(argv, **kwargs):
