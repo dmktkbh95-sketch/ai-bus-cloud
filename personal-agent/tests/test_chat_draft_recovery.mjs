@@ -28,7 +28,7 @@ globalThis.fetch=async (url,opts)=>{
 const dir=new URL('../app/js/',import.meta.url);
 const read=(file)=>readFileSync(new URL(file,dir),'utf8');
 const asModule=(source)=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
-const app=read('main.js').replace(/'\.\/(store|api|agent)\.js'/g,(_,name)=>JSON.stringify(asModule(read(name+'.js'))));
+const app=read('main.js').replace(/'\.\/((?:store|api|agent)\.js|next-action\.mjs)'/g,(_,file)=>JSON.stringify(new URL(file,dir).href));
 await import(asModule(app));
 const E=(id)=>document.getElementById(id);
 const submit=(id)=>E(id).onsubmit({preventDefault(){}});
