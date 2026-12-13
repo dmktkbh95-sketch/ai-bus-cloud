@@ -43,7 +43,7 @@ if(t.state==='pending_approval'){
   };row.append(b);
 }return row;}
 function renderNextAction() {
-  const action = connected ? selectNextAction(tasks) : null;
+  const action = connected ? selectNextAction(tasks.filter(canApproveJob)) : null;
   $('nextActionCard').hidden = !action;
   if (!action) {
     $('nextActionTitle').textContent = '';
@@ -54,8 +54,8 @@ function renderNextAction() {
   $('nextActionTitle').textContent = action.title;
   const fmt = new Intl.DateTimeFormat('ko-KR', {dateStyle:'medium', timeStyle:'short'});
   const date = action.due === null ? null : fmt.format(action.due);
-  $('nextActionReason').textContent = action.reason === 'overdue' ? '마감 지남 · ' + date :
-    action.reason === 'earliest_deadline' ? '가장 가까운 마감 · ' + date : '마감일 미정 · 오래 기다린 작업부터';
+  $('nextActionReason').textContent = action.reason === 'overdue' ? '최근 목록 · 마감 지남 · ' + date :
+    action.reason === 'earliest_deadline' ? '최근 목록에서 가장 가까운 마감 · ' + date : '최근 목록 · 마감일 미정, 오래 기다린 작업부터';
   $('nextActionOpen').onclick = () => {
     show('tasks');
     $('taskFilters').querySelector('[data-filter="all"]').click();
