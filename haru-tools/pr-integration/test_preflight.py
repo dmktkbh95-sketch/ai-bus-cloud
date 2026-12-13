@@ -287,7 +287,7 @@ class RiskTierPreflightTest(unittest.TestCase):
         old = ("blob", "100644", "c"*40)
         new = ("blob", "100644", "d"*40)
         row = {"filename": path, "status": "modified", "sha": new[2],
-               "patch": "@@ -1 +1 @@\n-old\n+new", "additions": 1, "deletions": 1}
+               "patch": "@@ -1 +1 @@\n-old\n+new", "additions": 1, "deletions": 1, "changes": 2}
         return item, [row], {path: old}, {path: new}
 
     def ci(self, item):
@@ -368,6 +368,65 @@ class RiskTierPreflightTest(unittest.TestCase):
         rows[0]["patch"] = "@@ -1 +1 @@\n-  border-radius: 4px;\n+  border-radius: 8px;"
         rows[0]["additions"] = 2
         self.assertEqual(preflight.classify_change_rows(item, rows, before, after)["risk"], "high")
+
+    def test_incomplete_patch_never_waives_review(self):
+        for path in (self.DOC, self.CSS):
+            for fault in ("short", "totals", "hunk", "missing", "bool", "garbage", "overlap"):
+                with self.subTest(path=path, fault=fault):
+                    item, rows, before, after = self.item(path)
+                    row = rows[0]
+                    row["patch"] = "@@ -1 +1 @@\n-font-weight: 400;\n+font-weight: 500;"
+                    if fault == "short":
+                        row.update(additions=2, changes=3)
+                    elif fault == "totals":
+                        row["changes"] = 3
+                    elif fault == "hunk":
+                        row["patch"] = row["patch"].replace("+1 @@", "+1,2 @@")
+                    elif fault == "missing":
+                        del row["deletions"]
+                    elif fault == "bool":
+                        row["additions"] = True
+                    elif fault == "garbage":
+                        row["patch"] += "\ninvalid"
+                    else:
+                        row["patch"] += "\n" + row["patch"]
+                        row.update(additions=2, deletions=2, changes=4)
+                    risk = preflight.classify_change_rows(item, rows, before, after)
+                    self.assertIn("independent_review_missing_at_head",
+                                  preflight.blockers(item, item["head"]["sha"], self.ci(item),
+                                                     [], [], ["ci"], risk=risk))
+
+    def test_complete_multi_hunk_and_new_doc(self):
+        item, rows, before, after = self.item()
+        rows[0].update(patch="@@ -1,2 +1,2 @@ context\n old\n-old\n+new\n@@ -8 +8 @@\n-last\n+updated",
+                       additions=2, deletions=2, changes=4)
+        self.assertEqual(preflight.classify_change_rows(item, rows, before, after)["risk"], "low")
+        rows[0].update(status="added", patch="@@ -0,0 +1 @@\n+intro\n\\ No newline at end of file",
+                       additions=1, deletions=0, changes=1)
+        self.assertEqual(preflight.classify_change_rows(item, rows, {}, after)["risk"], "low")
+
+    def test_staging_exemption_requires_both_current_checks(self):
+        item, rows, before, after = self.item()
+        risk = preflight.classify_change_rows(item, rows, before, after)
+        required = preflight.REQUIRED_WORKFLOWS
+        runs = [dict(self.ci(item)[0], name=name, workflow_id=i)
+                for i, name in enumerate(required, 1)]
+
+        def check(evidence):
+            return preflight.blockers(item, item["head"]["sha"], evidence,
+                                      [], [], required, risk=risk)
+
+        self.assertEqual(check(runs), [])
+        for index, name in enumerate(required):
+            expected = "workflow_not_green:" + name
+            with self.subTest(name=name):
+                others = runs[:index] + runs[index + 1:]
+                self.assertIn(expected, check(others))
+                stale = self.ci(item)[0]
+                stale["pull_requests"][0]["base"]["sha"] = "e"*40
+                self.assertIn(expected, check(others + [dict(runs[index], pull_requests=stale["pull_requests"])]))
+                self.assertIn(expected, check(runs + [dict(runs[index], run_attempt=2,
+                                                           conclusion="failure")]))
 
     def test_nonstaging_never_gets_exemption(self):
         item, rows, before, after = self.item()

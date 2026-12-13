@@ -119,19 +119,52 @@ COSMETIC_DECLARATION = re.compile(
     r"font-weight:\s*[4-7]00)\s*;\s*")
 
 
-def cosmetic_patch(patch, additions, deletions):
+HUNK = re.compile(r"@@ -([0-9]{1,9})(?:,([0-9]{1,9}))? \+([0-9]{1,9})(?:,([0-9]{1,9}))? @@(?: .*)?")
+
+
+def complete_patch(row, *, cosmetic):
+    """Require complete, ordered GitHub hunks before waiving independent review."""
+    patch = row.get("patch")
+    counts = tuple(row.get(key) for key in ("additions", "deletions", "changes"))
     if (not isinstance(patch, str) or not patch or len(patch) > 12000
-            or type(additions) is not int or type(deletions) is not int
-            or additions < 0 or deletions < 0 or not patch.startswith("@@ ")):
+            or any(type(n) is not int or n < 0 for n in counts)):
         return False
-    # GitHub's per-file patch starts with a hunk, not file headers. Count
-    # every added/removed line, including strings beginning with +++ or ---.
-    lines = patch.splitlines()
-    plus = [line[1:] for line in lines if line.startswith("+")]
-    minus = [line[1:] for line in lines if line.startswith("-")]
-    return (len(plus) == additions and len(minus) == deletions
-            and bool(plus or minus)
-            and all(COSMETIC_DECLARATION.fullmatch(line) for line in plus + minus))
+    added = deleted = left = right = old_end = new_end = 0
+    changed = marker_allowed = False
+    for line in patch.removesuffix("\n").split("\n"):
+        if line.startswith("@@"):
+            match = HUNK.fullmatch(line)
+            if not match or left or right or (not changed and (old_end or new_end)):
+                return False
+            old, old_len, new, new_len = match.groups()
+            left, right = int(old_len or 1), int(new_len or 1)
+            # A zero-length range starts just after the specified line.
+            start = int(old) - int(left > 0)
+            target = int(new) - int(right > 0)
+            if (not (left or right) or start < old_end or target < new_end
+                    or start - old_end != target - new_end):
+                return False
+            old_end, new_end = start + left, target + right
+            changed = marker_allowed = False
+        elif line == r"\ No newline at end of file" and marker_allowed:
+            marker_allowed = False
+        elif line and line[0] in " +-":
+            marker_allowed = True
+            left -= line[0] != "+"
+            right -= line[0] != "-"
+            if left < 0 or right < 0:
+                return False
+            if line[0] != " ":
+                if cosmetic and not COSMETIC_DECLARATION.fullmatch(line[1:]):
+                    return False
+                changed = True
+                added += line[0] == "+"
+                deleted += line[0] == "-"
+        else:
+            return False
+    return (changed and not left and not right
+            and counts == (added, deleted, added + deleted)
+            and (row["status"] != "added" or (not old_end and new_end == added)))
 
 
 def classify_change_rows(pr, rows, before, after):
@@ -167,13 +200,10 @@ def classify_change_rows(pr, rows, before, after):
             return high
         if status == "modified" and (not isinstance(old, tuple) or old[:2] != new[:2]):
             return high
-        if path in LOW_RISK_DOCS:
-            if not isinstance(row.get("patch"), str) or not row["patch"]:
-                return high
-        elif path in LOW_RISK_CSS:
-            if status != "modified" or not cosmetic_patch(row.get("patch"), row.get("additions"), row.get("deletions")):
-                return high
-        else:
+        cosmetic = path in LOW_RISK_CSS
+        if path not in LOW_RISK_DOCS and not (cosmetic and status == "modified"):
+            return high
+        if not complete_patch(row, cosmetic=cosmetic):
             return high
         paths.append(path)
     actual = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
