@@ -81,6 +81,36 @@ class DurableQueueTests(unittest.TestCase):
             self.assertEqual(q.admit([dependent], {"b"}), ["b"])
             self.assertEqual(q.claim("author", 102, approved_tasks=[dependent]), ("b", 1))
 
+    def test_stall_refill_distinguishes_reservations_from_other_ready_rows(self):
+        for mode in ("held", "unblocked", "unknown", "corrupt", "expired", "active", "retry"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as d:
+                q = DurableQueue(Path(d) / "queue.db")
+                paths = ["src/held", "src/held/b", "src/held/c", "src/held", "src2/a", "src2/b"]
+                if mode == "unblocked":
+                    paths[1] = paths[2] = "other.py"
+                tasks = [{"id": i, "state": "candidate", "paths": [p]}
+                         for i, p in zip("abcdef", paths)]
+                ids = set("abcdef")
+                q.admit(tasks, ids, limit=1, now=100)
+                self.assertEqual(q.claim("first", 100, ttl=10), ("a", 1))
+                if mode in ("held", "unblocked", "corrupt"):
+                    self.assertTrue(q.finish("a", "first", 1, 101, {
+                        "task_id": "a", "lease_token": 1, "commit_sha": "a" * 40}))
+                if mode == "unknown":
+                    q.fail("a", "first", 1, 101, "uncertain", retryable=False)
+                if mode == "retry":
+                    q.fail("a", "first", 1, 101, "busy", retryable=True, retry_delay=60)
+                if mode == "corrupt":
+                    with sqlite3.connect(q.path) as db:
+                        db.execute("UPDATE tasks SET paths='{' WHERE id='a'")
+                q.admit(tasks, ids, limit=2, now=102)
+                opts = dict(limit=2, now=110 if mode == "expired" else 103,
+                            count_only_approved=True, stall_relief=True,
+                            allow_unrelated_review=True)
+                expected = ["e"] if mode in ("held", "active", "retry") else []
+                self.assertEqual(q.admit(tasks, ids, **opts), expected)
+                self.assertEqual(q.admit(tasks, ids, **opts), [])
+
     def test_stalled_admission_adds_one_disjoint_work_item_during_backoff(self):
         with tempfile.TemporaryDirectory() as d:
             q = DurableQueue(Path(d) / "queue.db")

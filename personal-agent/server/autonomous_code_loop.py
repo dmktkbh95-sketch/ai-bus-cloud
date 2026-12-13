@@ -75,9 +75,10 @@ def _approved_tasks(catalog_path, approval_path):
     return tasks
 
 
-def _admit_tasks(queue, tasks):
+def _admit_tasks(queue, tasks, *, allow_unrelated_review=False):
     return queue.admit(tasks, {task["id"] for task in tasks},
-                       count_only_approved=True, stall_relief=True)
+                       count_only_approved=True, stall_relief=True,
+                       allow_unrelated_review=allow_unrelated_review)
 
 
 def admit_approved(queue, catalog_path, approval_path):
@@ -96,7 +97,7 @@ def run_approved_code_task(queue, catalog_path, approval_path, worker, *,
     tasks = _approved_tasks(catalog_path, approval_path)
     if tasks and prepare_author is not None:
         prepare_author()
-    _admit_tasks(queue, tasks)
+    _admit_tasks(queue, tasks, allow_unrelated_review=allow_unrelated_review)
     idle_options = {"include_idle_reason": True} if include_idle_reason else {}
     if allow_unrelated_review:
         return runner.run_once(worker, require_review=True, approved_tasks=tasks,
@@ -111,7 +112,7 @@ def run_forever(queue, catalog_path, approval_path, runner_factory, stop=None, i
     with ThreadPoolExecutor(max_workers=2) as pool:
         while not stop.is_set():
             tasks = _approved_tasks(catalog_path, approval_path)
-            _admit_tasks(queue, tasks)
+            _admit_tasks(queue, tasks, allow_unrelated_review=True)
             # Bind every claim to the current digest-checked approval snapshot.
             # Previously admitted but revoked tasks cannot be executed.
             # An independent review worker must still complete each candidate.

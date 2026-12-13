@@ -180,7 +180,8 @@ def _approved_ready_count(connection, approved, completed):
     return count
 
 
-def _stalled_refill_paths(connection, tasks, approved, completed, now, limit):
+def _stalled_refill_paths(connection, tasks, approved, completed, now, limit,
+                          *, allow_unrelated_review=False):
     """Allow one extra ready row only at a full, stalled approval queue."""
     ready = list(connection.execute("SELECT id,payload,retry_after FROM tasks WHERE state='ready'"))
     if len(ready) != limit:
@@ -189,8 +190,9 @@ def _stalled_refill_paths(connection, tasks, approved, completed, now, limit):
                 for task in tasks
                 if task["id"] in approved and task["id"] not in completed
                 and _dependencies(task).issubset(completed)}
-    if any(retry_after <= now and expected.get(tid) == payload
-           for tid, payload, retry_after in ready):
+    due = {tid for tid, payload, retry_after in ready
+           if retry_after <= now and expected.get(tid) == payload}
+    if due and not allow_unrelated_review:
         return None
 
     latest = previous = 0
@@ -206,17 +208,29 @@ def _stalled_refill_paths(connection, tasks, approved, completed, now, limit):
     if latest > previous:
         return None
 
-    paths = set()
-    for state, raw, payload, unknown in connection.execute("""
-        SELECT state,paths,payload,(receipt IS NULL AND publication_ref IS NULL)
+    # Never use one ordinary ready task to block another. Only a real
+    # reservation can make a due task ineligible for the unrelated lane.
+    paths, reserved, contenders = set(), set(), []
+    for tid, state, raw, payload, unknown, expires, attempts, retry_after in connection.execute("""
+        SELECT id,state,paths,payload,(receipt IS NULL AND publication_ref IS NULL),
+               expires,attempts,retry_after
         FROM tasks WHERE state IN ('ready','leased','awaiting_review','review_required')
     """):
         if state == "review_required" and unknown:
+            return None
+        if state == "leased" and (expires is None or expires <= now):
             return None
         row_paths = _stored_path_keys(raw, payload)
         if not row_paths:
             return None
         paths.update(row_paths)
+        if state != "ready" or (attempts > 0 and retry_after > now
+                                and expected.get(tid) == payload):
+            reserved.update(row_paths)
+        elif tid in due:
+            contenders.append(row_paths)
+    if any(not _paths_conflict(scope, reserved) for scope in contenders):
+        return None
     return paths
 
 
@@ -255,7 +269,9 @@ class DurableQueue:
             c.execute("CREATE INDEX IF NOT EXISTS tasks_state_idx ON tasks(state)")
             c.execute("CREATE INDEX IF NOT EXISTS events_kind_task_seq_idx ON events(kind,task_id,seq)")
             c.execute("CREATE INDEX IF NOT EXISTS completions_reviewed_at_idx ON development_completions(reviewed_at)")
-    def admit(self, tasks, approved_ids, completed_ids=None, limit=50, *, count_only_approved=False, now=None, stall_relief=False):
+    def admit(self, tasks, approved_ids, completed_ids=None, limit=50, *,
+              count_only_approved=False, now=None, stall_relief=False,
+              allow_unrelated_review=False):
         """Use verified DB completions by default; optionally count only eligible approved ready rows."""
         if now is not None and (type(now) not in (int, float) or not math.isfinite(now)):
             raise ValueError("invalid_admission_time")
@@ -272,7 +288,9 @@ class DurableQueue:
                 ready = c.execute("SELECT count(*) FROM tasks WHERE state='ready'").fetchone()[0]
             relief_paths = None
             if stall_relief and count_only_approved and completed_ids is None and ready >= limit and limit > 0:
-                relief_paths = _stalled_refill_paths(c, tasks, approved, completed, ready_since, limit)
+                relief_paths = _stalled_refill_paths(
+                    c, tasks, approved, completed, ready_since, limit,
+                    allow_unrelated_review=allow_unrelated_review is True)
             added = []
             for task in tasks:
                 tid = task["id"]

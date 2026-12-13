@@ -38,6 +38,29 @@ class QueueDiagnosticsTests(unittest.TestCase):
     def inspect(self, now=100, slots=1):
         return explain_queue(self.db, self.catalog, self.approval, now=now, slots=slots)
 
+    def test_full_review_bound_queue_refills_one_independent_approved_task(self):
+        from autonomous_code_loop import _admit_tasks
+        ids = ["HOLD"] + [f"J{i}" for i in range(50)] + ["BLOCKED", "FREE", "NEXT"]
+        self.configure(ids, {"BLOCKED": ["HOLD"]}, same_path=True)
+        manifest = json.loads(self.approval.read_text())
+        for item in manifest["approved"][51:]:
+            item["paths"] = ["personal-agent/server/" + item["id"].lower() + ".py"]
+        self.approval.write_text(json.dumps(manifest))
+        tasks = _approved_tasks(self.catalog, self.approval)
+        self.q.admit(tasks, set(ids), limit=1, now=100)
+        self.assertEqual(self.q.claim("first", 100), ("HOLD", 1))
+        self.assertTrue(self.q.finish("HOLD", "first", 1, 101, {
+            "task_id": "HOLD", "lease_token": 1, "commit_sha": "a" * 40}))
+        self.assertEqual(_admit_tasks(self.q, tasks), ids[1:51])
+        opts = dict(require_review=True, allow_unrelated_review=True, approved_tasks=tasks)
+        self.assertIsNone(self.q.claim("second", 102, **opts))
+        self.assertEqual(_admit_tasks(self.q, tasks), [])  # serial lane
+        self.assertEqual(_admit_tasks(self.q, tasks, allow_unrelated_review=True), ["FREE"])
+        self.assertEqual(_admit_tasks(self.q, tasks, allow_unrelated_review=True), [])
+        self.assertEqual(self.inspect(now=103)["eligible_ready_ids"], ["FREE"])
+        self.assertEqual(self.q.claim("second", 103, **opts), ("FREE", 1))
+        self.assertEqual(self.q.pending_review()[0], "HOLD")
+
     def test_fifo_priority_gap_and_no_claim(self):
         tasks = self.configure(["H300-041", "UX-06-1"])
         self.q.admit(tasks, {t["id"] for t in tasks}, set())
