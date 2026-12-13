@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import sqlite3
+import time
 from pathlib import Path
 
 TASKS = (
@@ -34,6 +35,51 @@ ROUTE = re.compile(r"[A-Za-z0-9_./:@~+-]{1,160}\Z")
 WAITING = ("pending", "waiting_quota", "waiting_free_verification")
 OUTSTANDING = frozenset((*WAITING, "in_flight"))
 TASK_RANK = {task: index for index, task in enumerate(TASKS)}
+INTEGRATION_TASKS = tuple(TASKS[i] for i in (9, 3, 4, 12, 1, 2, 5, 10, 13))
+
+
+def _focus_tasks(focus):
+    if focus == "general":
+        return TASKS
+    if focus == "integration":
+        return INTEGRATION_TASKS
+    raise ValueError("invalid_dispatch_focus")
+
+# Holds avoid wasting quota on failing exact routes. They never authorize calls.
+HOLD_SECONDS = {"rate_limited": 300, "credits_required": 86400,
+                "timeout": 120, "invalid_candidate": 120,
+                "uncertain": 300, "reservation_uncertain": 300}
+
+
+class FreeRouteFailure(Exception):
+    """Typed failure from a trusted exact-route adapter, not model output."""
+    def __init__(self, status):
+        if type(status) is not int or status not in (402, 429):
+            raise ValueError("invalid_route_failure")
+        self.status = status
+        super().__init__("free_route_failure")
+
+
+def _clock(now):
+    stamp = int(time.time()) if now is None else now
+    if type(stamp) is not int or not 0 <= stamp <= 2**62:
+        raise ValueError("invalid_dispatch_clock")
+    return stamp
+
+
+def _held(con, route, stamp):
+    row = con.execute("SELECT until FROM ai_route_holds WHERE provider=? AND model=?",
+                      route).fetchone()
+    return row is not None and (type(row[0]) is not int or row[0] > stamp)
+
+
+def _reason(exc):
+    if isinstance(exc, FreeRouteFailure):
+        return {402: "credits_required", 429: "rate_limited"}.get(exc.status, "uncertain")
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    return "uncertain"
+
 
 
 def _key(provider, model, task):
@@ -49,6 +95,9 @@ def connect(path):
         task TEXT NOT NULL, state TEXT NOT NULL, reply TEXT,
         error TEXT, attempts INTEGER NOT NULL DEFAULT 0
     )""")
+    con.execute("""CREATE TABLE IF NOT EXISTS ai_route_holds(
+        provider TEXT NOT NULL, model TEXT NOT NULL, until INTEGER NOT NULL,
+        reason TEXT NOT NULL, PRIMARY KEY(provider,model))""")
     con.execute("CREATE INDEX IF NOT EXISTS work_route_state_idx ON ai_work_orders(provider,model,state)")
     con.execute("CREATE INDEX IF NOT EXISTS work_task_idx ON ai_work_orders(task)")
     con.execute("CREATE INDEX IF NOT EXISTS work_pending_idx ON ai_work_orders(state,attempts,id)")
@@ -97,24 +146,32 @@ def _routes(registered):
     return sorted(routes)
 
 
-def _route_candidates(con, provider, model):
+def _route_candidates(con, provider, model, *, focus='general'):
     rows = list(con.execute("SELECT task,state FROM ai_work_orders WHERE provider=? AND model=?",
                             (provider, model)))
-    if any(state in OUTSTANDING for _, state in rows):
+    eligible = _focus_tasks(focus)
+    # Park unrelated waiting work without cancelling or rewriting it.
+    # Any in-flight order still fences the entire route.
+    if any(state == "in_flight" or (task in eligible and state in OUTSTANDING)
+           for task, state in rows):
         return []
     used = {task for task, _ in rows}
-    return [task for task in TASKS if task not in used]
+    return [task for task in eligible if task not in used]
 
 
-def refill_registered(con, registered, verified_free):
+def refill_registered(con, registered, verified_free, *, now=None, focus='general'):
     """Batch admission only; no provider activation, inference or quota debit.
 
     Avoid verifying routes with existing or exhausted work. Entitlement checks
     run outside the write transaction; dispatch independently checks again.
     """
+    eligible = _focus_tasks(focus)
+    rank = {task: i for i, task in enumerate(eligible)}
     verified = []
     for provider, model in _routes(registered):
-        if not _route_candidates(con, provider, model):
+        if _held(con, (provider, model), _clock(now)):
+            continue
+        if not _route_candidates(con, provider, model, focus=focus):
             continue
         try:
             if verified_free(provider, model) is True:
@@ -129,10 +186,12 @@ def refill_registered(con, registered, verified_free):
         counts = dict(con.execute("SELECT task,COUNT(*) FROM ai_work_orders GROUP BY task"))
         for provider, model in verified:
             # Recheck inside the transaction after potentially slow verification.
-            candidates = _route_candidates(con, provider, model)
+            if _held(con, (provider, model), _clock(now)):
+                continue
+            candidates = _route_candidates(con, provider, model, focus=focus)
             if not candidates:
                 continue
-            task = min(candidates, key=lambda t: (counts.get(t, 0), TASK_RANK[t]))
+            task = min(candidates, key=lambda t: (counts.get(t, 0), rank[t]))
             cur = con.execute("INSERT OR IGNORE INTO ai_work_orders(id,provider,model,task,state) "
                               "VALUES(?,?,?,?,'pending')", (_key(provider,model,task),provider,model,task))
             if cur.rowcount:
@@ -154,14 +213,22 @@ def _fair_rows(rows, dispatched):
             active.append(group)
 
 
-def _finish(con, ident, state, *, reply=None, error=None):
+def _finish(con, ident, state, *, reply=None, error=None, hold=None, now=None):
     with con:
-        con.execute("UPDATE ai_work_orders SET state=?,reply=?,error=? "
-                    "WHERE id=? AND state='in_flight'",
-                    (state,reply,error,ident))
+        cur = con.execute("UPDATE ai_work_orders SET state=?,reply=?,error=? "
+                          "WHERE id=? AND state='in_flight'",
+                          (state,reply,error,ident))
+        if cur.rowcount == 1 and hold is not None:
+            route, reason = hold
+            con.execute("""INSERT INTO ai_route_holds(provider,model,until,reason)
+                VALUES(?,?,?,?) ON CONFLICT(provider,model) DO UPDATE SET
+                until=excluded.until, reason=excluded.reason
+                WHERE excluded.until >= ai_route_holds.until""",
+                (*route, _clock(now) + HOLD_SECONDS[reason], reason))
+        return cur.rowcount == 1
 
 
-def tick(con, *, registered, verified_free, reserve, call, max_calls=1):
+def tick(con, *, registered, verified_free, reserve, call, max_calls=1, now=None, focus='general'):
     """Reserve before calling. Both price and quota must be independently valid.
 
     registered: current provider -> list of models from the existing free pool.
@@ -173,20 +240,26 @@ def tick(con, *, registered, verified_free, reserve, call, max_calls=1):
     """
     if type(max_calls) is not int or not 1 <= max_calls <= 4:
         raise ValueError("invalid_call_limit")
+    _clock(now)
+    eligible = _focus_tasks(focus)
+    placeholders = ",".join("?" for _ in eligible)
     rows = list(con.execute("SELECT id,provider,model,task FROM ai_work_orders "
                             "WHERE state IN ('pending','waiting_quota','waiting_free_verification') "
-                            "ORDER BY attempts,id"))
+                            "AND task IN (" + placeholders + ") ORDER BY attempts,id", eligible))
     # Prefer under-served providers, then round-robin across their queues.
     dispatched = dict(con.execute("SELECT provider,SUM(attempts) FROM ai_work_orders GROUP BY provider"))
     attempted = returned = 0
     denied_routes, unverified_routes = set(), set()
     metrics = {"considered": 0, "verification_blocked": 0, "quota_denied": 0,
-               "busy_route": 0, "reservation_uncertain": 0}
+               "busy_route": 0, "reservation_uncertain": 0, "held_route": 0}
     for ident, provider, model, task in _fair_rows(rows, dispatched):
         if attempted >= max_calls:
             break
         metrics["considered"] += 1
         route = (provider, model)
+        if _held(con, route, _clock(now)):
+            metrics["held_route"] += 1
+            continue
         if route in denied_routes:
             continue
         if route in unverified_routes:
@@ -206,6 +279,9 @@ def tick(con, *, registered, verified_free, reserve, call, max_calls=1):
             continue
         with con:
             con.execute("BEGIN IMMEDIATE")
+            if _held(con, route, _clock(now)):
+                metrics["held_route"] += 1
+                continue
             # A crash can leave a route's prior request unresolved. Do not
             # issue another order on that route until the host reconciles it.
             busy = con.execute("SELECT 1 FROM ai_work_orders WHERE provider=? AND model=? "
@@ -222,7 +298,8 @@ def tick(con, *, registered, verified_free, reserve, call, max_calls=1):
         try:
             allowed = reserve(provider, model)
         except Exception as exc:
-            _finish(con,ident,"failed_uncertain",error=type(exc).__name__)
+            _finish(con,ident,"failed_uncertain",error=type(exc).__name__,
+                    hold=(route,"reservation_uncertain"),now=now)
             metrics["reservation_uncertain"] += 1
             denied_routes.add(route)
             continue
@@ -236,22 +313,28 @@ def tick(con, *, registered, verified_free, reserve, call, max_calls=1):
         attempted += 1
         try:
             reply = call(provider, model, SYSTEM, task)
-            if not isinstance(reply,str) or not reply.strip() or len(reply)>200_000:
-                raise ValueError("invalid_candidate")
         except Exception as exc:
-            _finish(con,ident,"failed_uncertain",error=type(exc).__name__)
+            _finish(con,ident,"failed_uncertain",error=type(exc).__name__,
+                    hold=(route,_reason(exc)),now=now)
             continue
-        _finish(con,ident,"returned",reply=reply)
-        returned += 1
+        if not isinstance(reply,str) or not reply.strip() or len(reply)>200_000:
+            _finish(con,ident,"failed_uncertain",error="invalid_candidate",
+                    hold=(route,"invalid_candidate"),now=now)
+            continue
+        if _finish(con,ident,"returned",reply=reply):
+            returned += 1
     return {"attempted":attempted,"returned":returned,"states":status(con),
-            "dispatch_diagnostics":metrics}
+            "dispatch_diagnostics":metrics, "focus":focus,
+            "active_route_holds":dict(con.execute(
+                "SELECT reason,COUNT(*) FROM ai_route_holds WHERE until>? GROUP BY reason",
+                (_clock(now),)))}
 
 
 def status(con):
     return dict(con.execute("SELECT state,COUNT(*) FROM ai_work_orders GROUP BY state"))
 
 
-def collab_tick(con, worker, calls, verified_free, *, max_calls=1, refill=False):
+def collab_tick(con, worker, calls, verified_free, *, max_calls=1, refill=False, focus='general'):
     """Adapter for the existing collab worker's single quota-authority loop.
 
     Must not be invoked by a second process alongside that loop until the
@@ -260,15 +343,16 @@ def collab_tick(con, worker, calls, verified_free, *, max_calls=1, refill=False)
     reserve_free_quota must persist the debit or refuse. The legacy
     free_quota_allow method is not a durability guarantee and is not used.
     """
+    _focus_tasks(focus)
     registered = worker.free_pools()
     reserve_durable = getattr(worker, "reserve_free_quota", None)
-    added = refill_registered(con, registered, verified_free) if refill is True else 0
+    added = refill_registered(con, registered, verified_free, focus=focus) if refill is True else 0
     result = tick(con, registered=registered, verified_free=verified_free,
                 reserve=lambda provider, model:
                     reserve_durable(provider) if callable(reserve_durable) else False,
                 call=lambda provider, model, system, task:
                     calls.ask_free_once(provider,system,task,model=model),
-                max_calls=max_calls)
+                max_calls=max_calls, focus=focus)
     if refill is True:
         result["refilled"] = added
     return result

@@ -25,6 +25,29 @@ def _original_matches(task, original):
                  task["text"].startswith(original["text"] + "\nImplementation constraints: ")))
 
 
+def _hourly_evidence(stamps, now):
+    """24 rolling one-hour buckets of currently matched evidence, not audit history."""
+    start = now - 24 * 3600
+    bins = [0] * 24
+    before = 0
+    for stamp in stamps:
+        if type(stamp) is not int or not 0 <= stamp <= now:
+            raise ValueError("invalid_evidence_time")
+        if stamp <= start:
+            before += 1
+        else:
+            bins[(stamp - start - 1) // 3600] += 1
+    cumulative = before
+    hours = []
+    for index, count in enumerate(bins):
+        cumulative += count
+        hours.append({"end_inclusive": start + (index + 1) * 3600,
+                      "recorded": count, "cumulative": cumulative})
+    return {"window_start_exclusive": start, "window_end_inclusive": now,
+            "before_window": before, "last_24h": sum(bins), "hours": hours,
+            "basis": "current_matched_review_chain_not_historical_audit"}
+
+
 def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
     if type(now) is not int or now < 0:
         raise ValueError("invalid_observation_time")
@@ -101,12 +124,25 @@ def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
     # Evidence-backed dependency frontier; a legacy completed bit is insufficient.
     # Canonical tasks were already validated as an acyclic graph.
     accepted = set()
+    effective_review = {}
     while True:
         new = {ident for ident in recorded - accepted
                if set(originals[ident]["depends_on"]) <= accepted}
         if not new:
             break
+        # A task is chain-ready only when its own and all predecessor
+        # evidence has been recorded; never backdate a late predecessor.
+        for ident in new:
+            effective_review[ident] = max([rows[ident][5]] +
+                [effective_review[dep] for dep in originals[ident]["depends_on"]])
         accepted.update(new)
+    package_members = defaultdict(list)
+    for ident, package in mapping.items():
+        package_members[package].append(ident)
+    package_effective_review = [
+        max(effective_review[i] for i in members)
+        for members in package_members.values()
+        if all(i in accepted for i in members)]
     reasons, by_package = {}, defaultdict(Counter)
     for ident, original in originals.items():
         row = rows.get(ident)
@@ -139,7 +175,10 @@ def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
             "scope_counts": dict(Counter(scopes.values())),
             "reason_counts": dict(Counter(reasons.values())),
             "recorded_review_chain_count": len(accepted),
-            "recorded_review_last_hour": sum(rows[i][5] > now-3600 for i in accepted),
+            "recorded_review_last_hour": sum(stamp > now-3600 for stamp in effective_review.values()),
+            "recorded_package_chain_count": len(package_effective_review),
+            "recorded_task_throughput": _hourly_evidence(effective_review.values(), now),
+            "recorded_package_throughput": _hourly_evidence(package_effective_review, now),
             "package_counts": {k: dict(v) for k,v in sorted(by_package.items())},
             "task_reasons": reasons,
             "next_candidate_ids": [i for i,r in reasons.items() if r in

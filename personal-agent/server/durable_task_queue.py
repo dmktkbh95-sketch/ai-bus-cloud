@@ -58,6 +58,38 @@ def _reviewed_completed_ids(connection):
     """)}
 
 
+def receipt_matches_lease(receipt, task_id, token):
+    return (isinstance(receipt, dict) and receipt.get("task_id") == task_id
+            and type(receipt.get("lease_token")) is int
+            and type(token) is int and token > 0 and receipt["lease_token"] == token)
+
+
+def _valid_stored_receipt(receipt, task_id, token):
+    # Older direct callers supplied artifact metadata without lease identity.
+    return (isinstance(receipt, dict)
+            and (receipt.keys().isdisjoint(("task_id", "lease_token"))
+                 or receipt_matches_lease(receipt, task_id, token)
+                 or ("task_id" not in receipt and re.fullmatch(r"zip:[0-9a-f]{64}", task_id)
+                     and receipt.get("archive_sha256") == task_id.removeprefix("zip:")
+                     and type(receipt.get("lease_token")) is int
+                     and type(token) is int and token > 0 and receipt["lease_token"] == token)))
+
+
+def _approved_ready_count(connection, approved, completed):
+    count = 0
+    for tid, raw in connection.execute("SELECT id,payload FROM tasks WHERE state='ready'"):
+        if tid not in approved or tid in completed:
+            continue
+        try:
+            task = json.loads(raw)
+            if isinstance(task, dict) and task.get("id") == tid:
+                count += _dependencies(task).issubset(completed)
+        except (TypeError, ValueError):
+            # A malformed historical payload cannot qualify for a new approved lease.
+            continue
+    return count
+
+
 class DurableQueue:
     def __init__(self, path):
         self.path = path
@@ -94,7 +126,7 @@ class DurableQueue:
             c.execute("CREATE INDEX IF NOT EXISTS events_kind_task_seq_idx ON events(kind,task_id,seq)")
             c.execute("CREATE INDEX IF NOT EXISTS completions_reviewed_at_idx ON development_completions(reviewed_at)")
     def admit(self, tasks, approved_ids, completed_ids=None, limit=50, *, count_only_approved=False, now=None):
-        """Use verified database completions unless the caller supplies a completion snapshot."""
+        """Use verified DB completions by default; optionally count only eligible approved ready rows."""
         if now is not None and (type(now) not in (int, float) or not math.isfinite(now)):
             raise ValueError("invalid_admission_time")
         approved = set(approved_ids)
@@ -103,8 +135,7 @@ class DurableQueue:
             ready_since = time.time() if now is None else now
             completed = (_reviewed_completed_ids(c) if completed_ids is None else set(completed_ids))
             if count_only_approved:
-                ready = sum(tid in approved for (tid,) in
-                            c.execute("SELECT id FROM tasks WHERE state='ready'"))
+                ready = _approved_ready_count(c, approved, completed)
             else:
                 ready = c.execute("SELECT count(*) FROM tasks WHERE state='ready'").fetchone()[0]
             added = []
@@ -300,8 +331,7 @@ class DurableQueue:
         commit = receipt.get("commit_sha")
         reviewer = review.get("reviewer")
         evidence = review.get("evidence")
-        if (receipt.get("task_id") != tid
-                or type(receipt.get("lease_token")) is not int or receipt["lease_token"] != token
+        if (not receipt_matches_lease(receipt, tid, token)
                 or type(review.get("lease_token")) is not int or review["lease_token"] != token
                 or not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
                 or review.get("commit_sha") != commit or review.get("pr_url") != receipt.get("pr_url")
@@ -337,6 +367,10 @@ class DurableQueue:
                 (branch, tid, worker, token, now)).rowcount == 1
 
     def finish(self, tid, worker, token, now, receipt=None):
+        if type(token) is not int or token <= 0:
+            return False
+        if receipt is not None and not _valid_stored_receipt(receipt, tid, token):
+            return False
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
             c.execute("BEGIN IMMEDIATE")
             ok = c.execute("""UPDATE tasks SET state='awaiting_review',worker=NULL,
@@ -429,8 +463,11 @@ class DurableQueue:
             if not row or not row[1]:
                 return False
             token, raw_receipt = row
-            receipt = json.loads(raw_receipt)
-            if (not isinstance(receipt, dict) or receipt.get('commit_sha') != commit_sha
+            try:
+                receipt = json.loads(raw_receipt)
+            except (TypeError, ValueError):
+                return False
+            if (not _valid_stored_receipt(receipt, tid, token) or receipt.get('commit_sha') != commit_sha
                     or receipt.get('pr_url') != pr_url):
                 return False
             if not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
