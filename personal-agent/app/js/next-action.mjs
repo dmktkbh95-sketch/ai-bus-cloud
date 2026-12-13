@@ -15,12 +15,17 @@ export function localDeadlineToIso(value) {
   return local === value ? date.toISOString() : null;
 }
 
-export function selectNextAction(tasks, now = Date.now()) {
+export function selectNextAction(tasks, now = Date.now(), allowed = () => true) {
   if (!Array.isArray(tasks) || !Number.isFinite(now)) return null;
+  // Count before filtering so a stale pending row cannot hide a completed twin.
+  const counts = new Map();
+  for (const task of tasks) {
+    if (Number.isSafeInteger(task?.id)) counts.set(task.id, (counts.get(task.id) || 0) + 1);
+  }
   const eligible = tasks.flatMap(task => {
     if (task?.state !== 'pending_approval' || task.cancelRequestedAt ||
-        !Number.isSafeInteger(task.id) || task.id <= 0 ||
-        typeof task.title !== 'string' || !task.title.trim()) return [];
+        !Number.isSafeInteger(task.id) || task.id <= 0 || counts.get(task.id) !== 1 ||
+        typeof task.title !== 'string' || !task.title.trim() || !allowed(task)) return [];
     return [{id: task.id, title: task.title.trim(), due: instant(task.payload?.dueAt)}];
   });
   eligible.sort((left, right) => {
