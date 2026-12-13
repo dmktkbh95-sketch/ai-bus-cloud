@@ -119,12 +119,19 @@ COSMETIC_DECLARATION = re.compile(
     r"font-weight:\s*[4-7]00)\s*;\s*")
 
 
-def cosmetic_patch(patch):
-    if not isinstance(patch, str) or not patch or len(patch) > 12000:
+def cosmetic_patch(patch, additions, deletions):
+    if (not isinstance(patch, str) or not patch or len(patch) > 12000
+            or type(additions) is not int or type(deletions) is not int
+            or additions < 0 or deletions < 0 or not patch.startswith("@@ ")):
         return False
-    changed = [line[1:] for line in patch.splitlines()
-               if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))]
-    return bool(changed) and all(COSMETIC_DECLARATION.fullmatch(line) for line in changed)
+    # GitHub's per-file patch starts with a hunk, not file headers. Count
+    # every added/removed line, including strings beginning with +++ or ---.
+    lines = patch.splitlines()
+    plus = [line[1:] for line in lines if line.startswith("+")]
+    minus = [line[1:] for line in lines if line.startswith("-")]
+    return (len(plus) == additions and len(minus) == deletions
+            and bool(plus or minus)
+            and all(COSMETIC_DECLARATION.fullmatch(line) for line in plus + minus))
 
 
 def classify_change_rows(pr, rows, before, after):
@@ -164,7 +171,7 @@ def classify_change_rows(pr, rows, before, after):
             if not isinstance(row.get("patch"), str) or not row["patch"]:
                 return high
         elif path in LOW_RISK_CSS:
-            if status != "modified" or not cosmetic_patch(row.get("patch")):
+            if status != "modified" or not cosmetic_patch(row.get("patch"), row.get("additions"), row.get("deletions")):
                 return high
         else:
             return high
