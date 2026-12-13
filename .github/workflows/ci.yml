@@ -33,6 +33,14 @@ jobs:
           python -m unittest discover -s personal-agent/tests -p test_mac_worker_roster.py -v
           python -m unittest discover -s personal-agent/tests -p test_free_quota_reservation.py -v
           python haru-tools/offline_ci.py --suite full --workers 2
+      - name: Check free-resource inventory and synthetic probe contracts
+        env:
+          PYTHONPATH: personal-agent/server
+        run: |
+          python docs/haru-free-resources/validate_inventory.py
+          python docs/haru-free-universe/validate_inventory.py
+          python -m unittest discover -s docs/haru-free-resources -p 'test_*.py' -v
+          python -m unittest discover -s docs/haru-free-universe -p 'test_*.py' -v
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
