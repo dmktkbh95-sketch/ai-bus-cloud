@@ -67,7 +67,7 @@ def read_local_model_names(*, port=DEFAULT_OLLAMA_PORT):
             and not row.get("remote_host") and not row.get("remote_model")}
 
 
-def require_local_models(scheduler, *, inventory=None):
+def require_local_models(scheduler, *, inventory=None, allow_review_only=False):
     try:
         names = (inventory or read_local_model_names)()
     except (OSError, KeyError, TypeError, ValueError) as exc:
@@ -80,11 +80,25 @@ def require_local_models(scheduler, *, inventory=None):
     if scheduler.review_model not in names:
         scheduler.available_author_models = ()
         raise WorkerPrerequisite("ollama_reviewer_missing")
-    if not scheduler.available_author_models:
+    if not scheduler.available_author_models and allow_review_only is not True:
         raise WorkerPrerequisite("ollama_author_missing")
     return {"available_authors": list(scheduler.available_author_models),
             "missing_authors": [m for m in scheduler.author_models if m not in names],
             "reviewer_available": True}
+
+
+# Match one bounded drain batch. Do not count deferred or blocked reviews.
+REVIEW_PRESSURE_LIMIT = 3
+
+
+def author_pause_reason(queue, scheduler, now):
+    """Prioritize due independent reviews without overriding any lease or approval."""
+    if not scheduler.available_author_models:
+        return "ollama_author_missing"
+    with closing(sqlite3.connect(queue.path, timeout=10)) as db:
+        due = db.execute("""SELECT COUNT(*) FROM tasks
+            WHERE state='awaiting_review' AND review_after<=?""", (now,)).fetchone()[0]
+    return "review_backpressure" if due >= REVIEW_PRESSURE_LIMIT else None
 
 
 def ollama_request(model, messages, schema, max_tokens, timeout, *, options=None,
@@ -450,7 +464,7 @@ def main():
         try:
             scheduler.set_status("running")
             # Do not consume a lease while local inference is unavailable.
-            require_local_models(scheduler)
+            require_local_models(scheduler, allow_review_only=True)
             pending = queue.pending_review(now=int(time.time()))
             if pending is not None:
                 github.authenticate()
@@ -461,14 +475,22 @@ def main():
                 review_run = reviewer.submit(service.drain_reviews)
             if args.once and pending is not None:
                 service.review_tick()
-            try:
-                result = service.tick(args.catalog, args.approvals, args.state / "work",
-                                      args.state / "evidence", finish_review=False,
-                                      prepare_author=github.authenticate if pending is None else None)
-            except FileNotFoundError as exc:
-                if str(exc.filename) not in (str(args.catalog), str(args.approvals)):
-                    raise
-                raise WorkerPrerequisite("catalog_or_approval_manifest_missing") from exc
+            pause = author_pause_reason(queue, scheduler, int(time.time()))
+            if pause is not None:
+                # The independent reviewer was scheduled above even if no author
+                # model is installed. Do not claim or replay author work.
+                if pause == "ollama_author_missing" and pending is None:
+                    raise WorkerPrerequisite(pause)
+                result = {"state": "idle", "idle_reason": pause}
+            else:
+                try:
+                    result = service.tick(args.catalog, args.approvals, args.state / "work",
+                                          args.state / "evidence", finish_review=False,
+                                          prepare_author=github.authenticate if pending is None else None)
+                except FileNotFoundError as exc:
+                    if str(exc.filename) not in (str(args.catalog), str(args.approvals)):
+                        raise
+                    raise WorkerPrerequisite("catalog_or_approval_manifest_missing") from exc
             print(json.dumps(result), flush=True)
             state = result["state"]
             scheduler.set_status(state)

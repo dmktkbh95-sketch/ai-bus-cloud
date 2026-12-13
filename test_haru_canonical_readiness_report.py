@@ -62,6 +62,56 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(r["task_reasons"]["UX-01-2"],"dependency_evidence_missing")
         self.assertFalse(r["dispatch_authorized"])
 
+    def test_failed_rows_reconcile_with_primary_blockers_without_double_counting(self):
+        # Synthetic reproduction of #170: ten visible failures and one
+        # failed dependent whose prerequisite has no bound review.
+        roots = [f"H300-{n:03d}" for n in range(1, 57, 5)]
+        tasks = self.scopes(roots + ["H300-002"])
+        failures = (["isolated_tests_failed"] * 5 + ["model_output_rejected"] * 3
+                    + ["isolated_model_python_invalid"] * 2 + ["opaque-private-detail"])
+        with sqlite3.connect(self.db) as db:
+            for index, task in enumerate(tasks):
+                failed = index >= 2
+                db.execute("INSERT INTO tasks(id,state,payload,failure) VALUES(?,?,?,?)",
+                           (task["id"], "failed" if failed else "completed",
+                            json.dumps(task, sort_keys=True, ensure_ascii=False),
+                            failures[index - 2] if failed else None))
+        before = [p.read_bytes() for p in (self.db, self.catalog, self.approval)]
+        report = self.report()
+        self.assertEqual(report["scope_counts"], {"missing_scope": 359, "matched_scope": 13})
+        self.assertEqual(report["reason_counts"], {
+            "missing_scope": 359, "failed": 10, "dependency_evidence_missing": 1,
+            "completion_evidence_missing": 2})
+        self.assertEqual(report["failed_queue_rows"], {
+            "total": 11, "by_primary_reason": {"failed": 10, "dependency_evidence_missing": 1},
+            "by_code": {"isolated_tests_failed": 5, "model_output_rejected": 3,
+                        "isolated_model_python_invalid": 2, "other": 1}})
+        self.assertNotIn("opaque-private-detail", json.dumps(report))
+        self.assertEqual(report["next_candidate_ids"], [])
+        self.assertFalse(report["dispatch_authorized"])
+        self.assertEqual(before, [p.read_bytes() for p in (self.db, self.catalog, self.approval)])
+
+    def test_failed_counts_exclude_foreign_rows_and_recovered_tasks(self):
+        tasks = self.scopes(["H300-001"])
+        self.q.admit(tasks, {"H300-001"}, now=1)
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE tasks SET failure='isolated_tests_failed' WHERE id='H300-001'")
+            db.execute("INSERT INTO tasks(id,state) VALUES('external','failed')")
+        report = self.report()
+        self.assertEqual(report["failed_queue_rows"],
+                         {"total": 0, "by_primary_reason": {}, "by_code": {}})
+        self.assertEqual(report["next_candidate_ids"], ["H300-001"])
+
+    def test_failed_unscoped_row_does_not_create_a_retry(self):
+        self.scopes([])
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO tasks(id,state) VALUES('H300-001','failed')")
+        report = self.report()
+        self.assertEqual(report["failed_queue_rows"], {
+            "total": 1, "by_primary_reason": {"missing_scope": 1}, "by_code": {"other": 1}})
+        self.assertEqual(report["reason_counts"], {"missing_scope": 372})
+        self.assertEqual(report["next_candidate_ids"], [])
+
     def test_scope_and_review_chain(self):
         tasks=self.scopes(["UX-01-1","UX-01-2"])
         self.complete(tasks[0])
