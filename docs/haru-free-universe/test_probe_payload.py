@@ -43,7 +43,7 @@ class ProbePayloadTests(unittest.TestCase):
         self.assertEqual(prepare_probe(record(model="paid/model"), now=NOW)["status"], "model_not_allowlisted")
 
     def test_cloudflare_is_not_misrepresented_as_implemented(self):
-        self.assertEqual(prepare_probe(record("cloudflare", "@cf/example"), now=NOW)["status"], "router_adapter_missing")
+        self.assertEqual(prepare_probe(record("cloudflare", "@cf/meta/example"), now=NOW)["status"], "router_adapter_missing")
 
     def test_stale_evidence_has_no_payload(self):
         result = prepare_probe(record(expires_at=NOW.isoformat()), now=NOW)
