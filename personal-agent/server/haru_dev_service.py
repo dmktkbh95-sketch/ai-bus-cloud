@@ -251,6 +251,31 @@ class LocalScheduler:
                             context = hinted
                     except (ImportError, OSError, ValueError, RuntimeError, TypeError):
                         pass
+            # Optional dependency-free fallback: keep the existing structured
+            # index when it fits, and apply the same transport limits otherwise.
+            if os.environ.get("HARU_AUTHOR_SOURCE_INDEX") == "1" and "structure_hints" not in context:
+                try:
+                    from author_source_index import approved_python
+                    from author_symbol_index import task_hints
+                    python_source = {path: body for path, body in source.items() if path.endswith(".py")}
+                    if python_source:
+                        approved_python(python_source)
+                        hints = task_hints(task, python_source)
+                        if hints:
+                            hinted = {**context, "symbol_hints": hints}
+                            schema = {"type": "object", "properties": fields,
+                                      "required": list(fields), "additionalProperties": False}
+                            messages = [{"role": "system", "content": instruction},
+                                        {"role": "user", "content": json.dumps(hinted, ensure_ascii=False, separators=(",", ":"))}]
+                            payload = {"model": route.model, "messages": messages, "stream": False,
+                                       "options": {"num_predict": 4096, "temperature": 0}, "format": schema}
+                            mac_size = len(json.dumps({"messages": messages, "schema": schema},
+                                                      ensure_ascii=False, separators=(",", ":")).encode())
+                            if (len(json.dumps(payload).encode()) <= MAX_INPUT - 256
+                                    and mac_size + 4096 + 384 <= 16384):
+                                context = hinted
+                except (ImportError, OSError, ValueError, RuntimeError, TypeError):
+                    pass
             edits, digest = self._request(
                 call_id, route.model, instruction, context, fields, max_tokens=4096, timeout=240)
             try:
