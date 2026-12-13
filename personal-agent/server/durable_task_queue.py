@@ -148,9 +148,9 @@ def _stored_completion_digest(tid, token, raw_receipt, raw_review):
         raise ValueError("verified_queue_completion_required")
     try:
         receipt, review = json.loads(raw_receipt), json.loads(raw_review)
-    except (TypeError, ValueError) as exc:
+        return _completion_evidence_digest(tid, token, receipt, review)
+    except (TypeError, ValueError, RecursionError) as exc:
         raise ValueError("invalid_queue_review_evidence") from exc
-    return _completion_evidence_digest(tid, token, receipt, review)
 
 
 def _valid_stored_receipt(receipt, task_id, token):
@@ -636,7 +636,7 @@ class DurableQueue:
             token, raw_receipt = row
             try:
                 receipt = json.loads(raw_receipt)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 return False
             if (not _valid_stored_receipt(receipt, tid, token) or receipt.get('commit_sha') != commit_sha
                     or receipt.get('pr_url') != pr_url):
