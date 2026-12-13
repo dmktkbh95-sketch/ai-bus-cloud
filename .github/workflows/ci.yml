@@ -44,8 +44,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Check mock site handoff and native return boundary
-        run: node --test personal-agent/tests/test_site_handoff.mjs
+      - name: Check next-action ranking, mock site handoff and native return boundary
+        run: node --test personal-agent/tests/test_site_handoff.mjs personal-agent/tests/test_next_action.mjs
       - run: python ai_bus.py --status
       - name: Diagnose incomplete execution and select one safe recovery
         run: python recovery_engine.py
