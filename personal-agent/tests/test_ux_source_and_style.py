@@ -1,3 +1,8 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+
 import unittest
 from ux_source_grounding import Message, instruction_candidates, validate_citation
 from ux_style_policy import resolve_style
