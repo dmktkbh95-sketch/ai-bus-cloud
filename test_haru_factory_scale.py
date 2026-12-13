@@ -7,8 +7,23 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "haru-tools"))
 import factory_acceleration as f
+import factory_oss as oss
 
 class FactoryScaleTests(unittest.TestCase):
+    def test_oss_preflight_stops_on_lint_failure(self):
+        with patch.object(oss, "run_ruff", return_value={"exit_code": 1}), \
+             patch.object(oss, "run") as run:
+            self.assertEqual(oss.run_preflight(Path("/unused")), [{"exit_code": 1}])
+            run.assert_not_called()
+
+    def test_oss_preflight_runs_serial_queue_suite_after_lint(self):
+        with patch.object(oss, "run_ruff", return_value={"exit_code": 0}), \
+             patch.object(oss, "run", return_value={"exit_code": 0}) as run:
+            self.assertEqual(len(oss.run_preflight(Path("/unused"))), 2)
+            run.assert_called_once_with(
+                "serial", [sys.executable, "-m", "pytest", oss.TEST]
+            )
+
     def test_capacity_limits(self):
         self.assertEqual(f.capacity(20, 24, 40*f.GIB), 20)
         self.assertEqual(f.capacity(20, 6, 40*f.GIB), 5)

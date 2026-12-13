@@ -44,6 +44,14 @@ def run_ruff(bins):
                         "E9,F63,F7,F82", "haru-tools", "personal-agent/server"])
 
 
+def run_preflight(bins):
+    """Fail early on syntax/lint errors, then run the fast serial queue check."""
+    rows = [run_ruff(bins)]
+    if rows[0]["exit_code"] == 0:
+        rows.append(run("serial", [sys.executable, "-m", "pytest", TEST]))
+    return rows
+
+
 def run_queue_coverage():
     with tempfile.TemporaryDirectory(prefix="haru-factory-coverage-") as directory:
         data = str(Path(directory) / ".coverage")
@@ -77,7 +85,7 @@ def emit(rows):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("doctor", "lint", "ruff", "coverage", "serial", "xdist", "split", "testmon"))
+    parser.add_argument("mode", choices=("doctor", "lint", "ruff", "preflight", "coverage", "serial", "xdist", "split", "testmon"))
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--telemetry", action="store_true")
     args = parser.parse_args()
@@ -97,6 +105,8 @@ def main():
     rows = []
     if args.mode == "ruff":
         rows.append(run_ruff(bins))
+    elif args.mode == "preflight":
+        rows.extend(run_preflight(bins))
     elif args.mode == "coverage":
         rows.append(run_queue_coverage())
     elif args.mode == "serial":

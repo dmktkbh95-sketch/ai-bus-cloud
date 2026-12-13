@@ -85,3 +85,23 @@ https://jerry-git.github.io/pytest-split/ ; https://www.testmon.org/local/ ;
 https://github.com/astral-sh/ruff ; https://docs.astral.sh/uv/ ;
 https://hypothesis.readthedocs.io/ ; https://github.com/rhysd/actionlint ;
 https://docs.zizmor.sh/ ; https://opentelemetry.io/docs/languages/python/ .
+
+## Measured Linux quick preflight (2026-12-13)
+
+The reviewed wheel lock is a candidate for an isolated Linux x86_64 / CPython 3.12 lab.
+It does not replace the general dependency input, change managed hosts, or install
+actionlint. Use the official PyPI index and require hashes; install in a throwaway venv.
+
+```sh
+uv pip sync --default-index https://pypi.org/simple --require-hashes --only-binary :all: \
+  --python "$VENV/bin/python" haru-tools/requirements-factory-linux-py312.lock
+"$VENV/bin/python" haru-tools/factory_oss.py preflight
+```
+
+The new optional preflight runs Ruff before the existing 25-test serial queue module
+and stops immediately on a lint failure. It is not full CI or merge approval.
+Four alternating runs on a runner capped at one worker: median serial 0.290 s,
+xdist 0.516 s, two split shards 0.555 s total. Measured split selection was disjoint
+(14 + 11 = 25). Do not enable these slower modes for this small suite. testmon ran
+25 tests when cold and zero after no changes; use it only for author feedback.
+Local OpenTelemetry emits numeric spans only. Run the normal required CI unchanged.
