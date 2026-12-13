@@ -6,6 +6,7 @@ SUPPORTED = {"gemini", "openrouter", "cloudflare"}
 FIELDS = {"provider", "model", "verified_at", "expires_at", "remaining_calls",
           "hard_free_cap", "paid_fallback_disabled", "synthetic_only"}
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,159}")
+CF_MODEL = re.compile(r"@cf/[A-Za-z0-9][A-Za-z0-9_.-]{0,79}/[A-Za-z0-9][A-Za-z0-9_.-]{0,74}")
 
 
 def readiness(records, *, now):
@@ -17,7 +18,7 @@ def readiness(records, *, now):
         if type(r) is not dict or r.keys() != FIELDS:
             raise ValueError("invalid evidence fields")
         p, m = r["provider"], r["model"]
-        if type(p) is not str or p not in SUPPORTED or type(m) is not str or not MODEL.fullmatch(m):
+        if type(p) is not str or p not in SUPPORTED or type(m) is not str or not (CF_MODEL.fullmatch(m) if p == "cloudflare" else MODEL.fullmatch(m)):
             raise ValueError("unsupported route identity")
         if (p, m) in seen:
             raise ValueError("duplicate route")
