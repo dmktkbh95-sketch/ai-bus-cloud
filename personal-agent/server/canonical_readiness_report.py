@@ -21,6 +21,13 @@ from durable_task_queue import (
 )
 
 
+# Failure text can include private exception details. Export fixed codes only.
+_FAILURE_CODES = frozenset({
+    "isolated_tests_failed", "model_output_rejected", "isolated_model_python_invalid",
+    "local_model_generated_no_changes", "cancelled_by_operator",
+})
+
+
 def _original_matches(task, original):
     return (all(task.get(key) == original[key] for key in FIELDS if key != "text")
             and isinstance(task.get("text"), str)
@@ -88,6 +95,14 @@ def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
             FROM tasks t LEFT JOIN development_completions c ON c.task_id=t.id
             WHERE t.id IN ({marks})
         """, tuple(originals))}
+        # Count current failed rows separately from each task's primary
+        # blocker. A missing prerequisite can mask a failed queue state.
+        failures = {
+            tid: code if code in _FAILURE_CODES else "other"
+            for tid, code in db.execute(
+                f"SELECT id,failure FROM tasks WHERE state='failed' AND id IN ({marks})",
+                tuple(originals))
+        }
         # Read all reservations, including non-canonical work, from the
         # same snapshot. A delayed retry only holds its approved scope.
         completed = _reviewed_completed_ids(db)
@@ -181,6 +196,11 @@ def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
     return {"observed_at": now, "original_tasks": len(originals), "packages": len(by_package),
             "scope_counts": dict(Counter(scopes.values())),
             "reason_counts": dict(Counter(reasons.values())),
+            "failed_queue_rows": {
+                "total": len(failures),
+                "by_primary_reason": dict(Counter(reasons[tid] for tid in failures)),
+                "by_code": dict(Counter(failures.values())),
+            },
             "recorded_review_chain_count": len(accepted),
             "recorded_review_last_hour": sum(stamp > now-3600 for stamp in effective_review.values()),
             "recorded_package_chain_count": len(package_effective_review),
