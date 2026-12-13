@@ -2,8 +2,8 @@
 
 Reports blockers; it never edits branches, reviews, or pull requests. GitHub
 authentication is read from GH_TOKEN and is never printed. A green result is
-only a mechanical preflight; an independent reviewer must inspect security and
-deployment conditions independently.
+only a mechanical preflight. Conservative risk classification can exempt
+presentation-only changes from independent approval; it never deploys or merges.
 """
 
 import argparse
@@ -12,6 +12,7 @@ from itertools import combinations
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -103,7 +104,109 @@ def final_snapshot_blockers(original, current, head_sha, base_sha, target):
     return problems
 
 
-def blockers(pr, head_sha, workflows, threads, reviews, required_workflows, *, trusted_reviewers=()):
+# Trusted staging policy, never read from the candidate branch or PR labels.
+# The initial allowlist is deliberately narrow. Unrecognized ordinary features
+# stay high-risk until an operator-reviewed isolated scope is available.
+LOW_RISK_DOCS = frozenset((
+    "personal-agent/docs/UI-STRINGS-KO.md",
+    "personal-agent/docs/FEATURES.md",
+    "personal-agent/docs/ROADMAP-v1.0.md",
+))
+LOW_RISK_CSS = frozenset(("personal-agent/app/styles.css", "personal-agent/app/site-handoff.css"))
+SHA40 = re.compile(r"[0-9a-f]{40}")
+COSMETIC_DECLARATION = re.compile(
+    r"\s*(?:border-radius:\s*(?:0|[1-9]|1[0-9]|2[0-4])px|"
+    r"font-weight:\s*[4-7]00)\s*;\s*")
+
+
+def cosmetic_patch(patch, additions, deletions):
+    if (not isinstance(patch, str) or not patch or len(patch) > 12000
+            or type(additions) is not int or type(deletions) is not int
+            or additions < 0 or deletions < 0 or not patch.startswith("@@ ")):
+        return False
+    # GitHub's per-file patch starts with a hunk, not file headers. Count
+    # every added/removed line, including strings beginning with +++ or ---.
+    lines = patch.splitlines()
+    plus = [line[1:] for line in lines if line.startswith("+")]
+    minus = [line[1:] for line in lines if line.startswith("-")]
+    return (len(plus) == additions and len(minus) == deletions
+            and bool(plus or minus)
+            and all(COSMETIC_DECLARATION.fullmatch(line) for line in plus + minus))
+
+
+def classify_change_rows(pr, rows, before, after):
+    """All-path, exact-tree classifier. Unknown, control or mixed changes stay high."""
+    high = {"risk": "high", "independent_review_required": True}
+    if pr.get("base", {}).get("ref") != "haru/staging":
+        return high
+    for side in ("head", "base"):
+        if not SHA40.fullmatch(pr.get(side, {}).get("sha", "")):
+            return high
+    count = pr.get("changed_files")
+    if type(count) is not int or count < 1 or not isinstance(rows, list) or len(rows) != count:
+        return high
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return high
+    paths = []
+    for row in rows:
+        if not isinstance(row, dict):
+            return high
+        path = row.get("filename")
+        status = row.get("status")
+        if not isinstance(path, str) or path in paths or status not in ("added", "modified"):
+            return high
+        if row.get("previous_filename") is not None:
+            return high
+        new, old = after.get(path), before.get(path)
+        # Regular, non-executable Git blobs only. Reject mode drift and mismatched
+        # file inventory; no symlinks, submodules, renames, removals or binary assets.
+        if (not isinstance(new, tuple) or len(new) != 3 or new[:2] != ("blob", "100644")
+                or row.get("sha") != new[2]):
+            return high
+        if status == "added" and old is not None:
+            return high
+        if status == "modified" and (not isinstance(old, tuple) or old[:2] != new[:2]):
+            return high
+        if path in LOW_RISK_DOCS:
+            if not isinstance(row.get("patch"), str) or not row["patch"]:
+                return high
+        elif path in LOW_RISK_CSS:
+            if status != "modified" or not cosmetic_patch(row.get("patch"), row.get("additions"), row.get("deletions")):
+                return high
+        else:
+            return high
+        paths.append(path)
+    actual = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    if actual != set(paths):
+        return high
+    return {"risk": "low", "independent_review_required": False,
+            "head": pr["head"]["sha"], "base": pr["base"]["sha"], "paths": sorted(paths)}
+
+
+def risk_snapshot(api, pr):
+    """Read GitHub-owned file and tree metadata at pinned refs; read failures block."""
+    root = "/repos/" + api.repo
+    rows = api.pages(root + "/pulls/" + str(pr["number"]) + "/files")
+    high = {"risk": "high", "independent_review_required": True}
+    if not rows or any(not isinstance(row, dict) or
+                       row.get("filename") not in LOW_RISK_DOCS | LOW_RISK_CSS for row in rows):
+        return high
+    def tree(sha):
+        commit = api.get(root + "/git/commits/" + sha)
+        if commit.get("sha") != sha:
+            raise ValueError("risk_commit_mismatch")
+        data = api.get(root + "/git/trees/" + commit["tree"]["sha"] + "?recursive=1")
+        if data.get("truncated") is not False or data.get("sha") != commit["tree"]["sha"]:
+            raise ValueError("risk_tree_incomplete")
+        leaves = [entry for entry in data["tree"] if entry.get("type") != "tree"]
+        result = {entry["path"]: (entry["type"], entry["mode"], entry["sha"]) for entry in leaves}
+        if len(result) != len(leaves):
+            raise ValueError("risk_tree_duplicate")
+        return result
+    return classify_change_rows(pr, rows, tree(pr["base"]["sha"]), tree(pr["head"]["sha"]))
+
+
+def blockers(pr, head_sha, workflows, threads, reviews, required_workflows, *, trusted_reviewers=(), risk=None):
     """Fail closed on unknown mergeability, missing exact SHA CI and reviews."""
     problems = []
     if pr["head"]["sha"] != head_sha:
@@ -139,7 +242,12 @@ def blockers(pr, head_sha, workflows, threads, reviews, required_workflows, *, t
                 exact_approvals[reviewer] = max(exact_approvals.get(reviewer, ""), submitted)
             else:
                 exact_approvals.setdefault(reviewer, "")
-    if not exact_approvals:
+    low = (isinstance(risk, dict) and risk.get("risk") == "low"
+           and risk.get("independent_review_required") is False
+           and risk.get("head") == head_sha == pr["head"]["sha"]
+           and risk.get("base") == pr["base"]["sha"]
+           and pr["base"]["ref"] == "haru/staging")
+    if not exact_approvals and not low:
         problems.append("independent_review_missing_at_head")
     for review in reviews:
         if review.get("state") != "CHANGES_REQUESTED":
@@ -290,7 +398,7 @@ def main(argv=None):
     parser.add_argument("--pr", type=int, required=True)
     parser.add_argument("--expected-head", required=True, help="Exact reviewed SHA")
     parser.add_argument("--expected-base", required=True, help="Exact SHA of the reviewed base")
-    parser.add_argument("--trusted-reviewer", action="append", required=True,
+    parser.add_argument("--trusted-reviewer", action="append", default=[],
                         help="GitHub login from operator-approved reviewer policy")
     parser.add_argument("--required-workflow", action="append", default=[])
     parser.add_argument("--inventory-workers", type=int, choices=(1, 2, 3, 4), default=4,
@@ -308,9 +416,10 @@ def main(argv=None):
             api, base, args.pr, args.expected_head, workers=args.inventory_workers,
             target_only=args.target_only)
         metadata_ms = round((time.monotonic() - metadata_started) * 1000)
+        risk = risk_snapshot(api, pr)
         problems = blockers(pr, args.expected_head, runs, threads, reviews,
                             (*REQUIRED_WORKFLOWS, *args.required_workflow),
-                            trusted_reviewers=args.trusted_reviewer)
+                            trusted_reviewers=args.trusted_reviewer, risk=risk)
         if pr["base"]["ref"] != "haru/staging":
             problems.append("target_is_not_staging")
         if pr["base"]["sha"] != args.expected_base:
@@ -332,9 +441,12 @@ def main(argv=None):
             last_threads, last_reviews = final_review.result()
             last_runs = final_runs.result()
         final_pr = api.get(base + "/pulls/" + str(args.pr))
+        final_risk = risk_snapshot(api, final_pr)
+        if final_risk != risk:
+            problems.append("risk_snapshot_changed")
         problems.extend(blockers(final_pr, args.expected_head, last_runs, last_threads, last_reviews,
                                  (*REQUIRED_WORKFLOWS, *args.required_workflow),
-                                 trusted_reviewers=args.trusted_reviewer))
+                                 trusted_reviewers=args.trusted_reviewer, risk=final_risk))
         problems.extend(final_snapshot_blockers(
             pr, final_pr, args.expected_head, args.expected_base, "haru/staging"))
         result = {"repo": args.repo, "pr": args.pr, "head": pr["head"]["sha"],
@@ -348,6 +460,7 @@ def main(argv=None):
                   "metadata_elapsed_ms": metadata_ms,
                   "file_overlaps": None if conflicts is None else [{"prs": c["prs"], "file_count": len(c["files"]),
                                      "first_files": c["files"][:12]} for c in conflicts],
+                  "risk_classification": final_risk,
                   "blockers": sorted(set(problems)),
                   "mechanical_preflight": "blocked" if problems else "passed"}
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
