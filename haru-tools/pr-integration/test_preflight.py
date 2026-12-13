@@ -275,5 +275,105 @@ class PreflightTest(unittest.TestCase):
         self.assertIn("unresolved_review_thread", result)
 
 
+class RiskTierPreflightTest(unittest.TestCase):
+    DOC = "personal-agent/docs/UI-STRINGS-KO.md"
+    CSS = "personal-agent/app/styles.css"
+
+    def item(self, path=None):
+        path = path or self.DOC
+        item = pr(55, "candidate", "haru/staging", sha="b"*40)
+        item["base"]["sha"] = "a"*40
+        item["changed_files"] = 1
+        old = ("blob", "100644", "c"*40)
+        new = ("blob", "100644", "d"*40)
+        row = {"filename": path, "status": "modified", "sha": new[2],
+               "patch": "@@ -1 +1 @@\n-old\n+new", "additions": 1, "deletions": 1}
+        return item, [row], {path: old}, {path: new}
+
+    def ci(self, item):
+        return [{**run_context(item["number"], item["head"]["sha"], "haru/staging"),
+                 "pull_requests": [{"number": item["number"], "head": {"sha": item["head"]["sha"]},
+                                    "base": {"sha": item["base"]["sha"], "ref": "haru/staging"}}],
+                 "name": "ci", "head_sha": item["head"]["sha"], "workflow_id": 11,
+                 "run_number": 1, "run_attempt": 1, "status": "completed", "conclusion": "success"}]
+
+    def test_low_risk_docs_pass_with_exact_ci_without_review(self):
+        item, rows, before, after = self.item()
+        risk = preflight.classify_change_rows(item, rows, before, after)
+        self.assertEqual(risk["risk"], "low")
+        self.assertEqual(preflight.blockers(item, item["head"]["sha"], self.ci(item),
+                                            [], [], ["ci"], risk=risk), [])
+
+    def test_missing_ci_and_unresolved_review_still_block_low(self):
+        item, rows, before, after = self.item()
+        risk = preflight.classify_change_rows(item, rows, before, after)
+        self.assertEqual(preflight.blockers(item, item["head"]["sha"], [],
+                                            [{"isResolved": False}], [], ["ci"], risk=risk),
+                         ["unresolved_review_thread", "workflow_not_green:ci"])
+        requested = [{"state": "CHANGES_REQUESTED", "author": {"login": "reviewer"},
+                      "commit": {"oid": item["head"]["sha"]}}]
+        self.assertIn("independent_changes_requested",
+                      preflight.blockers(item, item["head"]["sha"], self.ci(item),
+                                         [], requested, ["ci"], risk=risk))
+
+    def test_risk_evidence_bound_to_exact_base_and_head(self):
+        item, rows, before, after = self.item()
+        risk = preflight.classify_change_rows(item, rows, before, after)
+        item["base"]["sha"] = "e"*40
+        self.assertIn("independent_review_missing_at_head",
+                      preflight.blockers(item, item["head"]["sha"], self.ci(item),
+                                         [], [], ["ci"], risk=risk))
+        item["base"]["sha"] = "a"*40
+        item["head"]["sha"] = "f"*40
+        self.assertIn("independent_review_missing_at_head",
+                      preflight.blockers(item, item["head"]["sha"], self.ci(item),
+                                         [], [], ["ci"], risk=risk))
+
+    def test_control_paths_and_unknown_paths_default_high(self):
+        for path in ("personal-agent/server/budget_ledger.py",
+                     "personal-agent/server/haru_dev_service.py",
+                     "haru-tools/pr-integration/preflight.py", ".github/workflows/ci.yml",
+                     "personal-agent/app/js/main.js", "personal-agent/package.json",
+                     "personal-agent/tests/test_new.py", "unknown.md"):
+            with self.subTest(path=path):
+                item, rows, before, after = self.item(path)
+                self.assertTrue(preflight.classify_change_rows(item, rows, before, after)
+                                ["independent_review_required"])
+
+    def test_mixed_or_incomplete_inventory_and_mode_changes_high(self):
+        for change in ("missing", "extra", "symlink", "executable", "rename", "sha"):
+            item, rows, before, after = self.item()
+            if change == "missing":
+                item["changed_files"] = 2
+            elif change == "extra":
+                after["secret.py"] = ("blob", "100644", "e"*40)
+            elif change in ("symlink", "executable"):
+                after[self.DOC] = ("blob", "120000" if change == "symlink" else "100755", "d"*40)
+            elif change == "rename":
+                rows[0]["previous_filename"] = "other.md"
+            else:
+                rows[0]["sha"] = "e"*40
+            self.assertEqual(preflight.classify_change_rows(item, rows, before, after)["risk"], "high")
+
+    def test_only_bounded_cosmetic_css_declarations_exempt(self):
+        item, rows, before, after = self.item(self.CSS)
+        rows[0]["patch"] = "@@ -1 +1 @@\n-  border-radius: 4px;\n+  border-radius: 8px;"
+        self.assertEqual(preflight.classify_change_rows(item, rows, before, after)["risk"], "low")
+        for patch in ("@@ -1 +1 @@\n-  border-radius: 4px;\n+  display: none;",
+                      "@@ -1 +1 @@\n-  border-radius: 4px;\n+  background: url(https://example.com);",
+                      "@@ -1 +1 @@\n-  border-radius: 4px;\n+++",
+                      "@@ -1 +1 @@\n-  border-radius: 4px;\n+  border-radius: 8px;\n+  opacity: 0;"):
+            rows[0]["patch"] = patch
+            self.assertEqual(preflight.classify_change_rows(item, rows, before, after)["risk"], "high")
+        rows[0]["patch"] = "@@ -1 +1 @@\n-  border-radius: 4px;\n+  border-radius: 8px;"
+        rows[0]["additions"] = 2
+        self.assertEqual(preflight.classify_change_rows(item, rows, before, after)["risk"], "high")
+
+    def test_nonstaging_never_gets_exemption(self):
+        item, rows, before, after = self.item()
+        item["base"]["ref"] = "main"
+        self.assertEqual(preflight.classify_change_rows(item, rows, before, after)["risk"], "high")
+
+
 if __name__ == "__main__":
     unittest.main()
