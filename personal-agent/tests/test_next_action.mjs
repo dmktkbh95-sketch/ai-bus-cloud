@@ -8,6 +8,20 @@ const soon = '2026-12-14T06:00:00.000Z';
 const later = '2026-12-15T06:00:00.000Z';
 const job = (id, dueAt, fields = {}) => ({id, title: '업무 ' + id, state: 'pending_approval', payload: {dueAt}, ...fields});
 
+test('UX-06-2: ambiguous IDs cannot point to a completed or different task', () => {
+  const pending = job(1, before);
+  const fallback = job(2, soon);
+  assert.equal(selectNextAction([pending, fallback], now, row => row.id === 2).id, 2);
+  assert.equal(selectNextAction([pending, job(1, later, {state: 'done'})], now,
+    row => row.state === 'pending_approval'), null);
+  for (const other of [job(1, later, {state: 'done'}), job(1, soon, {title: 'different'})]) {
+    for (const pair of [[pending, other], [other, pending]]) {
+      assert.equal(selectNextAction(pair, now), null);
+      assert.equal(selectNextAction([...pair, fallback], now).id, 2);
+    }
+  }
+});
+
 test('recommends soonest confirmed deadline without reordering the task list', () => {
   const input = Object.freeze([job(1, undefined), job(2, later), job(3, soon)]);
   assert.deepEqual(selectNextAction(input, now), {id: 3, title: '업무 3', due: Date.parse(soon), reason: 'earliest_deadline'});
