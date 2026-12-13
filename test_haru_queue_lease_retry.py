@@ -195,6 +195,32 @@ class QueueLeaseAndRetryTests(unittest.TestCase):
         self.assertEqual(self.q.admit([next_task], {"n"}), ["n"])
         self.assertEqual(self.q.claim("w", 104, approved_tasks=[next_task]), ("n", 1))
 
+    def test_unreadable_history_holds_dependents_without_blocking_other_work(self):
+        bad = "[" * 10000 + "0" + "]" * 10000
+        with sqlite3.connect(self.path) as db:
+            for tid, receipt, review in (("p", bad, "{}"), ("q", "{}", bad)):
+                db.execute("INSERT INTO tasks(id,state,token,receipt) VALUES(?,'completed',1,?)",
+                           (tid, receipt))
+                db.execute("INSERT INTO development_completions VALUES(?,90)", (tid,))
+                db.execute("INSERT INTO events(task_id,kind,detail) VALUES(?,'independent_review',?)",
+                           (tid, review))
+        blocked = {"id": "b", "state": "candidate", "paths": ["b.py"], "depends_on": ["p", "q"]}
+        free = {"id": "a", "state": "candidate", "paths": ["a.py"]}
+        tasks = [blocked, free]
+        self.assertEqual(self.q.admit(tasks, {"a", "b"}), ["a"])
+        self.assertEqual(self.q.claim("w", 100, approved_tasks=tasks), ("a", 1))
+        for tid in ("p", "q"):
+            with self.assertRaisesRegex(ValueError, "invalid_queue_review_evidence"):
+                self.q.reviewed_completion_digest(tid)
+
+    def test_unreadable_receipt_cannot_be_approved_directly(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO tasks(id,state,receipt) VALUES('a','awaiting_review',?)",
+                       ("[" * 10000 + "0" + "]" * 10000,))
+        self.assertFalse(self.q.review_local("a", True, "check", commit_sha="a" * 40,
+                                             reviewer="independent"))
+        self.assertEqual(self.q.completed_ids(), set())
+
     def test_legacy_completion_marker_cannot_release_dependency(self):
         next_task = {"id": "n", "state": "candidate", "paths": ["n.py"],
                      "depends_on": ["legacy"]}

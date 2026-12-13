@@ -15,7 +15,10 @@ from autonomous_code_loop import _approved_tasks
 from backlog_progress_snapshot import _read_json, _record_matches
 from canonical_backlog_intake import canonical_tasks, FIELDS, PACKAGE_FILE, _read
 from development_approval_policy import PROTECTED_FILENAMES
-from durable_task_queue import _path_key
+from durable_task_queue import (
+    _dependencies, _path_key, _paths_conflict, _reservation_keys,
+    _reviewed_completed_ids, _stored_path_keys,
+)
 
 
 def _original_matches(task, original):
@@ -69,6 +72,8 @@ def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
         if ident in approved:
             raise ValueError("duplicate_scope")
         approved[ident] = task
+    payloads = {tid: json.dumps(task, sort_keys=True, ensure_ascii=False)
+                for tid, task in approved.items()}
     path = Path(db_path)
     if path.is_symlink() or not path.is_file():
         raise ValueError("existing_queue_database_required")
@@ -79,25 +84,26 @@ def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
         rows = {row[0]: row[1:] for row in db.execute(f"""
             SELECT t.id,t.state,t.payload,t.token,t.receipt,t.retry_after,c.reviewed_at,
               (SELECT e.detail FROM events e WHERE e.task_id=t.id AND e.kind='independent_review'
-               ORDER BY e.seq DESC LIMIT 1)
+               ORDER BY e.seq DESC LIMIT 1),t.paths
             FROM tasks t LEFT JOIN development_completions c ON c.task_id=t.id
             WHERE t.id IN ({marks})
         """, tuple(originals))}
-        active_paths = [row[0] for row in db.execute(
-            "SELECT paths FROM tasks WHERE state IN ('leased','awaiting_review','review_required')")]
+        # Read all reservations, including non-canonical work, from the
+        # same snapshot. A delayed retry only holds its approved scope.
+        completed = _reviewed_completed_ids(db)
+        reserved = list(db.execute(
+            "SELECT paths,payload FROM tasks WHERE state IN ('leased','awaiting_review','review_required')"))
+        reserved.extend(
+            (paths, payload) for tid, paths, payload in db.execute(
+                "SELECT id,paths,payload FROM tasks WHERE state='ready' AND attempts>0 AND retry_after>?",
+                (now,))
+            if tid in approved and payloads[tid] == payload
+            and _dependencies(approved[tid]).issubset(completed))
+        occupied = _reservation_keys(reserved)
         unknown_hold = db.execute("""SELECT 1 FROM tasks WHERE
             (state='review_required' AND receipt IS NULL AND publication_ref IS NULL)
             OR (state='leased' AND (expires IS NULL OR expires<=?)) LIMIT 1""",
             (now,)).fetchone() is not None
-
-    occupied = set()
-    empty_reservation = False
-    for raw in active_paths:
-        paths = json.loads(raw)
-        if not isinstance(paths, list) or any(not isinstance(p, str) for p in paths):
-            raise ValueError("invalid_reserved_paths")
-        empty_reservation |= not paths
-        occupied.update(_path_key(p) for p in paths)
 
     scopes = {}
     recorded = set()
@@ -113,9 +119,9 @@ def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
             scopes[ident] = "matched_scope"
         if ident not in rows:
             continue
-        state, payload, token, receipt, _, stamp, review = rows[ident]
+        state, payload, token, receipt, _, stamp, review, _ = rows[ident]
         body, evidence = _read_json(receipt), _read_json(review)
-        if (state == "completed" and scopes[ident] == "matched_scope"
+        if (ident in completed and state == "completed" and scopes[ident] == "matched_scope"
                 and _read_json(payload) == task and type(stamp) is int and 0 <= stamp <= now
                 and body.get("task_id") == ident and body.get("lease_token") == token
                 and _record_matches(body, evidence, token)):
@@ -154,7 +160,8 @@ def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
             reason = "completion_evidence_missing"
         elif scopes[ident] != "matched_scope":
             reason = scopes[ident]
-        elif row and _read_json(row[1]) != approved[ident]:
+        elif row and (row[1] != payloads[ident] or
+                      (row[0] == "ready" and not _stored_path_keys(row[7], row[1]))):
             reason = "queue_scope_drift"
         elif not set(original["depends_on"]) <= accepted:
             reason = "dependency_evidence_missing"
@@ -164,8 +171,8 @@ def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
             reason = "reconciliation_required"
         elif row and row[4] > now:
             reason = "retry_not_due"
-        elif active_paths and (empty_reservation or occupied.intersection(
-                _path_key(p) for p in approved[ident]["paths"])):
+        elif occupied is None or _paths_conflict(
+                map(_path_key, approved[ident]["paths"]), occupied):
             reason = "path_reserved"
         else:
             reason = "ready_candidate" if row else "unadmitted_candidate"

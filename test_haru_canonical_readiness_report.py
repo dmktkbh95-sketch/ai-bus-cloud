@@ -90,6 +90,67 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(self.report()["task_reasons"]["UX-01-1"],"queue_scope_drift")
         self.assertEqual(before,self.db.read_bytes())
 
+    def test_review_reserves_parent_paths_and_only_blocks_overlaps(self):
+        task = self.scopes(["UX-01-1"])[0]
+        parent = {"id": "parent", "state": "candidate", "paths": ["PERSONAL-AGENT/server"]}
+        self.q.admit([parent], {"parent"}, now=99)
+        self.q.claim("w", 100)
+        self.q.finish("parent", "w", 1, 101, {"task_id": "parent", "lease_token": 1})
+        self.q.admit([task], {task["id"]}, now=102)
+        before = self.db.read_bytes()
+        result = self.report()
+        self.assertEqual(result["task_reasons"][task["id"]], "path_reserved")
+        self.assertEqual(result["next_candidate_ids"], [])
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertIsNone(self.q.claim("other", 200, require_review=True,
+                                       allow_unrelated_review=True, approved_tasks=[task]))
+
+    def test_unrelated_review_only_blocks_when_reservation_is_unreadable(self):
+        self.scopes(["UX-01-1"])
+        other = {"id": "other", "state": "candidate", "paths": ["other.py"]}
+        self.q.admit([other], {"other"}, now=99)
+        self.q.claim("w", 100)
+        self.q.finish("other", "w", 1, 101, {"task_id": "other", "lease_token": 1})
+        self.assertEqual(self.report()["next_candidate_ids"], ["UX-01-1"])
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE tasks SET paths='{' WHERE id='other'")
+        before = self.db.read_bytes()
+        self.assertEqual(self.report()["task_reasons"]["UX-01-1"], "path_reserved")
+        self.assertEqual(before, self.db.read_bytes())
+
+    def test_changed_stored_scope_is_not_ready(self):
+        task = self.scopes(["UX-01-1"])[0]
+        self.q.admit([task], {task["id"]}, now=99)
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE tasks SET paths='[]'")
+        self.assertEqual(self.report()["task_reasons"][task["id"]], "queue_scope_drift")
+        self.assertIsNone(self.q.claim("w", 200, approved_tasks=[task]))
+
+    def test_retry_does_not_release_its_file_early(self):
+        tasks = self.scopes(["UX-01-1", "UX-02-1"], path="personal-agent/server/same.py")
+        self.q.admit(tasks, {t["id"] for t in tasks}, now=100)
+        self.assertEqual(self.q.claim("w", 100), ("UX-01-1", 1))
+        self.q.fail("UX-01-1", "w", 1, 101, "fixture", retryable=True, retry_delay=120)
+        report = self.report()
+        self.assertEqual(report["task_reasons"]["UX-01-1"], "retry_not_due")
+        self.assertEqual(report["task_reasons"]["UX-02-1"], "path_reserved")
+        self.assertIsNone(self.q.claim("w", 200, approved_tasks=tasks))
+        due = readiness(CAT, self.db, self.catalog, self.approval, now=221)
+        self.assertEqual(set(due["next_candidate_ids"]), {"UX-01-1", "UX-02-1"})
+        # The second task has aged while the first was waiting for retry.
+        self.assertEqual(self.q.claim("w", 221, approved_tasks=tasks), ("UX-02-1", 1))
+
+    def test_bad_review_history_keeps_predecessor_blocked(self):
+        tasks = self.scopes(["UX-01-1", "UX-01-2"])
+        self.complete(tasks[0])
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE tasks SET receipt=?", ("[" * 10000 + "0" + "]" * 10000,))
+        report = self.report()
+        self.assertEqual(report["task_reasons"]["UX-01-1"], "completion_evidence_missing")
+        self.assertEqual(report["task_reasons"]["UX-01-2"], "dependency_evidence_missing")
+        self.assertEqual(report["recorded_review_chain_count"], 0)
+        self.assertEqual(sum(report["reason_counts"].values()), 372)
+
     def test_unknown_effect_blocks_frontier(self):
         self.scopes(["UX-01-1"])
         self.q.admit([{"id":"legacy","state":"candidate","paths":["x.py"]}],{"legacy"},now=1)

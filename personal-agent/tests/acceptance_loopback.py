@@ -582,11 +582,20 @@ def part_inprocess(fake):
           bool(evidence.get('timedOutAt')) and evidence.get('status') == 'started',
           str(evidence)[:200])
     result_at_timeout = row['result']
-    wait_idle()
-    time.sleep(0.2)
-    late = json.loads(job_raw(timeout_id)['evidence'] or '{}')
+    # Model slots are released before the asynchronous evidence write.
+    # Wait for the persisted evidence, not for a slot count or a fixed sleep.
+    deadline = time.monotonic() + 6.0
+    while True:
+        late_row = job_raw(timeout_id)
+        late = json.loads(late_row['evidence'] or '{}')
+        remaining = deadline - time.monotonic()
+        if late.get('lateResultAt') or remaining <= 0:
+            break
+        time.sleep(min(0.02, remaining))
     check('AT-06 늦게 온 결과는 result를 덮어쓰지 않고 증거에만 남는다',
-          late.get('lateResultAt') and job_raw(timeout_id)['result'] == result_at_timeout,
+          late.get('lateResultAt') and late_row['state'] == 'failed'
+          and late_row['error_code'] == 'provider_timeout'
+          and late_row['result'] == result_at_timeout,
           str(late)[:200])
 
     # ---- AT-06(cancel-after) 호출 뒤 취소 — 결과를 저장하지 않는다

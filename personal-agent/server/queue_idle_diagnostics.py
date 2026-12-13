@@ -6,7 +6,28 @@ import sqlite3
 from pathlib import Path
 
 from autonomous_code_loop import _approved_tasks
-from durable_task_queue import _path_key, _dependencies, _reviewed_completed_ids, MAX_PRIORITY, PRIORITY_AGING_SECONDS
+from durable_task_queue import (
+    MAX_PRIORITY, PRIORITY_AGING_SECONDS, _dependencies, _paths_conflict,
+    _reservation_keys, _reviewed_completed_ids, _stored_path_keys,
+)
+
+
+def _parallel_plan(ordered, scopes, occupied, *, capacity):
+    """Conservative priority-preserving advice, never a claim or dispatch."""
+    chosen, used = [], set(occupied)
+    blocked = Counter()
+    for tid in ordered:
+        scope = scopes.get(tid)
+        if not scope:
+            blocked["invalid_path_scope"] += 1
+        elif _paths_conflict(scope, used):
+            blocked["parallel_path_conflict"] += 1
+        elif len(chosen) >= capacity:
+            blocked["parallel_capacity"] += 1
+        else:
+            chosen.append(tid)
+            used.update(scope)
+    return chosen, dict(blocked)
 
 
 def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
@@ -43,16 +64,15 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
     reserved = [r for r in rows if r[1] in ("leased", "awaiting_review", "review_required")]
     delayed = [r for r in rows if r[1] == "ready" and r[4] > 0 and r[5] > now
                and r[0] in eligible_scope and approved.get(r[0]) == r[2]]
-    def paths(r):
-        return {_path_key(p) for p in json.loads(r[3])}
-    reserved_paths = [paths(r) for r in reserved + delayed]
-    occupied = set().union(*reserved_paths)
-    empty_reservation = any(not p for p in reserved_paths)
+    occupied = _reservation_keys((r[3], r[2]) for r in reserved + delayed)
     reasons = Counter()
     eligible = []
+    scopes = {}
+
     def priority(row):
         since = row[10] if row[10] is not None else now
         return min(MAX_PRIORITY, row[9] + int(max(0, now - since) / PRIORITY_AGING_SECONDS))
+
     for row in sorted(rows, key=priority, reverse=True):
         tid, state, payload, _, _, retry_after, *_ = row
         if state != "ready":
@@ -67,15 +87,31 @@ def explain_queue(db_path, catalog_path, approval_path, *, now, slots=1):
             reasons["reconciliation_required"] += 1
         elif len(active) >= slots:
             reasons["author_capacity"] += 1
-        elif reserved_paths and (empty_reservation or not paths(row) or occupied & paths(row)):
-            reasons["path_reserved"] += 1
         else:
+            # Payload equality above already binds these paths to the manifest.
+            scope = _stored_path_keys(row[3], payload)
+            if not scope:
+                reasons["invalid_path_scope"] += 1
+                continue
+            if occupied is None or _paths_conflict(occupied, scope):
+                reasons["path_reserved"] += 1
+                continue
+            scopes[tid] = scope
             eligible.append(tid)
     # Report the same bounded aging order as claim; ties preserve rowid.
     generic_precedes_ux = bool(eligible and eligible[0].startswith("H300-")
                                and any(t.startswith("UX-") for t in eligible[1:]))
+    capacity = max(0, slots - len(active))
+    wave, wave_blocked = _parallel_plan(eligible, scopes, occupied or set(), capacity=capacity)
+    # Preserve the existing parallel diagnostic used by downstream summaries.
+    if reasons["invalid_path_scope"]:
+        wave_blocked["invalid_path_scope"] = reasons["invalid_path_scope"]
     return {
         "eligible_ready_ids": eligible,
+        "parallel_wave_ids": wave,
+        "parallel_wave_block_reasons": wave_blocked,
+        "parallel_wave_capacity": capacity,
+        "parallel_wave_advisory_only": True,
         "unadmitted_dependency_ready_ids": missing,
         "unadmitted_dependency_blocked_ids": blocked_deps,
         "ready_block_reasons": dict(reasons),

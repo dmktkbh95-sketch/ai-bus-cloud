@@ -21,7 +21,7 @@ def _read_json(raw):
     try:
         data = json.loads(raw or "{}")
         return data if isinstance(data, dict) else {}
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return {}
 
 

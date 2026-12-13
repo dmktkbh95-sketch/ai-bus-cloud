@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 
 from factory_acceleration import capacity
@@ -38,6 +39,28 @@ def run(name, argv):
     code = subprocess.run(argv, cwd=ROOT, env=environment(), timeout=180, check=False).returncode
     return {"stage": name, "exit_code": code, "seconds": round(time.monotonic() - started, 3)}
 
+def run_ruff(bins):
+    return run("ruff", [str(bins / "ruff"), "check", "--select",
+                        "E9,F63,F7,F82", "haru-tools", "personal-agent/server"])
+
+
+def run_queue_coverage():
+    with tempfile.TemporaryDirectory(prefix="haru-factory-coverage-") as directory:
+        data = str(Path(directory) / ".coverage")
+        result = run("coverage-serial", [
+            sys.executable, "-m", "coverage", "run", "--branch", "--source",
+            "personal-agent/server", "--data-file", data, "-m", "pytest", TEST,
+        ])
+        if result["exit_code"] == 0:
+            report = run("coverage-report", [
+                sys.executable, "-m", "coverage", "report", "--data-file", data,
+                "--include", "*/durable_task_queue.py,*/durable_worker_adapter.py",
+            ])
+            result = {**result, "exit_code": report["exit_code"],
+                      "seconds": round(result.get("seconds", 0) + report.get("seconds", 0), 3)}
+        return result
+
+
 def emit(rows):
     # Local-only spans. No automatic instrumentation, no external exporter.
     from opentelemetry.sdk.trace import TracerProvider
@@ -54,7 +77,7 @@ def emit(rows):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("doctor", "lint", "xdist", "split", "testmon"))
+    parser.add_argument("mode", choices=("doctor", "lint", "ruff", "coverage", "serial", "xdist", "split", "testmon"))
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--telemetry", action="store_true")
     args = parser.parse_args()
@@ -72,9 +95,15 @@ def main():
         print(json.dumps(found, sort_keys=True))
         return int(not all(found.values()))
     rows = []
-    if args.mode == "lint":
+    if args.mode == "ruff":
+        rows.append(run_ruff(bins))
+    elif args.mode == "coverage":
+        rows.append(run_queue_coverage())
+    elif args.mode == "serial":
+        rows.append(run("serial", [sys.executable, "-m", "pytest", TEST]))
+    elif args.mode == "lint":
+        rows.append(run_ruff(bins))
         for name, argv in (
-            ("ruff", [str(bins/"ruff"), "check", "--select", "E9,F63,F7,F82", "haru-tools", "personal-agent/server"]),
             ("actionlint", [str(bins/"actionlint")]),
             ("zizmor", [str(bins/"zizmor"), "--offline", ".github/workflows"]),
         ):
