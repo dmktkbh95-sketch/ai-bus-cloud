@@ -45,6 +45,19 @@ class ReviewDrainTests(unittest.TestCase):
         self.assertEqual(self.state("good"), "review_required")
         self.assertEqual(self.queue.completed_ids(), set())
 
+    def test_excessive_nesting_does_not_starve_later_review(self):
+        self.add("deep", "[" * 10000 + "0" + "]" * 10000)
+        self.add("next")
+        with patch("haru_dev_service.time.time", return_value=100), patch.object(
+                self.service, "_review_pending",
+                side_effect=lambda tid, _: self.queue.defer_review(tid, 100, "fixture")) as checked:
+            self.assertEqual(self.service.drain_reviews(), {"handled": 2})
+            checked.assert_called_once_with("next", {"fixture": True})
+        self.assertEqual(self.state("deep"), "review_required")
+        self.assertEqual(self.state("next"), "awaiting_review")
+        self.assertIsNone(self.queue.pending_review(now=100))
+        self.assertEqual(self.queue.completed_ids(), set())
+
     def test_limit_and_deferred_task(self):
         self.add("deferred", due=200)
         for i in range(5):

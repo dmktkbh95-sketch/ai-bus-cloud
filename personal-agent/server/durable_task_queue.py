@@ -589,7 +589,7 @@ class DurableQueue:
                 return None
             try:
                 receipt = json.loads(row[1]) if row[1] is not None else None
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 # Retain the task identity so the reviewer can quarantine the
                 # malformed receipt rather than stall every later review.
                 receipt = None
