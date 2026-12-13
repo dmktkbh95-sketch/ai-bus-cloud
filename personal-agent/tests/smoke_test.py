@@ -668,7 +668,8 @@ def main():
 
         status, _, body = request(base, '/api/jobs', 'POST',
                                   {'requestId': 'req-1', 'conversationId': 'conv-iso-a',
-                                   'message': '아침 브리핑 정리'})
+                                   'message': '아침 브리핑 정리',
+                                   'payload': {'dueAt': '2099-12-14T06:00:00.000Z'}})
         data = json.loads(body)
         job = data.get('job') or {}
         jid = job.get('id')
@@ -680,11 +681,16 @@ def main():
               bool(re.match(r'^[a-f0-9]{64}$', job.get('actionHash') or '')), str(job.get('actionHash')))
         check('생성 응답에 summary(승인 화면 본문)', job.get('summary') == '아침 브리핑 정리',
               str(job.get('summary')))
+        list_status, _, list_body = request(base, '/api/jobs')
+        check('등록한 마감일이 큐 목록에서 유지됨',
+              list_status == 200 and
+              json.loads(list_body)['jobs'][0]['payload']['dueAt'] == '2099-12-14T06:00:00.000Z')
         origin_at = job.get('created_at')
 
         status, _, body = request(base, '/api/jobs', 'POST',
                                   {'requestId': 'req-1', 'conversationId': 'conv-iso-a',
-                                   'message': '아침 브리핑 정리'})
+                                   'message': '아침 브리핑 정리',
+                                   'payload': {'dueAt': '2099-12-14T06:00:00.000Z'}})
         again = json.loads(body)
         check('같은 requestId·같은 내용 재전송 → 200, 새로 만들지 않음',
               status == 200 and again.get('created') is False and (again.get('job') or {}).get('id') == jid

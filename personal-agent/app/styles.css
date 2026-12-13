@@ -668,3 +668,10 @@ body {
 @media(prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.next-action { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; padding:16px; }
+.next-action[hidden] { display:none; }
+.next-action h2 { margin:0 0 6px; font-size:1rem; }
+.next-action .row-title { overflow-wrap:anywhere; }
+.job-deadline { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 12px; }
+.job-deadline .input { width:auto; max-width:100%; }

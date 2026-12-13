@@ -9,7 +9,7 @@
     "android:open": "cap open android",
     "android:build": "cd android && ./gradlew assembleDebug",
     "serve": "python3 server/app.py",
-    "test": "python3 tests/smoke_test.py && python3 tests/verify_frontend.py"
+    "test": "python3 tests/smoke_test.py && python3 tests/verify_frontend.py && node --test tests/test_next_action.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.0",
