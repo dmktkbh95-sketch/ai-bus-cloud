@@ -44,6 +44,15 @@
           <p class="brain" id="brainLine">지금 두뇌: 확인 중</p>
         </div>
 
+        <section class="card next-action" id="nextActionCard" aria-labelledby="nextActionHeading" hidden>
+          <div>
+            <h2 id="nextActionHeading">다음 할 일</h2>
+            <p class="row-title" id="nextActionTitle"></p>
+            <p class="row-meta" id="nextActionReason"></p>
+          </div>
+          <button class="btn" id="nextActionOpen" type="button">작업 보기</button>
+        </section>
+
         <div class="section-head">
           <h2>오늘 할 일</h2>
           <span class="count" id="homeTaskCount">0</span>
@@ -92,7 +101,18 @@
           <button class="chip" type="button" data-filter="done">완료</button>
           <button class="chip" type="button" data-filter="failed">실패</button>
         </div>
-        <form class="quick" id="jobForm"><input class="input" id="jobInput" placeholder="작업 등록" maxlength="2000" required /><button class="btn" id="jobSubmit" type="submit">등록</button></form><ul class="list" id="taskList"></ul>
+        <form id="jobForm">
+          <div class="quick">
+            <label class="sr-only" for="jobInput">작업 내용</label>
+            <input class="input" id="jobInput" placeholder="작업 등록" maxlength="2000" required />
+            <button class="btn" id="jobSubmit" type="submit">등록</button>
+          </div>
+          <div class="job-deadline">
+            <label class="hint" for="jobDeadline">마감일 (선택 · 기기 시간)</label>
+            <input class="input" id="jobDeadline" type="datetime-local" />
+          </div>
+        </form>
+        <ul class="list" id="taskList"></ul>
         <p class="hint">작업은 서버에 저장됩니다. 현재 실행 워커는 미연동 상태입니다.</p>
       </section>
 
