@@ -24,7 +24,7 @@ await api.chatComplete({serverUrl:base,message:'다시 알려줘',conversationId
 check('conversation history fetched',(await api.messages(base,c)).messages.length===4);
 const payload={requestId:'test-request-1',conversationId:c,message:'브리핑 정리'};
 const first=await api.createJob(base,payload), second=await api.createJob(base,payload);
-check('queued job only',first.job.state==='queued');check('duplicate job idempotent',first.job.id===second.job.id&&second.created===false);
+check('pending_approval job',first.job.state==='pending_approval'&&/^[a-f0-9]{64}$/.test(first.job.actionHash||''));check('duplicate job idempotent',first.job.id===second.job.id&&second.created===false);
 check('server is source of job list',(await api.jobs(base)).jobs.length===1);
 await api.deleteMemory(base,suggestion.id);check('memory removed on server',!(await api.memories(base)).memories.some(m=>m.id===suggestion.id));
 await assert.rejects(api.persona(base),e=>e.status===404);check('v0.1.1 persona unavailable, not simulated',true);
