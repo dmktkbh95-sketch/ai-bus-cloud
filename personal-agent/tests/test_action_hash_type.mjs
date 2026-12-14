@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
 const source = readFileSync(new URL('../app/js/api.js', import.meta.url));
-const {canApproveJob} = await import('data:text/javascript;base64,' + source.toString('base64'));
+const {canApproveJob, approveAndRun} = await import('data:text/javascript;base64,' + source.toString('base64'));
 const hash = 'a'.repeat(64);
 const job = {id: 1, state: 'pending_approval', summary: 'fixture', actionHash: hash};
 
@@ -17,4 +17,13 @@ test('UX-10-3: only a primitive canonical hash is eligible', () => {
 test('UX-10-3: malformed hashes are rejected without coercion', () => {
   const actionHash = {toString() { throw Error('unexpected conversion'); }};
   assert.equal(canApproveJob({...job, actionHash}), false);
+});
+
+test('UX-10-3: invalid hashes stop before any approval request', async t => {
+  const send = t.mock.method(globalThis, 'fetch', async () => {
+    throw Error('unexpected request');
+  });
+  await assert.rejects(approveAndRun('https://fixture.invalid', {...job, actionHash: [hash]}),
+    /검증된 승인 대상/);
+  assert.equal(send.mock.callCount(), 0);
 });
