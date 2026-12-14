@@ -27,7 +27,11 @@ def delivery_status(operation_id, attempt, receipts):
         ident, state = row.get("evidence_id"), row.get("state")
         if not isinstance(ident, str) or not ident.strip():
             continue
-        if not isinstance(state, str) or state not in STATES:
+        if not isinstance(state, str):
+            continue
+        if state == "timeout":
+            state = "unknown"
+        if state not in STATES:
             continue
         ident = ident.strip()
         if ident in seen and seen[ident] != state:
