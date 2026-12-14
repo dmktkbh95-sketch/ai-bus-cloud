@@ -47,3 +47,38 @@ test('accepts valid wall time, rejecting normalized invalid inputs', () => {
     assert.equal(localDeadlineToIso(bad), null);
   }
 });
+
+test('UX-06-3: malformed snapshots and task identifiers are not recommended', () => {
+  for (const value of [null, {}, 'jobs', 5]) {
+    assert.equal(selectNextAction(value, now), null);
+  }
+  for (const id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
+    assert.equal(selectNextAction([job(id, before)], now), null);
+  }
+  for (const clock of [NaN, Infinity, -Infinity]) {
+    assert.equal(selectNextAction([job(1, before)], clock), null);
+  }
+});
+
+test('UX-06-3: invalid or absent deadlines cannot outrank a confirmed deadline', () => {
+  const input = [
+    job(1, '2026-12-13T05:00:00+09:00'),
+    job(2, '2026-12-13T05:00:00Z'),
+    job(3, '2026-13-01T00:00:00.000Z'),
+    job(4, undefined),
+    job(5, soon)
+  ];
+  assert.equal(selectNextAction(input, now).id, 5);
+  assert.equal(selectNextAction(input.slice(0, 4), now).due, null);
+});
+
+test('UX-06-3: advisory selection leaves frozen records and payloads unchanged', () => {
+  const input = Object.freeze([
+    Object.freeze({...job(1, later), payload: Object.freeze({dueAt: later})}),
+    Object.freeze({...job(2, before), payload: Object.freeze({dueAt: before})})
+  ]);
+  const snapshot = JSON.stringify(input);
+  assert.equal(selectNextAction(input, now).id, 2);
+  assert.equal(JSON.stringify(input), snapshot);
+  assert.equal(selectNextAction(input, now).reason, 'overdue');
+});
