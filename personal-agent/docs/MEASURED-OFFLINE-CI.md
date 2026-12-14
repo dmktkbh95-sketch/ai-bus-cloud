@@ -1,2 +1,0 @@
-# Measured offline CI and coverage gates
-Ten related improvements: include refill tests, include dispatch efficiency tests, dedicated team suite, parse unittest summary, refuse absent/zero-test evidence, refuse all-skipped or expected-failure-only passes, per-module coverage counts, log-free JSON reports, opt-in serial/parallel benchmark, refuse speedup if coverage or outcomes differ. Fixed local suite only. No external inference or deployment. Four new regression methods, updated existing fixtures. Benchmark is opt-in, not a claimed speed gain.
