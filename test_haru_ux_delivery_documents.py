@@ -102,6 +102,17 @@ class ArtifactVersionTests(unittest.TestCase):
                     self.assertEqual(check_reference("doc", 2, "a"*64, rows)["state"],
                                      "unknown")
 
+    def test_malformed_unconfirmed_version_is_unknown(self):
+        approved = self.version(2)
+        for invalid in (None, "2", True, 0, -1):
+            draft = self.version(invalid, approved=False)
+            for rows in ([approved, draft], [draft, approved]):
+                with self.subTest(invalid=invalid):
+                    self.assertEqual(latest_approved("doc", rows)["state"], "unknown")
+                    self.assertEqual(check_reference("doc", 2, "a"*64, rows)["state"], "unknown")
+        unrelated = self.version("2", approved=False, artifact_id="other")
+        self.assertEqual(latest_approved("doc", [approved, unrelated])["version"], 2)
+
     def test_old_or_unrelated_drafts_do_not_block_latest(self):
         rows = [self.version(1), self.version(1, approved=False),
                 self.version(2, approved=False, artifact_id="other"),
