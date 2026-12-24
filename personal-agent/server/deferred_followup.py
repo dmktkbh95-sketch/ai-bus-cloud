@@ -55,7 +55,11 @@ def resume_candidates(db, owner, snapshot, *, now_utc):
             return []
         if row.get("owner") != owner:
             continue
-        task = _key(row.get("task_id"))
+        try:
+            task = _key(row.get("task_id"))
+        except ValueError:
+            # The malformed owner-scoped identity cannot be reconciled safely.
+            return []
         try:
             fields = _fields(row)
         except ValueError:
