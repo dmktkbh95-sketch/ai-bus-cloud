@@ -18,6 +18,9 @@ class FactStore:
         if type(expected) is not int or expected < 0:
             raise ValueError("invalid expected revision")
         encoded = json.dumps(value, sort_keys=True, allow_nan=False)
+        # Reject values JSON would silently coerce (e.g. non-string keys or tuples).
+        if json.loads(encoded) != value:
+            raise ValueError("lossy fact value")
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute("SELECT key,revision,value,source FROM fact_revisions WHERE owner=? AND request_id=?", (owner,request_id)).fetchone()
