@@ -52,6 +52,19 @@ class FollowupTests(unittest.TestCase):
         for snapshot in ([], [self.row, self.row], [self.row, dict(self.row, approved=False)]):
             self.assertEqual(resume_candidates(self.db, "a", snapshot, now_utc=101), [])
 
+    def test_malformed_same_owner_task_id_blocks_resume(self):
+        checkpoint(self.db, self.row)
+        for invalid in (None, "", " task ", 42, True):
+            malformed = dict(self.row, task_id=invalid)
+            for rows in ([self.row, malformed], [malformed, self.row]):
+                with self.subTest(invalid=invalid):
+                    self.assertEqual(resume_candidates(self.db, "a", rows, now_utc=100), [])
+        unrelated = dict(self.row, owner="b", task_id=None)
+        self.assertEqual(resume_candidates(self.db, "a", [self.row, unrelated], now_utc=100),
+                         ["task"])
+        self.assertEqual(resume_candidates(self.db, "b", [dict(self.row, owner="b")],
+                                           now_utc=100), [])
+
     def test_idempotent_and_immutable_revision(self):
         checkpoint(self.db, self.row)
         checkpoint(self.db, self.row)
