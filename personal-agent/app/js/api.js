@@ -56,7 +56,7 @@ export async function approveMemory(base, item) {
 // Approval contract: exact server-supplied action hash, no automatic retry.
 export function canApproveJob(job) {
   return job?.state === 'pending_approval' && Number.isSafeInteger(job.id) && job.id > 0 &&
-    /^[a-f0-9]{64}$/.test(job.actionHash || '') && typeof job.summary === 'string' && job.summary.trim().length > 0;
+    typeof job.actionHash === 'string' && /^[a-f0-9]{64}$/.test(job.actionHash) && typeof job.summary === 'string' && job.summary.trim().length > 0;
 }
 export async function approveAndRun(base, job) {
   if (!canApproveJob(job)) {
