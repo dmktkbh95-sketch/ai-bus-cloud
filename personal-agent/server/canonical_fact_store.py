@@ -15,6 +15,8 @@ class FactStore:
     def put_verified(self, owner, key, value, source, request_id, expected):
         if not all(isinstance(x,str) and x.strip() for x in (owner,key,source,request_id)):
             raise ValueError("missing provenance or identity")
+        if type(expected) is not int or expected < 0:
+            raise ValueError("invalid expected revision")
         encoded = json.dumps(value, sort_keys=True, allow_nan=False)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -35,11 +37,17 @@ class FactStore:
         return None if row is None else {"revision":row[0],"value":json.loads(row[1]),"source":row[2]}
 
     def references_current(self, owner, references):
-        if not references:
+        if not isinstance(owner, str) or not owner.strip():
+            return False
+        if not isinstance(references, dict) or not references:
             return False
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("BEGIN")
             for key, revision in references.items():
+                if not isinstance(key, str) or not key.strip():
+                    return False
+                if type(revision) is not int or revision < 1:
+                    return False
                 row = db.execute("SELECT MAX(revision) FROM fact_revisions WHERE owner=? AND key=?", (owner,key)).fetchone()
                 if row[0] is None or row[0] != revision:
                     return False

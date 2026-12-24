@@ -11,6 +11,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 FULL = (
+    "test_ux_source_and_style.py",
     "test_haru_queue_hardening.py",
     "test_durable_task_queue.py", "test_autonomous_code_runner.py",
     "test_budgeted_model_patch.py", "test_collab_code_integration.py",
