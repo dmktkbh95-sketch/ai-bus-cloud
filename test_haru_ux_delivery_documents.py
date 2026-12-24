@@ -41,6 +41,22 @@ class DeliveryReceiptTests(unittest.TestCase):
         self.assertEqual(delivery_status("op1", 1, rows)["reason"],
                          "conflicting_evidence_id")
 
+    def test_verified_timeout_is_uncertain_even_after_submission(self):
+        timeout = self.receipt("timeout", "e2")
+        for state in ("submitted", "delivered", "failed"):
+            rows = [self.receipt(state), timeout, timeout.copy()]
+            for snapshot in (rows, rows[::-1]):
+                self.assertEqual(delivery_status("op1", 1, snapshot),
+                                 {"state": "unknown", "reason": "uncertain_receipt"})
+        self.assertEqual(timeout["state"], "timeout")
+
+    def test_timeout_respects_evidence_scope_and_identity(self):
+        rows = [self.receipt("delivered"), self.receipt("timeout", attempt=2),
+                self.receipt("timeout", verified=False), self.receipt("timeout", operation_id="op2")]
+        self.assertEqual(delivery_status("op1", 1, rows)["state"], "delivered")
+        self.assertEqual(delivery_status("op1", 1, [*rows, self.receipt("timeout")])["reason"],
+                         "conflicting_evidence_id")
+
     def test_failure_and_uncertainty(self):
         self.assertEqual(delivery_status("op1", 1, [self.receipt("failed")])["state"],
                          "failed")
