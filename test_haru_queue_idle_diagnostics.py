@@ -6,9 +6,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "personal-agent" / "server"))
-from autonomous_code_loop import _approved_tasks
+from autonomous_code_loop import _approved_tasks, admit_approved
 from durable_task_queue import DurableQueue
 from queue_idle_diagnostics import explain_queue
 
@@ -267,6 +268,50 @@ class QueueDiagnosticsTests(unittest.TestCase):
         result = self.inspect(101, 2)
         self.assertEqual(result["parallel_wave_ids"], [])
         self.assertEqual(result["ready_block_reasons"], {"path_reserved": 1})
+
+
+class ApprovalManifestDuplicatesTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.catalog = root / "catalog.json"
+        self.manifest = root / "approvals.json"
+        self.task = {"id": "H300-006", "state": "candidate", "depends_on": []}
+        raw = json.dumps({"items": [self.task]}).encode()
+        self.catalog.write_bytes(raw)
+        self.digest = hashlib.sha256(raw).hexdigest()
+        self.scope = {"id": self.task["id"], "approved": True,
+                      "paths": ["personal-agent/server/example.py"],
+                      "tests": ["test_example.py"]}
+        self.queue = Mock()
+
+    def write_manifest(self, *entries):
+        self.manifest.write_text(json.dumps({"catalog_sha256": self.digest,
+                                             "approved": list(entries)}))
+
+    def test_rejects_identical_duplicate_before_queue_admission(self):
+        self.write_manifest(self.scope, self.scope)
+        with self.assertRaisesRegex(ValueError, "^duplicate_approved_id$"):
+            admit_approved(self.queue, self.catalog, self.manifest)
+        self.queue.admit.assert_not_called()
+
+    def test_rejects_conflicting_duplicate_before_queue_admission(self):
+        self.write_manifest(self.scope, dict(self.scope, paths=["personal-agent/server/another.py"]))
+        with self.assertRaisesRegex(ValueError, "^duplicate_approved_id$"):
+            admit_approved(self.queue, self.catalog, self.manifest)
+        self.queue.admit.assert_not_called()
+
+    def test_admits_single_approval_with_unchanged_scope(self):
+        self.write_manifest(self.scope)
+        result = admit_approved(self.queue, self.catalog, self.manifest)
+        self.queue.admit.assert_called_once_with(
+            [dict(self.task, paths=self.scope["paths"], tests=self.scope["tests"])],
+            {self.task["id"]}, count_only_approved=True, stall_relief=True,
+            allow_unrelated_review=False,
+        )
+        self.assertIs(result, self.queue.admit.return_value)
+
 
 if __name__ == "__main__":
     unittest.main()

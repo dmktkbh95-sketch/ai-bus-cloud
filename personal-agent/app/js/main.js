@@ -43,7 +43,7 @@ if(t.state==='pending_approval'){
   };row.append(b);
 }return row;}
 function renderNextAction() {
-  const action = connected ? selectNextAction(tasks.filter(canApproveJob)) : null;
+  const action = connected ? selectNextAction(tasks, Date.now(), canApproveJob) : null;
   $('nextActionCard').hidden = !action;
   if (!action) {
     $('nextActionTitle').textContent = '';
