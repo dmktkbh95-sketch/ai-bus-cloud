@@ -61,6 +61,27 @@ class ExactCIEvidenceTests(unittest.TestCase):
         self.assertEqual(self.assess(self.rows()+[
             self.row(REQUIRED_WORKFLOWS[0], conclusion="failure")])["state"], "conflicting_evidence")
 
+    def test_one_run_id_cannot_prove_two_required_workflows(self):
+        rows = [self.rows()[0], self.row(REQUIRED_WORKFLOWS[1], id=self.rows()[0]["id"])]
+        for snapshot in (rows, rows[::-1]):
+            with self.subTest(snapshot=snapshot):
+                result = self.assess(snapshot)
+                self.assertEqual(result["state"], "invalid_snapshot")
+                self.assertIs(result["publication_authorized"], False)
+
+    def test_required_workflow_and_repository_ids_must_be_exact_integers(self):
+        first, second = self.rows()
+        for malformed in (dict(first, workflow_id=float(first["workflow_id"])),
+                          dict(first, repository_id=float(REPOSITORY_ID))):
+            with self.subTest(malformed=malformed):
+                self.assertEqual(self.assess([malformed, second])["state"], "invalid_snapshot")
+
+    def test_identical_receipt_and_same_workflow_rerun_are_allowed(self):
+        first, second = self.rows()
+        rows = [first, second, dict(first), dict(first, run_attempt=2)]
+        for snapshot in (rows, rows[::-1]):
+            self.assertEqual(self.assess(snapshot)["state"], "passed")
+
     def test_unknown_workflow_cannot_replace_required(self):
         self.assertEqual(self.assess([self.rows()[0], self.row(999)])["state"], "blocked")
 
