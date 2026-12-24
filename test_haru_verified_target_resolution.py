@@ -48,6 +48,26 @@ class TargetResolutionTests(unittest.TestCase):
         row = self.candidate()
         self.assertEqual(self.resolve("id-1", [row, dict(row)])["state"], "resolved")
 
+    def test_label_lookup_checks_the_entire_identity(self):
+        for other, state in [
+            (self.candidate(display_label="Different"), "ambiguous"),
+            (self.candidate(target_id="ID-1", display_label="Different"), "ambiguous"),
+            (self.candidate(display_label="Different", source_id="unknown"), "unknown"),
+            (self.candidate(display_label=" "), "unknown"),
+        ]:
+            for rows in ([other, self.candidate()], [self.candidate(), other]):
+                with self.subTest(other=other, rows=rows):
+                    self.assertEqual(self.resolve("Synthetic Target", iter(rows)),
+                                     {"state": state, "target_id": None})
+
+    def test_unrelated_sources_are_not_verified(self):
+        seen = []
+        rows = [self.candidate(scope="fixture-b"), self.candidate(target_type="group"),
+                self.candidate(target_id="other", display_label="Other"), self.candidate()]
+        result = self.resolve("Synthetic Target", iter(rows), lambda r: seen.append(r) is None)
+        self.assertEqual(seen, [rows[-1]])
+        self.assertEqual(result["target_id"], "id-1")
+
     def test_conflicting_id_records(self):
         rows = [self.candidate(), self.candidate(display_label="Different Label")]
         self.assertEqual(self.resolve("id-1", rows)["state"], "ambiguous")

@@ -34,6 +34,16 @@ class WorkflowMetricsTests(unittest.TestCase):
             "stages": {"commit": 1}, "test_passes": 0, "test_attempts": 0,
         })
 
+    def test_malformed_records_do_not_interrupt_or_inflate_metrics(self):
+        # UX-17-3: synthetic evidence in a single-pass stream.
+        rows = iter([None, [], "invalid", 1,
+                     {"stage": "test", "evidence_id": "a", "status": "failed"},
+                     {"stage": "test", "evidence_id": "b", "status": "passed"}])
+        self.assertEqual(summarize_with_rate(rows), {
+            "stages": {"test": 2}, "test_attempts": 2,
+            "test_passes": 1, "test_success_rate": 0.5,
+        })
+
     def test_empty_input_has_a_zero_denominator(self):
         self.assertEqual(summarize([]), {"stages": {}, "test_passes": 0, "test_attempts": 0})
 

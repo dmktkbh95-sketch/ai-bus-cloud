@@ -1,3 +1,5 @@
+// Include approval boundary cases in the existing offline Node suite.
+import './test_action_hash_type.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openHandoff, finishHandoff, cancelHandoff, allowedSites} from '../app/js/site-handoff.mjs';

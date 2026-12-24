@@ -20,15 +20,28 @@ def resolve_target(query, rows, *, scope, target_type, verify_source):
         return {"state": "invalid_query", "target_id": None}
     matched = {}
     unverified = False
+    scoped = []
+    candidate_ids = set()
     for row in rows:
         if not isinstance(row, Mapping):
             return {"state": "unknown", "target_id": None}
         if row.get("scope") != scope or row.get("target_type") != target_type:
             continue
         ident, label = row.get("target_id"), row.get("display_label")
-        if q not in (_norm(ident), _norm(label)):
+        key = _norm(ident)
+        if not key:
+            if q == _norm(label):
+                unverified = True
             continue
-        if not isinstance(ident, str) or not ident.strip() or not _norm(label):
+        scoped.append((key, ident, label, row))
+        if q in (key, _norm(label)):
+            candidate_ids.add(key)
+
+    # A label match must not hide a conflicting record under the same ID.
+    for key, ident, label, row in scoped:
+        if key not in candidate_ids:
+            continue
+        if not _norm(label):
             unverified = True
             continue
         try:
