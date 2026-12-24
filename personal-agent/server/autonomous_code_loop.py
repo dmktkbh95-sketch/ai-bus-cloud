@@ -59,10 +59,14 @@ def _approved_tasks(catalog_path, approval_path):
     if len(by_id) != len(catalog_items):
         raise ValueError("duplicate_catalog_ids")
     tasks = []
+    seen_ids = set()
     for entry in approval["approved"]:
         ident = entry.get("id")
         if entry.get("approved") is not True or ident not in by_id:
             raise ValueError("unapproved_or_unknown_task")
+        if ident in seen_ids:
+            raise ValueError("duplicate_approved_id")
+        seen_ids.add(ident)
         paths, tests = entry.get("paths"), entry.get("tests")
         if (not isinstance(paths, list) or not paths or any(not safe_path(p) for p in paths)
                 or not isinstance(tests, list) or not tests
