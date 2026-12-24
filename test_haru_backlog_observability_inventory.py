@@ -54,6 +54,44 @@ class ObservabilityInventoryTests(unittest.TestCase):
             self.assertEqual(report["queue_recorded_reviewed"], 0)
             self.assertEqual(report["completed_without_matching_record"], 1)
 
+    def test_explicit_receipt_identity_must_match_the_completed_task(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "queue.db"
+            q = DurableQueue(path)
+            task = canonical_tasks(CATALOG)["UX-01-1"]
+            q.admit([task], {task["id"]})
+            tid, token = q.claim("worker", 100)
+            receipt = {"task_id": tid, "lease_token": token,
+                       "commit_sha": "a" * 40, "model": {"model": "author"},
+                       "publication": "local_only"}
+            self.assertTrue(q.finish(tid, "worker", token, 101, receipt))
+            self.assertTrue(q.review_local(tid, True, "fixture",
+                                           commit_sha="a" * 40, reviewer="reviewer"))
+            with sqlite3.connect(path) as db:
+                db.execute("UPDATE development_completions SET reviewed_at=100")
+            self.assertEqual(backlog_snapshot(CATALOG, path, now=200)
+                             ["queue_recorded_reviewed"], 1)
+            variants = [
+                {**receipt, "task_id": "UX-02-1"},
+                {**receipt, "task_id": None},
+                {k: v for k, v in receipt.items() if k != "task_id"},
+                {k: v for k, v in receipt.items() if k != "lease_token"},
+                {**receipt, "lease_token": True},
+                {**receipt, "lease_token": token + 1},
+            ]
+            for variant in variants:
+                with self.subTest(variant=variant):
+                    with sqlite3.connect(path) as db:
+                        db.execute("UPDATE tasks SET receipt=? WHERE id=?",
+                                   (json.dumps(variant), tid))
+                    before = path.read_bytes()
+                    report = backlog_snapshot(CATALOG, path, now=200)
+                    self.assertEqual(report["counts"]["completed"], 1)
+                    self.assertEqual(report["queue_recorded_reviewed"], 0)
+                    self.assertEqual(report["queue_recorded_last_hour"], 0)
+                    self.assertEqual(report["completed_without_matching_record"], 1)
+                    self.assertEqual(path.read_bytes(), before)
+
     def test_missing_database_never_created(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "missing.db"
