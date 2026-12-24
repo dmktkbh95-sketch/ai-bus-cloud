@@ -20,8 +20,10 @@ def latest_approved(artifact_id, versions):
             continue
         version = row.get("version")
         if row.get("approved") is not True:
-            if type(version) is int and version > 0:
-                unconfirmed.add(version)
+            if type(version) is not int or version < 1:
+                # This scoped record could dispute the selected revision.
+                return {"state": "unknown", "reason": "invalid_unconfirmed_version"}
+            unconfirmed.add(version)
             continue
         sha = row.get("sha256")
         if (type(version) is not int or version < 1
