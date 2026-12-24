@@ -1,12 +1,17 @@
 """Counts for workflow stages and evidence-backed test attempts."""
 
 
+from collections.abc import Mapping
+
+
 def summarize(events):
     stages = {}
     seen = set()
     test_attempts = 0
     test_passes = 0
     for event in events:
+        if not isinstance(event, Mapping):
+            continue
         stage = event.get("stage")
         evidence_id = event.get("evidence_id")
         if not isinstance(stage, str) or not isinstance(evidence_id, str):
