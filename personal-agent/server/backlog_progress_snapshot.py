@@ -11,6 +11,7 @@ import re
 import sqlite3
 from canonical_backlog_intake import canonical_tasks
 from autonomous_code_loop import _approved_tasks
+from durable_task_queue import _valid_stored_receipt
 
 STATES = frozenset(("ready", "leased", "awaiting_review", "review_required",
                     "completed", "failed"))
@@ -110,11 +111,13 @@ def backlog_snapshot(catalog_dir, db_path, *, now, dispatch_catalog=None, approv
                                 or isinstance(bound.get("text"), str)
                                 and bound["text"].startswith(original["text"] + "\nImplementation constraints: ")))
             stamp = completions.get(ident)
+            receipt = _read_json(raw)
             if not (exact_original or exact_scope):
                 definition_mismatch += 1
                 mismatch += 1
             elif (type(stamp) is int and 0 <= stamp <= now
-                    and _record_matches(_read_json(raw), _read_json(reviews.get(ident)), token)):
+                    and _valid_stored_receipt(receipt, ident, token)
+                    and _record_matches(receipt, _read_json(reviews.get(ident)), token)):
                 recorded += 1
                 recent += int(now - 3600 < stamp <= now)
                 scoped += int(exact_scope)
