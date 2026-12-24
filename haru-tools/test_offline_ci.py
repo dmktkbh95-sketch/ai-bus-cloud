@@ -17,6 +17,13 @@ class OfflineCITests(unittest.TestCase):
         self.assertIn("test_jobs_write_transactions.py", full)
         self.assertTrue(set(offline_ci.SUITES["fast"]) < set(offline_ci.SUITES["full"]))
 
+    def test_full_gate_executes_source_and_style(self):
+        name = "test_ux_source_and_style.py"
+        self.assertEqual(offline_ci.SUITES["full"].count(name), 1)
+        result = offline_ci.run_one(name)
+        self.assertEqual(result.code, 0, result.output)
+        self.assertGreaterEqual(result.ran - result.skipped - result.expected_failures, 3)
+
     def test_full_gate_executes_queue_hardening(self):
         name = "test_haru_queue_hardening.py"
         self.assertIn(name, offline_ci.SUITES["full"])

@@ -70,28 +70,40 @@ def preview_event(event, existing, *, inventory_complete=False):
     if not isinstance(event, Mapping) or event.get("user_confirmed") is not True:
         return {"state": "confirmation_required", "write_authorized": False}
     identity = event_identity(event)
+    uncertain = failed = False
     for row in existing:
         if not isinstance(row, Mapping):
-            return {"state": "inventory_unknown", "write_authorized": False}
-        if (row.get("account_scope") != event["account_scope"]
-                or row.get("calendar_id") != event["calendar_id"]):
+            uncertain = True
             continue
-        if row.get("verified") is not True:
-            return {"state": "inventory_unknown", "write_authorized": False}
+        try:
+            account = _scope(row.get("account_scope"))
+            calendar = _scope(row.get("calendar_id"))
+        except ValueError:
+            uncertain = True
+            continue
+        if account != event["account_scope"] or calendar != event["calendar_id"]:
+            continue
         status = row.get("state")
-        if not isinstance(status, str) or status not in BLOCKING | {"failed"}:
-            return {"state": "inventory_unknown", "write_authorized": False}
+        if (row.get("verified") is not True or not isinstance(status, str)
+                or status not in BLOCKING | {"failed"}):
+            uncertain = True
+            continue
         try:
             matching = event_identity(row) == identity
         except ValueError:
-            return {"state": "inventory_unknown", "write_authorized": False}
+            uncertain = True
+            continue
         if matching and status in BLOCKING:
             return {"state": "duplicate_or_pending", "identity": identity,
                     "write_authorized": False}
         if matching and status == "failed":
-            # A failure is not proof that an external side effect did not happen.
-            return {"state": "reconciliation_required", "identity": identity,
-                    "write_authorized": False}
+            failed = True
+    # A verified duplicate blocks even when another attempt failed.
+    if uncertain:
+        return {"state": "inventory_unknown", "write_authorized": False}
+    if failed:
+        return {"state": "reconciliation_required", "identity": identity,
+                "write_authorized": False}
     if inventory_complete is not True:
         return {"state": "inventory_unknown", "identity": identity,
                 "write_authorized": False}
