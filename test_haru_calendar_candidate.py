@@ -65,6 +65,21 @@ class CalendarCandidateTests(unittest.TestCase):
         self.assertEqual(preview_event(self.event(), [self.receipt(start="bad")],
                                         inventory_complete=True)["state"], "inventory_unknown")
 
+    def test_missing_scope_cannot_prove_absence(self):
+        for key in ("account_scope", "calendar_id"):
+            for value in (None, "", "   ", 7):
+                row = self.receipt(**{key: value})
+                result = preview_event(self.event(), [row], inventory_complete=True)
+                self.assertEqual(result, {"state": "inventory_unknown", "write_authorized": False})
+
+    def test_duplicate_takes_precedence_over_failed_attempt(self):
+        for state in ("confirmed", "planned", "submitted", "unknown"):
+            rows = [self.receipt(state="failed"), self.receipt(state=state)]
+            for snapshot in (rows, rows[::-1]):
+                result = preview_event(self.event(), snapshot, inventory_complete=True)
+                self.assertEqual(result["state"], "duplicate_or_pending")
+                self.assertIs(result["write_authorized"], False)
+
     def test_candidate_never_authorizes_write(self):
         result = preview_event(self.event(), [], inventory_complete=True)
         self.assertEqual(result["state"], "candidate")
