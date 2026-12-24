@@ -14,12 +14,17 @@ def latest_approved(artifact_id, versions):
     if not isinstance(artifact_id, str) or not artifact_id.strip():
         raise ValueError("artifact_id_required")
     approved = {}
+    unconfirmed = set()
     for row in versions:
         if not isinstance(row, Mapping) or row.get("artifact_id") != artifact_id:
             continue
-        if row.get("approved") is not True:
-            continue
         version = row.get("version")
+        if row.get("approved") is not True:
+            if type(version) is not int or version < 1:
+                # This scoped record could dispute the selected revision.
+                return {"state": "unknown", "reason": "invalid_unconfirmed_version"}
+            unconfirmed.add(version)
+            continue
         sha = row.get("sha256")
         if (type(version) is not int or version < 1
                 or not isinstance(sha, str) or not DIGEST.fullmatch(sha)
@@ -31,6 +36,9 @@ def latest_approved(artifact_id, versions):
     if not approved:
         return {"state": "unknown", "reason": "no_approved_version"}
     version = max(approved)
+    # Never fall back to an older file when the selected version is disputed.
+    if version in unconfirmed:
+        return {"state": "unknown", "reason": "conflicting_approval_state"}
     return {"state": "approved", "artifact_id": artifact_id,
             "version": version, "sha256": approved[version]}
 
