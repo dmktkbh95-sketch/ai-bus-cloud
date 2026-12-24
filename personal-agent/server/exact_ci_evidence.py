@@ -32,6 +32,7 @@ def assess_ci(expected_head, observed_head, runs, *, snapshot_complete=False,
     if snapshot_complete is not True or source_verified is not True:
         return {**result, "state": "unverified_snapshot"}
     latest = {}
+    run_workflows = {}
     for row in runs:
         if not isinstance(row, Mapping):
             return {**result, "state": "invalid_snapshot"}
@@ -40,9 +41,14 @@ def assess_ci(expected_head, observed_head, runs, *, snapshot_complete=False,
         workflow = row.get("workflow_id")
         if workflow not in REQUIRED_WORKFLOWS:
             continue
-        if (row.get("repository_id") != REPOSITORY_ID
+        if (type(workflow) is not int
+                or type(row.get("repository_id")) is not int
+                or row.get("repository_id") != REPOSITORY_ID
                 or row.get("event") != "pull_request"
                 or not all(_positive(row.get(k)) for k in ("id", "run_number", "run_attempt"))):
+            return {**result, "state": "invalid_snapshot"}
+        # A run ID is tied to one workflow, including its rerun attempts.
+        if run_workflows.setdefault(row["id"], workflow) != workflow:
             return {**result, "state": "invalid_snapshot"}
         rank = (row["run_number"], row["run_attempt"])
         receipt = (row["id"], row.get("status"), row.get("conclusion"))
