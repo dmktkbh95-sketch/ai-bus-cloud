@@ -61,6 +61,45 @@ class CalendarCandidateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 event_identity(self.event(**change))
 
+    def all_day_event(self, **kwargs):
+        return self.event(**{"all_day": True, "start": "2026-12-12",
+                             "end": "2026-12-13", **kwargs})
+
+    def test_all_day_date_range_and_duplicate(self):
+        event = self.all_day_event()
+        row = {**event, "title": "주간 meeting", "state": "confirmed", "verified": True}
+        self.assertEqual(event_identity(event), event_identity(row))
+        self.assertEqual(preview_event(event, [row], inventory_complete=True),
+                         {"state": "duplicate_or_pending", "identity": event_identity(event),
+                          "write_authorized": False})
+        self.assertNotEqual(event_identity(event),
+                            event_identity(self.all_day_event(end="2026-12-14")))
+
+    def test_all_day_and_timed_inventory_remain_distinct(self):
+        day = self.all_day_event()
+        timed = self.receipt(start="2026-12-12T00:00:00+00:00",
+                             end="2026-12-13T00:00:00+00:00")
+        self.assertNotEqual(event_identity(day), event_identity(timed))
+        self.assertEqual(preview_event(day, [timed], inventory_complete=True)["state"], "candidate")
+        row = {**day, "state": "confirmed", "verified": True}
+        self.assertEqual(preview_event(timed, [row], inventory_complete=True)["state"], "candidate")
+
+    def test_all_day_requires_explicit_valid_exclusive_dates(self):
+        for change in ({"start": "20261212"}, {"start": "2026-W50-6"},
+                       {"start": "2026-02-30"}, {"start": "2026-12-12T00:00:00Z"},
+                       {"end": "2026-12-12"}, {"end": "2026-12-11"},
+                       {"all_day": "true"}, {"all_day": False},
+                       {"recurrence": "weekly"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                event_identity(self.all_day_event(**change))
+
+    def test_all_day_unknown_inventory_never_grants_write(self):
+        day = self.all_day_event()
+        self.assertEqual(preview_event(day, [], inventory_complete=False)["state"], "inventory_unknown")
+        row = {**day, "state": "failed", "verified": True}
+        self.assertEqual(preview_event(day, [row], inventory_complete=True)["state"], "reconciliation_required")
+        self.assertIs(preview_event(day, [], inventory_complete=True)["write_authorized"], False)
+
     def test_malformed_scoped_inventory_blocks(self):
         self.assertEqual(preview_event(self.event(), [self.receipt(start="bad")],
                                         inventory_complete=True)["state"], "inventory_unknown")

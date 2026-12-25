@@ -6,7 +6,7 @@ calendar scope and receipt provenance. Never grants write permission.
 import hashlib
 import json
 import unicodedata
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from collections.abc import Mapping
 
 BLOCKING = frozenset(("planned", "submitted", "unknown", "confirmed"))
@@ -39,24 +39,42 @@ def _instant(value):
         raise ValueError("invalid_or_unzoned_event_time") from exc
 
 
-def event_identity(event):
-    """Return a full digest for an explicit scoped, timed event.
+def _date_bound(value):
+    """Accept only canonical calendar dates, not timestamps or ISO week dates."""
+    if not isinstance(value, str):
+        raise ValueError("invalid_event_date")
+    try:
+        day = date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("invalid_event_date") from exc
+    if day.isoformat() != value:
+        raise ValueError("invalid_event_date")
+    return day
 
-    All-day, recurring and ambiguous natural-language events require a
-    separate contract and are not silently converted to timed events.
+
+def event_identity(event):
+    """Return a scoped digest for an explicit timed or all-day event.
+
+    All-day dates use an exclusive end date, never a guessed timezone.
+    Recurring and ambiguous natural-language events remain unsupported.
+    Existing timed identities retain their previous digest.
     """
     if not isinstance(event, Mapping):
         raise ValueError("invalid_event")
-    if event.get("all_day") is not None and event.get("all_day") is not False:
-        raise ValueError("all_day_not_supported")
+    all_day = event.get("all_day")
+    if all_day is not None and type(all_day) is not bool:
+        raise ValueError("invalid_all_day_flag")
     if event.get("recurrence"):
         raise ValueError("recurrence_not_supported")
-    start = _instant(event.get("start"))
-    end = _instant(event.get("end"))
+    bound = _date_bound if all_day is True else _instant
+    start = bound(event.get("start"))
+    end = bound(event.get("end"))
     if end <= start:
         raise ValueError("invalid_event_interval")
     parts = [_scope(event.get("account_scope")), _scope(event.get("calendar_id")),
              _title(event.get("title")), start.isoformat(), end.isoformat()]
+    if all_day is True:
+        parts.append("all_day")
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False,
                                       separators=(",", ":")).encode()).hexdigest()
 
