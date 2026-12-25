@@ -47,7 +47,8 @@ def _read_original(root, aid, ext, size):
     return raw
 
 
-def prepare_document_context(con, root, payload, owner):
+def read_selected_document(con, root, payload, owner):
+    """Read one verified immutable original; caller must bound any derived use."""
     if type(owner) is not str or not OWNER.fullmatch(owner):
         raise ValueError('authenticated_owner_required')
     if type(payload) is not dict or set(payload) != {'model', 'stream', 'haru_attachments', 'messages'}:
@@ -91,6 +92,11 @@ def prepare_document_context(con, root, payload, owner):
         raise ValueError('invalid_document_utf8') from exc
     if not text.strip():
         raise ValueError('empty_document')
+    return question, name, text
+
+
+def prepare_document_context(con, root, payload, owner):
+    question, name, text = read_selected_document(con, root, payload, owner)
     truncated = len(text) > MAX_CHARS
     excerpt = text[:MAX_CHARS]
     content = {'question': question, 'document': {'filename': name, 'text': excerpt, 'truncated': truncated}}

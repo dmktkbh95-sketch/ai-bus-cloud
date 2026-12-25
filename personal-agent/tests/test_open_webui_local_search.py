@@ -83,8 +83,12 @@ class PipeTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_match_and_truncation_explicit(self):
         self.record.data={'content':'x'*20000+'\n출시 일정 4월 24일'}
         result=await self.query()
+        self.assertIn('4월 24일',result)
+        self.assertNotIn('200,000자',result)
+        self.record.data={'content':'x'*200000+'\n출시 일정 4월 24일'}
+        result=await self.query()
         self.assertIn('찾지 못했습니다',result)
-        self.assertIn('20,000자',result)
+        self.assertIn('200,000자',result)
         self.assertNotIn('4월 24일',result)
 
     async def test_document_markup_literal_and_no_new_persistence(self):
