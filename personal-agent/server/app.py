@@ -2084,6 +2084,9 @@ class Handler(BaseHTTPRequestHandler):
         # endpoint does not yet. Never silently answer a document question
         # without the document, or route it before that boundary is implemented.
         if 'haru_attachments' in payload:
+            if payload.get('model') == 'haru-document-search' and env_text('HARU_DOCUMENT_SEARCH') == '1':
+                self._handle_v1_document_search(payload)
+                return
             self._v1_error(400, '현재 OpenAI 호환 문서 첨부는 지원하지 않아요.',
                            param='haru_attachments', code='attachments_not_supported')
             return
@@ -2180,6 +2183,30 @@ class Handler(BaseHTTPRequestHandler):
             self._v1_reply_json(built, provider_name, model_name, conversation_id,
                                 message, chat_id, requested_model, conversation_source,
                                 owner=owner, context_continued=db_has)
+
+    def _handle_v1_document_search(self, payload):
+        """Explicit opt-in stateless lexical search, no model calls or saved turns."""
+        if not auth_token():
+            self._v1_error(403, '인증된 문서 검색만 지원합니다.', code='document_search_auth_required')
+            return
+        # Lazy import keeps ordinary chat independent of the optional search path.
+        import document_search
+        try:
+            with closing(connect()) as con:
+                result = document_search.document_search_reply(
+                    con, attachments.base_dir(), payload, conversation_owner())
+        except (ValueError, sqlite3.Error, OSError):
+            self._v1_error(400, '문서 검색 요청 또는 파일을 확인할 수 없습니다.',
+                           param='haru_attachments', code='document_search_unavailable')
+            return
+        self._json(200, {
+            'id': 'chatcmpl-' + uuid.uuid4().hex[:24], 'object': 'chat.completion',
+            'created': int(time.time()), 'model': 'haru-document-search',
+            'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': result['answer']},
+                         'finish_reason': 'stop'}],
+            'x_haru': {'mode': result['mode'], 'matched': result['matched'],
+                       'truncated': result['truncated'], 'contextContinued': False},
+        }, headers={'Cache-Control': 'no-store'})
 
     def _v1_reply_json(self, built, provider_name, model_name, conversation_id, message,
                        chat_id, echo_model, conversation_source='', owner=None,
