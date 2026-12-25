@@ -23,3 +23,31 @@ class ConditionChallengeTest(TestCase):
         broken[self.cases[0]["id"]] = 1
         with self.assertRaises(ValueError):
             score(self.cases,broken)
+
+    def test_duplicate_case_id_cannot_inflate_denominator(self):
+        p = {x["id"]: x["answerable"] for x in self.cases}
+        with self.assertRaisesRegex(ValueError, "duplicate case ID"):
+            score(self.cases + [dict(self.cases[0])], p)
+
+    def test_duplicate_polarity_with_new_id_cannot_overwrite_pair(self):
+        extra = dict(self.cases[0], id="synthetic.extra")
+        p = {x["id"]: x["answerable"] for x in self.cases + [extra]}
+        with self.assertRaisesRegex(ValueError, "duplicate gold polarity"):
+            score(self.cases + [extra], p)
+
+    def test_nonboolean_gold_label_is_rejected(self):
+        cases = [dict(x) for x in self.cases]
+        cases[0]["answerable"] = 1
+        p = {x["id"]: bool(x["answerable"]) for x in cases}
+        with self.assertRaisesRegex(ValueError, "invalid case identity or gold label"):
+            score(cases, p)
+
+    def test_missing_pair_member_and_extra_prediction_are_rejected(self):
+        cases = self.cases[1:]
+        p = {x["id"]: x["answerable"] for x in cases}
+        with self.assertRaisesRegex(ValueError, "missing pair member"):
+            score(cases, p)
+        p = {x["id"]: x["answerable"] for x in self.cases}
+        p["unexpected"] = False
+        with self.assertRaisesRegex(ValueError, "exactly the frozen cases"):
+            score(self.cases, p)

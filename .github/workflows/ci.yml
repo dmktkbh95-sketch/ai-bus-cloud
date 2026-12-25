@@ -29,3 +29,23 @@ jobs:
           name: AI-BUS-verified-team-batch
           path: /tmp/aibus-team-batch/*.json
           retention-days: 7
+
+  haru-p0:
+    name: HARU P0 offline regression gate
+    if: github.ref_name == 'personal-agent-v1' || startsWith(github.ref_name, 'haru-') || github.base_ref == 'personal-agent-v1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: personal-agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Guard and policy tests
+        run: python -B -m unittest discover -s guard -p 'test_*.py' -v
+      - name: Integrated P0 and HTTP shadow-policy tests
+        run: python -B -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Frozen split, baseline and condition-pair tests
+        run: python -B -m unittest discover -s research/multitask_v02 -p 'test_*.py' -v
