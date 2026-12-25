@@ -32,7 +32,7 @@ v0.4.3 — 개인비서의 보편 기능 중 서버 쪽(앱 화면과 별개)
   POST /api/attachments                   (base64 JSON 또는 multipart/form-data, 파일당 10MB)
   GET·DELETE /api/attachments/{id}         (메타+추출 글자 / 삭제)
   GET  /api/conversations                 (대화 목록: 제목·메시지 수·최근 시각)
-  GET  /api/conversations/search?q=       (메시지 본문 LIKE, 최대 50건)
+  GET  /api/conversations/search?q=       (메시지 본문 LIKE, 최대 50건; role=user|assistant 선택 가능)
   DELETE /api/conversations/{id}          (대화와 메시지 삭제)
   GET  /api/export?format=json            (대화·메시지·기억·페르소나·작업·첨부 메타 — 토큰·증거 제외)
   GET  /manifest.webmanifest · /sw.js · /icon.svg   (PWA 최소 지원 — 서버가 문자열로 제공)
@@ -543,9 +543,16 @@ def match_snippet(content, query, width=160):
     return prefix + content[start:end].replace('\n', ' ') + suffix
 
 
-def search_messages(con, query, limit=50):
-    """메시지 본문 LIKE 검색(내 대화방만). 최대 50건, 최신순."""
-    clause, args = owned_conversation_clause()
+def search_messages(con, query, limit=50, *, role=None):
+    """메시지 본문 LIKE 검색. 명시적 역할 필터는 확인된 소유자의 원문만 조회한다."""
+    if role is None:
+        clause, args = owned_conversation_clause()
+    elif type(role) is str and role in ('user', 'assistant'):
+        # A source-specific query must never mix in legacy/unclaimed rooms.
+        # The existing unfiltered endpoint retains its compatibility behavior.
+        clause, args = 'c.owner = ? AND m.role = ?', (conversation_owner(), role)
+    else:
+        raise ValueError('invalid_role_filter')
     rows = con.execute(
         'SELECT m.id, m.conversation_id, m.role, m.content, m.created_at, c.title, '
         "(SELECT m2.content FROM messages m2 WHERE m2.conversation_id = c.id AND m2.role = 'user' "
@@ -1675,19 +1682,29 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_conversation_search(self, url):
         """본문 LIKE 검색 — 대화 이름이 아니라 메시지 내용을 찾는다. 최대 50건."""
-        query = parse_qs(url.query)
-        text = (query.get('q') or [''])[0].strip()
+        query = parse_qs(url.query, keep_blank_values=True)
+        # Preserve the legacy q parser's treatment of blank values.
+        text = next((value for value in query.get('q', []) if value), '').strip()
         if not text:
             self._error(400, '검색어(q)가 필요해요.', code='query_required')
             return
+        roles = query.get('role')
+        if roles is not None and (len(roles) != 1 or roles[0] not in ('user', 'assistant')):
+            self._error(400, 'role 필터는 user 또는 assistant 하나만 지정할 수 있어요.', code='invalid_role_filter')
+            return
+        role = roles[0] if roles is not None else None
         text = text[:200]
         try:
             with closing(connect()) as con, con:
-                items = search_messages(con, text)
+                items = search_messages(con, text, role=role) if role else search_messages(con, text)
         except sqlite3.Error as err:
             self._db_error(err, '대화 검색')
             return
-        self._json(200, {'ok': True, 'query': text, 'count': len(items), 'results': items})
+        result = {'ok': True, 'query': text, 'count': len(items), 'results': items}
+        if role is not None:
+            # A message role is evidence of the stored speaker, not authorization.
+            result['roleFilter'] = role
+        self._json(200, result)
 
     # -- 첨부(v0.4.3) ----------------------------------------------
 
