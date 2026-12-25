@@ -4,13 +4,13 @@ The V1 handler requires an authenticated token, HARU_DOCUMENT_SEARCH=1,
 model=haru-document-search, a boolean stream and one owner-bound UTF-8 TXT/MD/CSV/JSON/LOG attachment.
 The feature is off by default and does not use or persist model conversation context.
 """
-import heapq
 import re
 
 from document_qa_context import MAX_BYTES, read_selected_document
 
 MODEL = 'haru-document-search'
 WINDOW = 500
+STRIDE = WINDOW // 2
 LIMIT = 3
 # Local lexical search may inspect more of the verified file than model context.
 SEARCH_CHARS = 200000
@@ -42,20 +42,34 @@ def search_extracted_text(question, text):
 def _search(question, text, truncated, label):
     terms = list(dict.fromkeys(re.findall(r'[^\W_]+', question.casefold())))[:64]
     terms = [term for term in terms if len(term) >= 2]
+    lines = text.splitlines()
+    snippets = []
     def candidates():
-        for line_number, line in enumerate(text.splitlines(), 1):
-            for start in range(0, len(line), WINDOW):
+        for line_number, line in enumerate(lines, 1):
+            for start in range(0, len(line), STRIDE):
                 excerpt = line[start:start + WINDOW]
-                norm = excerpt.casefold()
-                score = sum(term in norm for term in terms)
-                if not score:
-                    continue
-                item = {'line': line_number, 'text': excerpt}
-                if len(line) > WINDOW:
-                    item['offset'] = start
-                yield (-score, line_number, start, item)
-    # Keep only the best three, even for documents with many matching lines.
-    snippets = [item[3] for item in heapq.nsmallest(LIMIT, candidates(), key=lambda item: item[:3])]
+                end = start + len(excerpt)
+                # Exclude previously selected source spans, not just equal text.
+                if not any(item['line'] == line_number
+                           and start < item.get('offset', 0) + len(item['text'])
+                           and item.get('offset', 0) < end for item in snippets):
+                    norm = excerpt.casefold()
+                    score = sum(term in norm for term in terms)
+                    if score:
+                        item = {'line': line_number, 'text': excerpt}
+                        if len(line) > WINDOW:
+                            item['offset'] = start
+                        yield (-score, line_number, start, item)
+                if end == len(line):
+                    break
+    # Overlapping windows recover ordinary terms crossing a 500-character
+    # partition. Greedily select up to three disjoint source spans with bounded
+    # memory; at most three passes over the already capped document.
+    for _ in range(LIMIT):
+        best = min(candidates(), key=lambda item: item[:3], default=None)
+        if best is None:
+            break
+        snippets.append(best[3])
     answer = [label]
     if snippets:
         for item in snippets:
