@@ -675,3 +675,10 @@ body {
 .next-action .row-title { overflow-wrap:anywhere; }
 .job-deadline { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 12px; }
 .job-deadline .input { width:auto; max-width:100%; }
+
+/* A collapsed, read-only search panel does not disturb the current chat. */
+.source-search { margin: 10px 0; }
+.source-search summary { cursor: pointer; font-weight: 700; }
+.source-search form { display: grid; gap: 8px; margin-top: 12px; }
+.source-search .row-title, .source-search .row-meta { overflow-wrap: anywhere; white-space: pre-wrap; }
+.source-search .list:empty, .source-search .hint:empty { display: none; }
