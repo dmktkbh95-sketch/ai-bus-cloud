@@ -1,7 +1,7 @@
 """
 title: HARU 로컬 문서 검색
-description: 선택한 개인 TXT/MD의 추출된 본문만 로컬 검색합니다. 생성형 답변이 아닙니다.
-version: 0.2.0
+description: 선택한 개인 TXT/MD/CSV/JSON/LOG의 추출된 본문만 로컬 검색합니다. 생성형 답변이 아닙니다.
+version: 0.3.0
 """
 import base64
 import os
@@ -30,7 +30,7 @@ class Pipe:
             question.encode('utf-8', errors='strict')
             file_id = selected_file_id(__files__)
         except (ValueError, UnicodeError):
-            raise ValueError('문서 검색어와 TXT/MD 첨부를 확인하세요.') from None
+            raise ValueError('문서 검색어와 텍스트 첨부(TXT/MD/CSV/JSON/LOG)를 확인하세요.') from None
         try:
             from open_webui.models.files import Files
             record = await Files.get_file_by_id_and_user_id(file_id, owner)

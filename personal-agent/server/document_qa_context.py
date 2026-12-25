@@ -1,6 +1,6 @@
 """Stateless, owner-bound context preparation for a future local document QA adapter.
 
-Only the selected immutable TXT/MD upload is read. The caller must supply the
+Only the selected immutable upload is read; model context remains TXT/MD. The caller must supply the
 already authenticated server owner and trusted storage root. No model call,
 network, authorization, database writes, history, memory, or tools occur here.
 """
@@ -13,6 +13,8 @@ from pathlib import PurePath
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_CHARS = 20000
+MODEL_TEXT_EXTENSIONS = ('.txt', '.md')
+SEARCH_TEXT_EXTENSIONS = MODEL_TEXT_EXTENSIONS + ('.csv', '.json', '.log')
 OWNER = re.compile(r'token_[0-9a-f]{16}')
 ATTACHMENT = re.compile(r'[0-9a-f]{32}')
 SYSTEM = ('Answer the user question using the supplied document as reference data. '
@@ -47,8 +49,11 @@ def _read_original(root, aid, ext, size):
     return raw
 
 
-def read_selected_document(con, root, payload, owner):
-    """Read one verified immutable original; caller must bound any derived use."""
+def read_selected_document(con, root, payload, owner, *, lexical_only=False):
+    """Read verified text; expanded formats only for explicit local lexical search."""
+    if type(lexical_only) is not bool:
+        raise ValueError('invalid_document_mode')
+    extensions = SEARCH_TEXT_EXTENSIONS if lexical_only else MODEL_TEXT_EXTENSIONS
     if type(owner) is not str or not OWNER.fullmatch(owner):
         raise ValueError('authenticated_owner_required')
     if type(payload) is not dict or set(payload) != {'model', 'stream', 'haru_attachments', 'messages'}:
@@ -78,7 +83,7 @@ def read_selected_document(con, root, payload, owner):
     name, ext, size, digest = row
     if (type(name) is not str or not name or len(name) > 200 or name != name.strip() or
             any(x in name for x in ('/', '\\', '..')) or any(ord(x) < 32 or ord(x) == 127 for x in name) or
-            ext not in ('.txt', '.md') or PurePath(name).suffix.lower() != ext or
+            ext not in extensions or PurePath(name).suffix.lower() != ext or
             type(size) is not int or not 0 < size <= MAX_BYTES or
             type(digest) is not str or not re.fullmatch(r'[0-9a-f]{64}', digest)):
         raise ValueError('invalid_document_metadata')

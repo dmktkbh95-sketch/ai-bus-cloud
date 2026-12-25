@@ -2,7 +2,7 @@
 
 The host must authenticate the owner and retrieve the record using its
 owner-scoped file store. This helper performs no lookup, I/O, upload, token
-handling, authorization issuance or model call. Only extracted TXT/MD text
+handling, authorization issuance or model call. Only extracted TXT/MD/CSV/JSON/LOG text
 from the bound record is projected, never caller-supplied retrieval snippets.
 """
 import base64
@@ -43,7 +43,7 @@ def prepare_text_upload(owner, file_id, record):
     filename = record.get("filename")
     if (type(filename) is not str or not filename or filename != filename.strip()
             or len(filename) > MAX_FILENAME or any(x in filename for x in ("/", "\\", ".."))
-            or CONTROL.search(filename) or PurePath(filename).suffix.lower() not in (".txt", ".md")):
+            or CONTROL.search(filename) or PurePath(filename).suffix.lower() not in (".txt", ".md", ".csv", ".json", ".log")):
         raise ValueError("invalid_filename")
     data = record.get("data")
     text = data.get("content") if isinstance(data, Mapping) else None
