@@ -1,4 +1,5 @@
 """Synthetic Open WebUI selection and authenticated record projection."""
+import ast
 import base64
 import sys
 import unittest
@@ -46,6 +47,34 @@ class WebUIDocumentContractTests(unittest.TestCase):
                 prepare_text_upload("owner", "f1", self.record(filename=name))
         with self.assertRaises(ValueError):
             prepare_text_upload("owner", "f1", self.record(data={"content":"한" * (4*1024*1024)}))
+
+
+class V1DocumentGateTests(unittest.TestCase):
+    def test_unimplemented_attachment_request_cannot_look_like_normal_chat(self):
+        # Compile the real handler alone to avoid starting the host or loading personal data.
+        source = Path(__file__).resolve().parents[1] / "server" / "app.py"
+        tree = ast.parse(source.read_text())
+        handler = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                       and n.name == "_handle_v1_chat")
+        namespace = {}
+        exec(compile(ast.Module(body=[handler], type_ignores=[]), str(source), "exec"), namespace)
+        class Fixture:
+            def __init__(self, payload):
+                self.payload = payload
+                self.error = None
+            def _read_json(self):
+                return self.payload, None
+            def _v1_error(self, status, message, **details):
+                self.error = (status, details)
+        for attachment in (["a" * 32], [], None, "invalid"):
+            with self.subTest(attachment=attachment):
+                obj = Fixture({"haru_attachments": attachment,
+                               "messages": [{"role": "user", "content": "synthetic question"}]})
+                namespace["_handle_v1_chat"](obj)
+                self.assertEqual(obj.error, (400, {"param": "haru_attachments", "code": "attachments_not_supported"}))
+        obj = Fixture({})
+        namespace["_handle_v1_chat"](obj)
+        self.assertEqual(obj.error, (400, {"param": "messages"}))
 
 
 if __name__ == "__main__":
