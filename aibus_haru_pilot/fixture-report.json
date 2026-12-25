@@ -1,0 +1,56 @@
+{
+  "id": "HARU-READ-DEMO-001",
+  "status": "ready_for_human_review",
+  "mode": "fixture_no_models",
+  "models": {
+    "builder": "synthetic-builder",
+    "reviewer": "synthetic-reviewer"
+  },
+  "weights": {
+    "builder": null,
+    "reviewer": null
+  },
+  "externalPaidCalls": 0,
+  "merge": false,
+  "deploy": false,
+  "attempts": [
+    {
+      "attempt": 1,
+      "builder_sha256": "e6a39320120eaf83758fee7210eb72ed5d49ae6f0536bf2898e51fc5b1067055",
+      "deterministic_passed": true,
+      "reviewer_sha256": "f5d6f98b22d346a32b0be68e2561b17913ff64e9b15a7c1e12f41b7c697ae1ac",
+      "decision": "accepted"
+    }
+  ],
+  "demo": {
+    "found": {
+      "state": "found",
+      "label": "확인한 일정",
+      "evidence": {
+        "title": "종이 공예 시연",
+        "startsAt": "2030-01-02T15:00:00+09:00"
+      }
+    },
+    "absent": {
+      "state": "unknown",
+      "label": "확인할 수 없어요",
+      "evidence": null
+    },
+    "missing_time": {
+      "state": "unknown",
+      "label": "확인할 수 없어요",
+      "evidence": null
+    },
+    "unclear_offset": {
+      "state": "unknown",
+      "label": "확인할 수 없어요",
+      "evidence": null
+    },
+    "untrusted_field": {
+      "state": "unknown",
+      "label": "확인할 수 없어요",
+      "evidence": null
+    }
+  },
+  "checks": 5
+}

@@ -1,0 +1,9 @@
+{
+  "id": "HARU-READ-DEMO-001",
+  "scope": "synthetic-only",
+  "fixture": {"title": "종이 공예 시연", "startsAt": "2030-01-02T15:00:00+09:00"},
+  "remotePaid": "denied_pending_shared_billing_verification",
+  "allowMerge": false,
+  "allowDeploy": false,
+  "maxAttempts": 2
+}

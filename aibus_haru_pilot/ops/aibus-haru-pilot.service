@@ -1,0 +1,22 @@
+[Unit]
+Description=AI-BUS HARU one-job local server pilot
+After=network.target ollama.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/ai-bus-cloud
+ExecStart=/usr/bin/python3 -m aibus_haru_pilot.server_once
+EnvironmentFile=/etc/aibus-haru/pilot.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+DynamicUser=yes
+StateDirectory=aibus-haru
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressAllow=localhost
+IPAddressDeny=any
+TimeoutStartSec=360
