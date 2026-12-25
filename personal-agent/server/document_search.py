@@ -1,7 +1,7 @@
 """Explicit offline lexical document lookup, not generated answers or model routing.
 
 The V1 handler requires an authenticated token, HARU_DOCUMENT_SEARCH=1,
-model=haru-document-search, stream=false and one owner-bound TXT/MD attachment.
+model=haru-document-search, a boolean stream and one owner-bound TXT/MD attachment.
 The feature is off by default and does not use or persist model conversation context.
 """
 import json
@@ -15,7 +15,7 @@ LIMIT = 3
 
 
 def document_search_reply(con, root, payload, owner):
-    if type(payload) is not dict or payload.get('model') != MODEL or payload.get('stream') is not False:
+    if type(payload) is not dict or payload.get('model') != MODEL or type(payload.get('stream')) is not bool:
         raise ValueError('invalid_document_search_request')
     prepared = prepare_document_context(con, root, dict(payload, model='haru'), owner)
     content = json.loads(prepared['context']['messages'][0]['content'])

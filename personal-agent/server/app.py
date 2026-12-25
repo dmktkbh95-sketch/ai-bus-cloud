@@ -2083,7 +2083,7 @@ class Handler(BaseHTTPRequestHandler):
         # The native chat endpoint has owner-scoped attachment context; the V1
         # endpoint does not yet. Never silently answer a document question
         # without the document, or route it before that boundary is implemented.
-        if 'haru_attachments' in payload:
+        if 'haru_attachments' in payload or payload.get('model') == 'haru-document-search':
             if payload.get('model') == 'haru-document-search' and env_text('HARU_DOCUMENT_SEARCH') == '1':
                 self._handle_v1_document_search(payload)
                 return
@@ -2199,14 +2199,37 @@ class Handler(BaseHTTPRequestHandler):
             self._v1_error(400, '문서 검색 요청 또는 파일을 확인할 수 없습니다.',
                            param='haru_attachments', code='document_search_unavailable')
             return
-        self._json(200, {
-            'id': 'chatcmpl-' + uuid.uuid4().hex[:24], 'object': 'chat.completion',
-            'created': int(time.time()), 'model': 'haru-document-search',
-            'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': result['answer']},
-                         'finish_reason': 'stop'}],
-            'x_haru': {'mode': result['mode'], 'matched': result['matched'],
-                       'truncated': result['truncated'], 'contextContinued': False},
-        }, headers={'Cache-Control': 'no-store'})
+        base = {'id': 'chatcmpl-' + uuid.uuid4().hex[:24],
+                'created': int(time.time()), 'model': 'haru-document-search'}
+        metadata = {'mode': result['mode'], 'matched': result['matched'],
+                    'truncated': result['truncated'], 'contextContinued': False}
+        if payload['stream']:
+            # The entire bounded search was validated before headers. SSE is
+            # transport only; do not call the normal chat stream or save history.
+            self.close_connection = True
+            try:
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Connection', 'close')
+                self._cors()
+                self.end_headers()
+                chunk = dict(base, object='chat.completion.chunk')
+                self._sse(dict(chunk, choices=[{'index': 0,
+                    'delta': {'role': 'assistant', 'content': ''}, 'finish_reason': None}]))
+                self._sse(dict(chunk, choices=[{'index': 0,
+                    'delta': {'content': result['answer']}, 'finish_reason': None}]))
+                self._sse(dict(chunk, choices=[{'index': 0,
+                    'delta': {}, 'finish_reason': 'stop'}], x_haru=metadata))
+                self.wfile.write(b'data: [DONE]\n\n')
+                self.wfile.flush()
+            except OSError:
+                # A disconnected client receives no synthetic completion or history.
+                return
+            return
+        self._json(200, dict(base, object='chat.completion',
+            choices=[{'index': 0, 'message': {'role': 'assistant', 'content': result['answer']},
+                      'finish_reason': 'stop'}], x_haru=metadata))
 
     def _v1_reply_json(self, built, provider_name, model_name, conversation_id, message,
                        chat_id, echo_model, conversation_source='', owner=None,
