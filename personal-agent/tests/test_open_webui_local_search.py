@@ -91,6 +91,15 @@ class PipeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('200,000자',result)
         self.assertNotIn('4월 24일',result)
 
+    async def test_data_text_formats_use_same_owner_scoped_pipe(self):
+        for ext in ('.csv', '.json', '.log'):
+            self.record.filename = 'fixture' + ext
+            self.record.data = {'content':'캠페인 synthetic 123'}
+            result = await self.query(__metadata__={'base_user_prompt':'캠페인'})
+            self.assertIn('캠페인 synthetic 123', result)
+            self.assertIn('추출 텍스트 검색', result)
+        self.assertEqual(self.calls, [('f1', self.owner)] * 3)
+
     async def test_document_markup_literal_and_no_new_persistence(self):
         self.record.data={'content':'출시 일정 ![remote](https://example.invalid/a)'}
         result=await self.query()

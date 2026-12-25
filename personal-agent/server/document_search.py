@@ -1,7 +1,7 @@
 """Explicit offline lexical document lookup, not generated answers or model routing.
 
 The V1 handler requires an authenticated token, HARU_DOCUMENT_SEARCH=1,
-model=haru-document-search, a boolean stream and one owner-bound TXT/MD attachment.
+model=haru-document-search, a boolean stream and one owner-bound UTF-8 TXT/MD/CSV/JSON/LOG attachment.
 The feature is off by default and does not use or persist model conversation context.
 """
 import heapq
@@ -19,7 +19,7 @@ SEARCH_CHARS = 200000
 def document_search_reply(con, root, payload, owner):
     if type(payload) is not dict or payload.get('model') != MODEL or type(payload.get('stream')) is not bool:
         raise ValueError('invalid_document_search_request')
-    question, _, text = read_selected_document(con, root, dict(payload, model='haru'), owner)
+    question, _, text = read_selected_document(con, root, dict(payload, model='haru'), owner, lexical_only=True)
     return _search(question, text[:SEARCH_CHARS], len(text) > SEARCH_CHARS,
                    '[원문 검색 · 생성형 답변 아님]')
 
