@@ -828,7 +828,14 @@ def stream_chat(context, provider='', model=''):
                     item = json.loads(line)
                 except ValueError:
                     continue
-                piece = ((item.get('message') or {}).get('content') or '') if isinstance(item, dict) else ''
+                if not isinstance(item, dict):
+                    continue
+                message = item.get('message')
+                if message is not None and not isinstance(message, dict):
+                    raise _stream_incomplete(partial)
+                piece = message.get('content') if message is not None else None
+                if piece is not None and not isinstance(piece, str):
+                    raise _stream_incomplete(partial)
                 if piece:
                     partial['chunks'] += 1
                     partial['chars'] += len(piece)
