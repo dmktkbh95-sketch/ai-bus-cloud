@@ -15,7 +15,7 @@ class Job:
 def admit(job: Job, *, active_ids, active_files, completed_ids,
           daily_spent, monthly_spent, outstanding_reserved,
           ledger_verified, available_slots):
-    if not ledger_verified or available_slots <= 0:
+    if ledger_verified is not True or type(available_slots) is not int or available_slots <= 0:
         return False
     amounts = (daily_spent, monthly_spent, outstanding_reserved, job.reserved_krw)
     if any(type(v) is not int or v < 0 for v in amounts):

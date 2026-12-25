@@ -14,6 +14,19 @@ class GateTests(unittest.TestCase):
                       {"monthly_spent":29991}):
             self.assertFalse(admit(job, **(args | patch)))
 
+    def test_invalid_admission_evidence_fails_closed(self):
+        job = Job("a", "integration", frozenset({"a.py"}), frozenset(), 0)
+        args = dict(active_ids=set(), active_files=set(), completed_ids=set(),
+                    daily_spent=0, monthly_spent=0, outstanding_reserved=0,
+                    ledger_verified=True, available_slots=1)
+        for patch in ({"ledger_verified": 1}, {"ledger_verified": "false"},
+                      {"ledger_verified": None}, {"available_slots": True},
+                      {"available_slots": 1.0}, {"available_slots": None},
+                      {"available_slots": "1"}, {"available_slots": float("nan")}):
+            with self.subTest(patch=patch):
+                self.assertFalse(admit(job, **(args | patch)))
+        self.assertTrue(admit(job, **args))
+
     def test_merge(self):
         args = dict(head="a", tested_sha="a", reviewed_sha="a", tests_executed=1,
                     ci_passed=True, independent_review=True, protection_passed=True,
