@@ -974,7 +974,9 @@ class Handler(BaseHTTPRequestHandler):
     def _log(self, status, size):
         self._started = getattr(self, '_started', time.time())
         took = time.time() - self._started
-        sys.stderr.write('%s %s -> %s %dB %.2fs\n' % (self.command, self.path, status, size, took))
+        # Query strings may contain private search text; log the path only.
+        log_path = self.path.partition('?')[0]
+        sys.stderr.write('%s %s -> %s %dB %.2fs\n' % (self.command, log_path, status, size, took))
 
     def log_message(self, fmt, *args):
         # 기본 로그(본문·헤더 포함 가능)는 끈다. 키·토큰은 어디에도 남기지 않는다.

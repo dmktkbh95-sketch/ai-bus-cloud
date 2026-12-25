@@ -36,6 +36,20 @@ export function chatComplete({serverUrl, message, conversationId, localModel}) {
 export function jobs(base) { return request(base, '/api/jobs'); }
 export function memories(base) { return request(base, '/api/memories'); }
 export function messages(base, id) { return request(base, '/api/conversations/' + encodeURIComponent(id) + '/messages'); }
+export async function searchConversationSources(base, query, role) {
+  const q=typeof query==='string'?query.trim():'';
+  if (!q || q.length>200 || !['user','assistant'].includes(role)) throw Error('검색어와 발언자를 확인하세요.');
+  const data=await request(base,'/api/conversations/search?'+new URLSearchParams({q,role}));
+  if (data.roleFilter!==role || !Array.isArray(data.results) || data.results.length>50 ||
+      data.count!==data.results.length || !data.results.every(item=>item && item.role===role &&
+        typeof item.conversationId==='string' && item.conversationId.length<=64 &&
+        Number.isSafeInteger(item.messageId) && item.messageId>0 &&
+        typeof item.snippet==='string' && item.snippet.length<=1024 &&
+        typeof item.conversationTitle==='string' && item.conversationTitle.length<=200 &&
+        typeof item.createdAt==='string' && item.createdAt.length<=100)) throw Error('검색 응답을 확인할 수 없어요.');
+  return data;
+}
+
 export function createJob(base, payload) { return request(base, '/api/jobs', 'POST', payload); }
 export function addMemory(base, text) { return request(base, '/api/memories', 'POST', {text, source:'user'}); }
 export function deleteMemory(base,id) { return request(base, '/api/memories/' + encodeURIComponent(id), 'DELETE'); }

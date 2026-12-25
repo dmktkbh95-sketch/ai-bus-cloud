@@ -78,6 +78,23 @@
           <span class="badge badge--muted" id="chatModeBadge">연결 필요</span>
         </div>
         <a class="btn" href="./site-handoff.html">사이트 로그인 이어하기 · 모의</a>
+        <details class="card source-search">
+          <summary>지난 대화에서 찾기</summary>
+          <form id="sourceSearchForm">
+            <label for="sourceSearchRole">발언자</label>
+            <select class="input" id="sourceSearchRole">
+              <option value="user">내가 말한 내용</option>
+              <option value="assistant">하루의 답변</option>
+            </select>
+            <div class="quick">
+              <label class="sr-only" for="sourceSearchInput">대화 검색어</label>
+              <input class="input" id="sourceSearchInput" maxlength="200" placeholder="검색어 입력" required />
+              <button class="btn" type="submit">찾기</button>
+            </div>
+          </form>
+          <p class="hint" id="sourceSearchStatus" role="status"></p>
+          <ul class="list" id="sourceSearchResults"></ul>
+        </details>
         <div class="messages" id="messages" aria-live="polite"></div>
         <form class="composer" id="chatForm">
           <label class="sr-only" for="chatInput">메시지</label>
