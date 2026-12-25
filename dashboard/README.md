@@ -55,3 +55,10 @@ No public web server. Download the HTML artifact and open locally; private web h
 ## V3 unified app
 
 [Open unified authenticated app](https://ai-bus-executive-control.vercel.app). One responsive interface with Home, Work, AI Chat, Outputs and System. Legacy chat.html renders the same app with the chat tab selected. Snapshot refresh every 60 seconds when visible; no real-time worker or automatic deployment claims. No offline caching of personal records.
+
+## Dashboard build check
+
+After editing `template.html`, `snapshot.json` or `discussions.json`, run
+`python dashboard/build.py` and commit both generated pages (`index.html` and
+`chat.html`). Run `python dashboard/build.py --check` for a read-only check.
+Offline CI runs the same check through the unit tests. No credentials are needed.
