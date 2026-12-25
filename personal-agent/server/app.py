@@ -2080,6 +2080,14 @@ class Handler(BaseHTTPRequestHandler):
             self._v1_error(problem[0], problem[1])
             return
 
+        # The native chat endpoint has owner-scoped attachment context; the V1
+        # endpoint does not yet. Never silently answer a document question
+        # without the document, or route it before that boundary is implemented.
+        if 'haru_attachments' in payload:
+            self._v1_error(400, '현재 OpenAI 호환 문서 첨부는 지원하지 않아요.',
+                           param='haru_attachments', code='attachments_not_supported')
+            return
+
         raw_messages = payload.get('messages')
         if not isinstance(raw_messages, list) or not raw_messages:
             self._v1_error(400, 'messages가 필요해요. [{"role":"user","content":"..."}] 형식으로 보내 주세요.',
