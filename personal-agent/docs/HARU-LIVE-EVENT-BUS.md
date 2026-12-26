@@ -1,0 +1,15 @@
+# HARU LIVE BUS: local event relay
+
+This is an explicit loopback-only transport for three configured local peers (`dot`, `muse`, `gemini`). It does **not** connect to consumer AI apps or provider APIs, authenticate model identity, transmit prompts, execute tasks, or trigger a merge. A local token authenticates a configured peer, not its actual language model. A real external integration needs separate authenticated connectors and documented consent; do not expose this loopback server directly to the Internet.
+
+The operator supplies an absolute private `0700` directory, a private `0600` JSON peer-token file with three distinct high-entropy URL-safe tokens (one per peer), and an SQLite pathname in that directory. Keep tokens out of chats, logs, repository and shell history. The process binds only to `127.0.0.1`; no CORS, no public bind, no provider or external network call. One server process per database. The operator can stop it with Ctrl-C. No automatic startup or deployment is configured.
+
+```
+python3 personal-agent/server/live_event_bus.py --db /private/absolute/events.sqlite --peer-token-file /private/absolute/peer-tokens.json --port 0
+```
+
+The server prints only the listening address. Authenticated local clients send `Authorization: Bearer <peer token>`; never put credentials into examples or logs. `POST /events` accepts exact metadata fields `id`, `to`, `kind`, `task`, `replyTo`, `digest`. The sender comes from authentication, not payload. Kinds are `ping` (null reply/digest), `ack` (parent ping, null digest), `progress` and `result` (parent ping plus artifact SHA-256), and `review` (parent result plus separate evidence SHA-256). Digests refer to externally verified artifacts; relay does not verify artifact existence. Task IDs and event IDs must be bounded ASCII IDs, not private content. Result/ACK must bind the exact task and reverse the parent's sender/recipient. Duplicate event ID plus identical fields returns the existing event; conflicting duplicate or wrong actor reply is rejected. ACK records transport receipt only.
+
+`GET /events?after=0&wait=15` waits up to 15 seconds for a new visible event, then returns up to 50 entries, `nextAfter`, and `more`. A client saves its cursor only after processing the response; reconnecting with an earlier cursor replays visible events. Recipients and senders only see their own exchange. No raw prompts or attachments are stored; event capacity is bounded at 10,000, with no automatic deletion or replay of executable actions. Polls wake on append within this process and return immediately when data exists. All responses are no-store, and execution authority remains false.
+
+Run the isolated Python tests on the Mac to verify three **synthetic** clients through actual HTTP, per-token visibility, reconnect, idempotent sends, prompt-free event binding, immediate long polls and DNS-rebinding/Origin rejection. This is not evidence that Muse or Gemini consumer apps are connected. A separate private shared document handshake can demonstrate app-level read/write only, not this local authenticated transport or real-time latency.
