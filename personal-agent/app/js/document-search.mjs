@@ -28,7 +28,8 @@ export function createDocumentSearch({getConnection,sources,search,preview,showS
       if(!current())return;
       showResults(result.snippets);
       showStatus((result.matched?'원문 검색 결과 · 생성형 답변 아님':'검색어와 일치하는 원문 없음')+
-        (result.truncated?' · 앞 200,000자만 검색':''));
+        (result.truncated?' · 앞 200,000자만 검색':'')+
+        (!result.matched&&result.suggestions?.length?' · 비슷한 검색어: '+result.suggestions.join(', '):''));
     }catch{if(current())showStatus('문서 또는 검색어를 확인할 수 없습니다.');}
   }
   async function openPreview(id){

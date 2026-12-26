@@ -1793,12 +1793,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with closing(connect()) as con:
                 result = document_search.document_search_reply(
-                    con, attachments.base_dir(), request, conversation_owner())
+                    con, attachments.base_dir(), request, conversation_owner(), include_suggestions=True)
         except (ValueError, sqlite3.Error, OSError):
             self._error(400, '문서 또는 검색어를 확인할 수 없습니다.', code='document_search_unavailable')
             return
         self._json(200, {'ok': True, 'matched': result['matched'],
-                         'truncated': result['truncated'], 'snippets': result['snippets']})
+                         'truncated': result['truncated'], 'snippets': result['snippets'],
+                         'suggestions': result['suggestions']})
 
     def _handle_document_search_preview(self):
         if not auth_token() or env_text('HARU_DOCUMENT_SEARCH') != '1':

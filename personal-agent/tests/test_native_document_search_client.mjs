@@ -64,3 +64,17 @@ test('preview requires source selection and drops stale results',async()=>{
  pending[2]({text:'private late'});await late;assert.equal(shown.at(-1),null);
  assert.ok(!JSON.stringify(shown).includes('private late'));
 });
+
+test('native spelling suggestions are separate from matches and never auto-searched',async()=>{
+ const previous=globalThis.fetch;let calls=0;api.setToken('synthetic');
+ try{
+  globalThis.fetch=async(url,opts)=>{
+   calls++;assert.equal(new URL(url).pathname,'/api/document-search');
+   return new Response(JSON.stringify({ok:true,matched:calls===2,truncated:false,snippets:calls===2?[{line:1,text:'literal'}]:[],suggestions:['schedule']}));
+  };
+  const result=await api.searchDocument(base,id,'scheduel');
+  assert.equal(result.matched,false);assert.deepEqual(result.suggestions,['schedule']);assert.equal(calls,1);
+  await assert.rejects(()=>api.searchDocument(base,id,'schedule'));
+  assert.equal(calls,2);
+ }finally{globalThis.fetch=previous;}
+});

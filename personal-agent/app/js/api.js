@@ -82,7 +82,12 @@ export async function searchDocument(base,attachmentId,query) {
        Number.isSafeInteger(item.line)&&item.line>0&&typeof item.text==='string'&&item.text.length<=1000&&
        [...item.text].length<=500&&(item.offset===undefined||Number.isSafeInteger(item.offset)&&item.offset>=0)))
     throw Error('문서 검색 응답 오류');
-  return data;
+  const suggestions=data.suggestions??[];
+  if(!Array.isArray(suggestions)||suggestions.length>3||
+     (data.matched&&suggestions.length)||!suggestions.every(x=>typeof x==='string'&&
+      [...x].length>=3&&[...x].length<=33&&/^\p{L}+$/u.test(x)))
+    throw Error('문서 검색 제안 응답 오류');
+  return {...data,suggestions};
 }
 
 export async function previewDocument(base,attachmentId) {
