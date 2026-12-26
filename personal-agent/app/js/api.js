@@ -64,6 +64,29 @@ export async function readConversationSource(base,item) {
   return src;
 }
 
+export async function ownedHistoryList(base) {
+  const data=await request(base,'/api/conversations/history');
+  if(!Array.isArray(data.conversations)||data.conversations.length>30||
+     !data.conversations.every(r=>r&&typeof r.id==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(r.id)&&
+       typeof r.title==='string'&&[...r.title].length<=80&&typeof r.updatedAt==='string'&&r.updatedAt.length<=160)||
+     new Set(data.conversations.map(r=>r.id)).size!==data.conversations.length)throw Error('대화 목록 오류');
+  return data.conversations;
+}
+export async function ownedHistoryPage(base,conversationId,before=null) {
+  if(typeof conversationId!=='string'||! /^[A-Za-z0-9_-]{1,64}$/.test(conversationId)||
+     (before!==null&&(!Number.isSafeInteger(before)||before<=0)))throw Error('대화 식별자 오류');
+  const data=await request(base,'/api/conversations/history','POST',{conversationId,before});
+  const p=data.history;
+  if(!p||p.conversationId!==conversationId||!Array.isArray(p.messages)||p.messages.length>20||
+    !p.messages.every((m,i)=>m&&Number.isSafeInteger(m.messageId)&&m.messageId>0&&
+       (before===null||m.messageId<before)&&(i===0||p.messages[i-1].messageId<m.messageId)&&
+       ['user','assistant'].includes(m.role)&&typeof m.content==='string'&&m.content.length<=2000&&
+       [...m.content].length<=1000&&typeof m.createdAt==='string'&&m.createdAt.length<=160&&typeof m.truncated==='boolean')||
+    (p.nextBefore!==null&&(!Number.isSafeInteger(p.nextBefore)||p.nextBefore!==p.messages[0]?.messageId||p.messages.length!==20)))
+    throw Error('대화 원문 응답 오류');
+  return p;
+}
+
 export async function documentSearchSources(base) {
   const data=await request(base,'/api/document-search/sources');
   if(!Array.isArray(data.sources)||data.sources.length>50||!data.sources.every(item=>item&&
