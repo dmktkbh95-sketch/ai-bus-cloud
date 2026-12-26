@@ -30,6 +30,7 @@ FULL = (
     "test_local_pairing_host.py",
     "test_remote_action_grant.py",
     "test_local_focus_dispatch.py",
+    "test_handoff_evidence.py",
 )
 FIXED_MODULES = {"test_condition_challenge.py": ("personal-agent/research/multitask_v02", 7)}
 
