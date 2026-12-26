@@ -546,7 +546,9 @@ def create(con, title=None, payload=None, request_id=None, conversation_id=None,
       같은 request_id로 다른 내용을 보내면 409 'request_conflict'다(조용히 다른 작업을
       돌려주면 화면이 본 내용과 저장된 내용이 갈라진다).
     """
-    request_id = (request_id or '').strip()[:MAX_REQUEST_ID] or None
+    if request_id is not None and (type(request_id) is not str or len(request_id.strip()) > MAX_REQUEST_ID):
+        raise JobError('requestId가 올바르지 않아요.', status=400)
+    request_id = (request_id or '').strip() or None
     if not isinstance(payload, (dict, list)) and payload is not None:
         raise JobError('payload는 JSON 객체나 배열이어야 해요.', status=400)
 

@@ -39,6 +39,20 @@ class JobWriteTransactionTests(unittest.TestCase):
                 self.assertEqual(statements[0], "BEGIN IMMEDIATE")
                 self.assertTrue(statements[1].startswith("SELECT "))
 
+    def test_request_id_is_validated_before_any_write_or_truncation(self):
+        prefix='a'*jobs.MAX_REQUEST_ID
+        with self.con:
+            original,_=jobs.create(self.con,message='fixture',request_id=prefix)
+        for invalid in (prefix+'x',prefix+'y',True,17,[],'x'*(jobs.MAX_REQUEST_ID+1)):
+            with self.subTest(invalid=type(invalid).__name__):
+                with self.assertRaises(jobs.JobError) as error:
+                    with self.con:jobs.create(self.con,message='fixture',request_id=invalid)
+                self.assertEqual(error.exception.status,400)
+        self.assertEqual(len(jobs.list_jobs(self.con)),1)
+        with self.con:
+            duplicate,created=jobs.create(self.con,message='fixture',request_id=prefix)
+        self.assertFalse(created);self.assertEqual(duplicate['id'],original['id'])
+
     def test_boolean_limit_is_rejected_but_http_string_is_accepted(self):
         for limit in (True, False, float("inf")):
             with self.subTest(limit=limit), self.assertRaises(jobs.JobError) as error:
