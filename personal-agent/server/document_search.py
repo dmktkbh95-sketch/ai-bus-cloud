@@ -7,6 +7,7 @@ The feature is off by default and does not use or persist model conversation con
 import base64
 import binascii
 import re
+from importlib import metadata
 
 from pathlib import PurePath
 
@@ -64,12 +65,15 @@ def list_search_sources(con, owner):
             and PurePath(name).suffix.lower()==ext and type(size) is int]
 
 
-def document_search_reply(con, root, payload, owner):
+def document_search_reply(con, root, payload, owner, *, include_suggestions=False):
     if type(payload) is not dict or payload.get('model') != MODEL or type(payload.get('stream')) is not bool:
         raise ValueError('invalid_document_search_request')
     question, _, text = read_selected_document(con, root, dict(payload, model='haru'), owner, lexical_only=True)
-    return _search(question, text[:SEARCH_CHARS], len(text) > SEARCH_CHARS,
-                   '[원문 검색 · 생성형 답변 아님]')
+    result = _search(question, text[:SEARCH_CHARS], len(text) > SEARCH_CHARS,
+                     '[원문 검색 · 생성형 답변 아님]')
+    if include_suggestions:
+        result['suggestions'] = [] if result['matched'] else _similar_word(question,text[:SEARCH_CHARS])
+    return result
 
 
 PREVIEW_CHARS = 4000
@@ -99,6 +103,56 @@ def search_extracted_text(question, text):
         raise ValueError('invalid_unicode') from exc
     return _search(question, text[:SEARCH_CHARS], len(text) > SEARCH_CHARS,
                    '[추출 텍스트 검색 · 원본 검증 및 생성형 답변 아님]')
+
+
+def _one_edit(left, right):
+    """Exact bounded one-edit predicate, including adjacent transposition."""
+    if left == right or abs(len(left)-len(right)) > 1:
+        return False
+    if len(left) == len(right):
+        diffs = [i for i,(a,b) in enumerate(zip(left,right)) if a != b]
+        return (len(diffs)==1 or (len(diffs)==2 and diffs[1]==diffs[0]+1 and
+                left[diffs[0]]==right[diffs[1]] and left[diffs[1]]==right[diffs[0]]))
+    if len(left) > len(right):
+        left,right = right,left
+    pos = next((i for i,(a,b) in enumerate(zip(left,right)) if a!=b),len(left))
+    return left[pos:]==right[pos+1:]
+
+
+def _similar_word(query, text):
+    """Optional pinned RapidFuzz; no provider, indexing or invented suggestions.
+
+    Only a single alphabetic 4..32-character query is eligible. Candidates
+    come from the already owner-verified, bounded original, not other files.
+    Return at most three one-edit alternatives in source order.
+    """
+    term = query.strip()
+    if not 4 <= len(term) <= 32 or not term.isalpha():
+        return []
+    needle = term.casefold()
+    scorer = _one_edit
+    try:
+        if metadata.version('rapidfuzz') == '3.14.7':
+            from rapidfuzz.distance import DamerauLevenshtein
+            scorer = lambda a,b: DamerauLevenshtein.distance(a,b,score_cutoff=1)==1
+    except (ImportError, metadata.PackageNotFoundError):
+        pass
+    seen, results = set(), []
+    for match in re.finditer(r'[^\W\d_]+', text):
+        candidate=match.group()
+        if not 3 <= len(candidate) <= 33 or not candidate.isalpha():
+            continue
+        norm=candidate.casefold()
+        if norm in seen:
+            continue
+        if len(seen)>=5000:
+            break
+        seen.add(norm)
+        if abs(len(norm)-len(needle))<=1 and scorer(needle,norm):
+            results.append(candidate)
+            if len(results)==3:
+                break
+    return results
 
 
 def _search(question, text, truncated, label):

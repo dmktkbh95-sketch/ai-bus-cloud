@@ -87,6 +87,16 @@ class NativeDocumentSearchTests(unittest.TestCase):
         self.auth=False
         self.assertEqual(self.call(route,{'attachmentId':self.aid})[0],403)
 
+    def test_spelling_suggestion_is_not_a_search_match(self):
+        code,data=self.call('_handle_native_document_search',{'attachmentId':self.aid,'query':'scheduel'})
+        self.assertEqual(code,200);self.assertFalse(data['matched']);self.assertEqual(data['snippets'],[])
+        self.assertEqual(data['suggestions'],['schedule'])
+        code,data=self.call('_handle_native_document_search',{'attachmentId':self.aid,'query':'schedule'})
+        self.assertTrue(data['matched']);self.assertEqual(data['suggestions'],[])
+        code,data=self.call('_handle_native_document_search',{'attachmentId':'b'*32,'query':'scheduel'})
+        self.assertEqual(code,400)
+        self.assertNotIn('suggestions',data)
+
     def test_disabled_and_invalid_do_not_return_data(self):
         for payload in ({'attachmentId':self.aid,'query':' '},{'attachmentId':self.aid,'query':'x','model':'other'}):
             self.assertEqual(self.call('_handle_native_document_search',payload)[0],400)
