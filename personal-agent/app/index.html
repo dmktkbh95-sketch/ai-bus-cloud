@@ -215,6 +215,20 @@
           </div>
         </div>
 
+        <div class="group" aria-labelledby="localDeviceTitle">
+          <h3 id="localDeviceTitle">이 맥의 연결 및 권한 상태</h3>
+          <p class="hint">인증된 로컬 화면에서만 직접 조회해요. 자동 제어는 활성화하지 않습니다.</p>
+          <button class="btn" id="localDeviceRefresh" type="button">기기 상태 조회</button>
+          <p id="localDeviceStatus" class="hint" aria-live="polite">조회 전</p>
+          <ul class="list list--tight">
+            <li>기기 등록: <span id="localDevicePairing">미확인</span></li>
+            <li>상태 모니터: <span id="localDeviceMonitor">미확인</span></li>
+            <li>손쉬운 사용: <span id="localDeviceAccessibility">미확인</span></li>
+            <li>화면 기록: <span id="localDeviceScreen">미확인</span></li>
+          </ul>
+          <p class="hint" id="localDeviceAuthority">실행 권한 없음 · 상태 조회 전용</p>
+        </div>
+
         <div class="group">
           <h3>모델 소스</h3>
           <p class="hint">Ollama 로컬 모델 전용 · 외부 API 폴백 없음</p>
