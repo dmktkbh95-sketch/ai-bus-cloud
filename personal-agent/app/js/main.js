@@ -1,5 +1,5 @@
 import {load, save, clear, uid} from './store.js';
-import {health, chatComplete, jobs, memories, messages, createJob, addMemory, deleteMemory, resolveBase, setToken, approveMemory, persona, savePersona, canApproveJob, approveAndRun, searchConversationSources, readConversationSource, ownedHistoryList, ownedHistoryPage, documentSearchSources, searchDocument, previewDocument, prepareDocumentUpload, storeDocumentUpload} from './api.js';
+import {health, chatComplete, jobs, listGoals, saveGoal, finishGoalStep, memories, messages, createJob, addMemory, deleteMemory, resolveBase, setToken, approveMemory, persona, savePersona, canApproveJob, approveAndRun, searchConversationSources, readConversationSource, ownedHistoryList, ownedHistoryPage, documentSearchSources, searchDocument, previewDocument, prepareDocumentUpload, storeDocumentUpload} from './api.js';
 import {heroCopy} from './agent.js';
 import {localDeadlineToIso, selectNextAction} from './next-action.mjs';
 import {createConversationSearch} from './conversation-search.mjs';
@@ -12,6 +12,42 @@ const el=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text
 function toast(text){$('toast').textContent=text;$('toast').classList.add('is-on');setTimeout(()=>$('toast').classList.remove('is-on'),2500);}
 function show(name){document.querySelectorAll('[data-screen]').forEach(e=>e.classList.toggle('is-active',e.dataset.screen===name));document.querySelectorAll('[data-tab]').forEach(e=>e.classList.toggle('is-active',e.dataset.tab===name));$('main').scrollTop=0;}
 function list(id,items,render,empty){const root=$(id);root.replaceChildren();if(!items.length)root.append(el('li',empty,'empty'));else items.forEach(x=>root.append(render(x)));}
+let goalRows=[],goalBusy=false,goalGeneration=0,pendingGoal=null;
+function goalConnection(){return {epoch,base:settings.serverUrl};}
+function goalCurrent(stamp){return connected&&!connecting&&stamp.epoch===epoch&&stamp.base===settings.serverUrl;}
+function goalReset(){goalGeneration++;goalRows=[];pendingGoal=null;goalBusy=false;$('goalTitle').value='';$('goalSteps').value='';$('goalEvidence').value='';$('goalStatus').textContent='';goalRender('');}
+function goalRender(id){
+  const select=$('goalSelect'), placeholder=el('option','목표 선택');placeholder.value='';select.replaceChildren(placeholder);
+  for(const goal of goalRows){const option=el('option',goal.title);option.value=goal.id;select.append(option);}
+  select.value=goalRows.some(g=>g.id===id)?id:'';
+  const goal=goalRows.find(g=>g.id===select.value),root=$('goalMilestones');root.replaceChildren();
+  $('goalEvidence').value='';$('goalFinishForm').hidden=!goal||goal.nextStep===null;
+  $('goalNext').textContent=!goal?'':goal.nextStep===null?'모든 단계 완료 기록됨':'다음 단계: '+goal.steps[goal.nextStep].title;
+  if(goal)for(const step of goal.steps){const item=el('li',(step.evidence===null?'대기 · ':'기록 완료 · ')+step.title,'row');if(step.evidence!==null)item.append(el('p','완료 근거: '+step.evidence,'row-meta'));root.append(item);}
+}
+function goalUpsert(goal){goalRows=[goal,...goalRows.filter(g=>g.id!==goal.id)].slice(0,50);goalRender(goal.id);}
+async function goalAction(work){
+  if(!connected||connecting||goalBusy||busy||mutationCount)return;
+  goalBusy=true;const stamp=goalConnection(),generation=goalGeneration,current=()=>goalCurrent(stamp)&&generation===goalGeneration;
+  changeMutationCount(1);
+  try{await work(stamp.base,current);}catch(e){if(current())$('goalStatus').textContent=e.message;}finally{if(current())goalBusy=false;changeMutationCount(-1);}
+}
+$('goalLoad').onclick=()=>goalAction(async(base,current)=>{const rows=await listGoals(base);if(!current())return;const id=$('goalSelect').value;goalRows=rows;goalRender(id);$('goalStatus').textContent='목표 '+rows.length+'개';});
+$('goalSelect').onchange=()=>{if(!goalBusy)goalRender($('goalSelect').value);};
+$('goalCreateForm').onsubmit=e=>{e.preventDefault();return goalAction(async(base,current)=>{
+  const title=$('goalTitle').value.trim(),steps=$('goalSteps').value.split(/\r?\n/).map(t=>t.trim()).filter(Boolean);
+  if(!title||[...title].length>160||!steps.length||steps.length>12||steps.some(t=>[...t].length>200)||new Set(steps).size!==steps.length)throw Error('목표와 중복 없는 단계 1~12개를 확인하세요.');
+  const key=JSON.stringify([title,steps]);if(!pendingGoal||pendingGoal.key!==key)pendingGoal={key,payload:{requestId:crypto.randomUUID().replace(/-/g,''),title,steps}};
+  const goal=await saveGoal(base,pendingGoal.payload);if(!current())return;pendingGoal=null;
+  if($('goalTitle').value.trim()===title&&JSON.stringify($('goalSteps').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))===JSON.stringify(steps)){$('goalTitle').value='';$('goalSteps').value='';}
+  goalUpsert(goal);$('goalStatus').textContent='목표 등록 확인 · 자동 실행 아님';
+});};
+$('goalFinishForm').onsubmit=e=>{e.preventDefault();return goalAction(async(base,current)=>{
+  const selected=goalRows.find(g=>g.id===$('goalSelect').value),evidence=$('goalEvidence').value.trim();
+  if(!selected||selected.nextStep===null||!evidence||[...evidence].length>500)throw Error('현재 단계의 완료 근거를 입력하세요.');
+  const goal=await finishGoalStep(base,{goalId:selected.id,revision:selected.revision,step:selected.nextStep,evidence});
+  if(!current())return;goalUpsert(goal);$('goalStatus').textContent='사용자 완료 기록 저장 · 독립 검증 아님';
+});};
 const historyView=createConversationHistory({
   getConnection:()=>({connected:connected&&!connecting,epoch,base:settings.serverUrl}),
   list:ownedHistoryList,page:ownedHistoryPage,
@@ -178,7 +214,7 @@ function renderNextAction() {
 }
 function render(){renderNextAction();const copy=heroCopy(tasks,connected);$('heroTitle').textContent=copy.title;$('heroText').textContent=copy.text;$('statusText').textContent=connected?'서버 연결됨':'연결 안 됨';$('statusDot').dataset.state=connected?'online':'offline';const local=serverInfo&&serverInfo.providers&&serverInfo.providers.ollama;$('brainLine').textContent='두뇌: '+(local&&local.reachable?'Ollama · '+settings.localModel+' (설정)':'로컬 모델 연결 미확인');$('chatModeBadge').textContent=local&&local.reachable?'로컬 모델':'모델 미확인';$('homeModeHint').textContent=connected?'외부 AI 자동 호출 없음':'서버 미연결 · 가상 응답 없음';$('homeTaskCount').textContent=tasks.filter(t=>t.state==='queued'||t.state==='running'||t.state==='pending_approval').length+'개';$('taskSummary').textContent=tasks.length+'개';list('homeTaskList',tasks.slice(0,3),taskRow,'표시할 작업 없음');list('taskList',tasks.filter(t=>filter==='all'||t.state===filter),taskRow,'표시할 작업 없음');list('memoryList',notes,m=>{const row=el('li','','memory-item');row.append(el('span',m.body+(m.consent===1?'':' · 승인 대기')));const b=el('button','삭제','remove');b.type='button';b.onclick=async()=>{if(!connected||connecting||busy||mutationCount)return;if(!confirm("이 기억을 삭제할까요?"))return;changeMutationCount(1);try{await deleteMemory(settings.serverUrl,m.id);await refresh();}catch(e){toast(e.message);}finally{changeMutationCount(-1);}};row.append(b);if(m.consent===0){const approve=el('button','승인','btn');approve.type='button';approve.onclick=async()=>{if(!connected||connecting||busy||mutationCount||approve.disabled)return;if(!confirm('이 기억을 하루가 대화에서 참고하도록 승인할까요?'))return;approve.disabled=true;changeMutationCount(1);try{await approveMemory(settings.serverUrl,m);await refresh();toast('기억 승인 완료');}catch(e){toast(e.message);}finally{changeMutationCount(-1);approve.disabled=false;}};row.append(approve);}return row;},'표시할 기억 없음');$('messages').replaceChildren();chat.forEach(m=>{const row=el('div','','msg msg--'+m.role);row.append(el('p',m.content,'msg-text'),el('span',m.model||'','msg-meta'));$('messages').append(row);});if(busy)$('messages').append(el('div','로컬 모델 응답 대기 중…','msg msg--assistant msg--thinking'));$('chatSend').disabled=busy||!connected;$('dataSummary').textContent=connected?'서버 데이터 · 대화 '+chat.length+' · 작업 '+tasks.length+' · 기억 '+notes.length:'서버 데이터 미확인';}
 function renderPersona(){const active=connected&&personaState!==null;$('personaInput').disabled=!active;$('personaSave').disabled=!active;$('personaStatus').textContent=active?'서버 인격 · 버전 '+personaState.version:'인격 API 미연결 또는 미지원';if(!personaDirty||!active)$('personaInput').value=active?personaState.body:'';}
-function disconnected(){historyView.reset();docSearch.reset();$('docSearchUploadFile').value='';$('docUploadStatus').textContent='';$('docSearchInput').value='';sourceSearch.reset();$('sourceSearchInput').value='';connected=false;serverInfo=null;tasks=[];notes=[];chat=[];personaState=null;personaDirty=false;renderPersona();render();}
+function disconnected(){goalReset();historyView.reset();docSearch.reset();$('docSearchUploadFile').value='';$('docUploadStatus').textContent='';$('docSearchInput').value='';sourceSearch.reset();$('sourceSearchInput').value='';connected=false;serverInfo=null;tasks=[];notes=[];chat=[];personaState=null;personaDirty=false;renderPersona();render();}
 async function readPersona(stamp,base,seq=refreshing){try{const data=await persona(base);if(stamp!==epoch||seq!==refreshing)return;const p=data.persona||data;if(typeof p.body!=='string'||!Number.isInteger(p.version))throw Error('인격 응답 형식 오류');personaState=p;}catch(e){if(stamp!==epoch||seq!==refreshing)return;personaState=null;personaDirty=false;}renderPersona();}
 async function refresh(){const stamp=epoch, seq=++refreshing, base=settings.serverUrl,id=settings.conversationId;try{const [h,j,m,c]=await Promise.all([health(base),jobs(base),memories(base),messages(base,id)]);if(stamp!==epoch||seq!==refreshing)return false;if(h.policy?.externalAllowed!==false)throw Error("외부 API가 활성화된 서버입니다.");serverInfo=h;tasks=j.jobs;notes=m.memories;chat=c.messages;connected=true;render();await readPersona(stamp,base,seq);return stamp===epoch;}catch(e){if(stamp===epoch&&seq===refreshing){disconnected();$('testResult').textContent=e.message;}return false;}}
 async function connect(){if(busy||connecting||mutationCount)return;connecting=true;syncApprovalButtons();const btn=$('testServer');btn.disabled=true;try{const raw=$('serverUrl').value.trim(),url=resolveBase(raw);const model=$('localModel').value.trim(),candidateToken=$('serverToken').value.trim();if(!model)throw Error('로컬 모델명을 입력하세요.');$('testResult').textContent='연결 확인 중…';const h=await health(url,candidateToken);if(h.policy?.externalAllowed!==false)throw Error('외부 API가 허용된 서버에는 연결하지 않습니다.');epoch++;pendingJob=null;disconnected();if(settings.serverUrl!==url)settings.conversationId=uid();settings.serverUrl=url;settings.localModel=model;setToken(candidateToken);save(settings);if(await refresh())$('testResult').textContent='서버 연결 확인';}catch(e){$('testResult').textContent=e.message;}finally{connecting=false;syncApprovalButtons();btn.disabled=false;}}

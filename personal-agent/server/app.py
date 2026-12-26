@@ -1125,6 +1125,9 @@ class Handler(BaseHTTPRequestHandler):
             if attachment_id:
                 self._handle_attachment_get(attachment_id.group(1))
                 return
+            if path == '/api/goals':
+                self._handle_goal_list()
+                return
             if path == '/api/jobs':
                 self._handle_job_list(url)
                 return
@@ -1214,6 +1217,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == '/api/document-search/upload':
             self._handle_document_search_upload()
+            return
+        if path == '/api/goals':
+            self._handle_goal_create()
+            return
+        if path == '/api/goals/complete-step':
+            self._handle_goal_complete_step()
             return
         if path == '/api/jobs':
             self._handle_job_create()
@@ -1801,6 +1810,62 @@ class Handler(BaseHTTPRequestHandler):
             self._error(404, '조회할 수 없는 원문입니다.', code='source_not_found')
             return
         self._json(200, {'ok': True, 'source': source})
+
+    def _handle_goal_list(self):
+        if not auth_token():
+            self._error(403, '인증된 목표 보관함이 필요합니다.', code='goal_auth_required')
+            return
+        import goal_workspace
+        try:
+            with closing(connect()) as con:
+                goals=goal_workspace.list_goals(con,conversation_owner())
+        except (ValueError,sqlite3.Error,OSError):
+            self._error(400,'목표를 확인할 수 없습니다.',code='goal_unavailable')
+            return
+        self._json(200,{'ok':True,'goals':goals})
+
+    def _handle_goal_create(self):
+        if not auth_token():
+            self._error(403,'인증된 목표 보관함이 필요합니다.',code='goal_auth_required')
+            return
+        payload,problem=self._read_json(limit=24*1024)
+        if problem:
+            self._error(*problem)
+            return
+        import goal_workspace
+        try:
+            with closing(connect()) as con:
+                goal=goal_workspace.create_goal(con,conversation_owner(),payload)
+        except goal_workspace.Conflict:
+            self._error(409,'목표 식별자 또는 보관 한도를 확인하세요.',code='goal_conflict')
+            return
+        except (ValueError,sqlite3.Error,OSError):
+            self._error(400,'목표와 단계를 확인하세요.',code='invalid_goal')
+            return
+        self._json(201,{'ok':True,'goal':goal})
+
+    def _handle_goal_complete_step(self):
+        if not auth_token():
+            self._error(403,'인증된 목표 보관함이 필요합니다.',code='goal_auth_required')
+            return
+        payload,problem=self._read_json(limit=8*1024)
+        if problem:
+            self._error(*problem)
+            return
+        import goal_workspace
+        try:
+            with closing(connect()) as con:
+                goal=goal_workspace.complete_step(con,conversation_owner(),payload)
+        except goal_workspace.Missing:
+            self._error(404,'목표를 확인할 수 없습니다.',code='goal_not_found')
+            return
+        except goal_workspace.Conflict:
+            self._error(409,'단계가 변경되었습니다. 목록을 다시 확인하세요.',code='goal_conflict')
+            return
+        except (ValueError,sqlite3.Error,OSError):
+            self._error(400,'완료 근거를 확인하세요.',code='invalid_goal_completion')
+            return
+        self._json(200,{'ok':True,'goal':goal})
 
     def _handle_document_search_sources(self):
         if not auth_token() or env_text('HARU_DOCUMENT_SEARCH') != '1':

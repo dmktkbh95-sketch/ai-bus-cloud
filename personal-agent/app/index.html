@@ -157,6 +157,23 @@
           <h2>하는 일</h2>
           <span class="count" id="taskSummary">0개</span>
         </div>
+        <section class="card" aria-label="목표 관리">
+          <h3>내 목표</h3>
+          <p class="hint">목표와 단계를 저장하고 완료 근거를 직접 기록합니다. 하루가 자동 실행하거나 결과를 검증한 것은 아닙니다.</p>
+          <button class="btn" id="goalLoad" type="button">목표 목록 불러오기</button>
+          <form id="goalCreateForm">
+            <label for="goalTitle">목표</label><input id="goalTitle" class="input" maxlength="160" required placeholder="예: 다음 직장 준비" />
+            <label for="goalSteps">단계 (한 줄에 하나, 최대 12개)</label><textarea id="goalSteps" class="input" rows="4" required maxlength="2412" placeholder="자료 조사&#10;제안서 작성&#10;검수"></textarea>
+            <button class="btn" type="submit">목표 저장</button>
+          </form>
+          <p id="goalStatus" role="status"></p>
+          <label for="goalSelect">저장된 목표</label><select class="input" id="goalSelect"><option value="">목표 선택</option></select>
+          <p id="goalNext"></p><ol id="goalMilestones" class="list"></ol>
+          <form id="goalFinishForm" hidden>
+            <label for="goalEvidence">완료 근거 (직접 확인한 내용)</label><input id="goalEvidence" class="input" maxlength="500" required />
+            <button class="btn" type="submit">현재 단계 완료 기록</button>
+          </form>
+        </section>
         <div class="chips" id="taskFilters">
           <button class="chip is-active" type="button" data-filter="all">전체</button>
           <button class="chip" type="button" data-filter="running">실행 중</button>
