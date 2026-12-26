@@ -85,6 +85,17 @@ export async function searchDocument(base,attachmentId,query) {
   return data;
 }
 
+export async function previewDocument(base,attachmentId) {
+  if(typeof attachmentId!=='string'||! /^[a-f0-9]{32}$/.test(attachmentId))throw Error('문서를 선택하세요.');
+  const data=await request(base,'/api/document-search/preview','POST',{attachmentId});
+  const src=data.preview;
+  if(!src||src.attachmentId!==attachmentId||typeof src.filename!=='string'||!src.filename||
+     [...src.filename].length>200||typeof src.text!=='string'||src.text.length>8000||
+     [...src.text].length>4000||typeof src.truncated!=='boolean')
+    throw Error('원문 미리보기 응답 오류');
+  return src;
+}
+
 export async function prepareDocumentUpload(file) {
   const name=file?.name;
   if(typeof name!=='string'||!name||name.length>200||name!==name.trim()||/[/\\\x00-\x1f\x7f]/.test(name)||
