@@ -30,6 +30,25 @@ export async function request(base, path, method = 'GET', body, ms = 20000, auth
   } finally { clearTimeout(timer); }
 }
 export function health(base, candidateToken = token) { return request(base, '/api/health', 'GET', undefined, 8000, candidateToken); }
+export async function localDeviceStatus(base) {
+  const origin=location.origin, target=new URL(resolveBase(base));
+  if(!token||target.origin!==origin||!['127.0.0.1','[::1]','localhost'].includes(target.hostname))
+    throw Error('이 맥의 인증된 로컬 화면에서만 상태를 조회할 수 있어요.');
+  const data=await request(target.origin,'/api/local-device/status','GET',undefined,8000);
+  const fields=['ok','pairing','monitor','accessibility','screenRecording','focus','remoteActionsEnabled','executionAuthorized'];
+  const bound=data.pairing==='bound',fresh=data.monitor==='fresh';
+  if(Object.keys(data).length!==fields.length||!fields.every(k=>Object.hasOwn(data,k))||
+     !['bound','unavailable','not_configured'].includes(data.pairing)||
+     !['fresh','unavailable','stale','stopped'].includes(data.monitor)||
+     data.remoteActionsEnabled!==false||data.executionAuthorized!==false||
+     (!bound&&data.monitor!=='unavailable')||
+     (fresh?(!bound||typeof data.accessibility!=='boolean'||typeof data.screenRecording!=='boolean'||
+       data.focus!==(data.accessibility?'permission_ready':'permission_required')):
+       (data.accessibility!==null||data.screenRecording!==null||data.focus!=='unavailable')))
+    throw Error('기기 상태 응답 형식 오류');
+  return data;
+}
+
 export function chatComplete({serverUrl, message, conversationId, localModel}) {
   return request(serverUrl, '/api/chat', 'POST', {message, conversationId, provider: 'ollama', model: localModel || OLLAMA_DEFAULT_MODEL}, 200000);
 }

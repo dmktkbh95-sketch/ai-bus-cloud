@@ -11,12 +11,16 @@ const tabs=[el(),el()];tabs[0].dataset.screen='home';tabs[1].dataset.screen='cha
 tabs.forEach(t=>t.classList.toggle=(_,active)=>{if(active)shown=t.dataset.screen});
 globalThis.document={getElementById(id){if(!elements.has(id))elements.set(id,el());return elements.get(id);},querySelectorAll(sel){return sel==='[data-screen]'?tabs:[]},createElement:el};
 let code=200, hold=false, resolve;const posts=[];
-let uploadCount=0,csvPreview=false,goalFixture=null;globalThis.confirm=()=>false;
+let uploadCount=0,csvPreview=false,goalFixture=null,deviceCalls=0,deviceHold=false,deviceResolve,devicePayload={ok:true,pairing:'bound',monitor:'fresh',accessibility:true,screenRecording:false,focus:'permission_ready',remoteActionsEnabled:false,executionAuthorized:false};globalThis.confirm=()=>false;
 globalThis.fetch=async (url,opts)=>{
  const p=new URL(url).pathname;
  const out=(json,status=200)=>new Response(JSON.stringify(json),{status});
  switch(p){
  case '/api/health':return out({ok:true,policy:{externalAllowed:false}});
+ case '/api/local-device/status':
+  deviceCalls++; assert.equal(opts.method,'GET');assert.equal(opts.body,undefined);assert.equal(opts.cache,'no-store');assert.equal(opts.headers['X-Haru-Token'],'fixture-token');
+  if(deviceHold)await new Promise(r=>{deviceResolve=r});
+  return out(devicePayload);
  case '/api/goals':
   if(opts.method==='GET')return out({ok:true,goals:goalFixture?[goalFixture]:[]});
   {const body=JSON.parse(opts.body);goalFixture={id:body.requestId,title:body.title,steps:body.steps.map(title=>({title,evidence:null})),revision:0,createdAt:'t1',nextStep:0,state:'in_progress',executionAuthorized:false,independentlyVerified:false};return out({ok:true,goal:goalFixture},201);}
@@ -136,5 +140,38 @@ await check('Goal workspace saves explicit steps and records completion evidence
  assert.match(E('goalStatus').textContent,/등록/);assert.equal(E('goalNext').textContent,'다음 단계: 조사');
  E('goalEvidence').value='<img> 확인';await submit('goalFinishForm');assert.equal(goalFixture.steps[0].evidence,'<img> 확인');
  assert.equal(E('goalNext').textContent,'다음 단계: 검수');assert.equal(posts.length,n);
+});
+await check('Device status is explicit read-only and requires local token',async()=>{
+ assert.equal(deviceCalls,0);
+ await E('localDeviceRefresh').onclick();
+ assert.equal(deviceCalls,0);
+ E('serverToken').value='fixture-token';await E('testServer').onclick();
+ assert.equal(deviceCalls,0);
+ const n=posts.length;await E('localDeviceRefresh').onclick();
+ assert.equal(deviceCalls,1);assert.equal(posts.length,n);
+ assert.match(E('localDeviceStatus').textContent,/조회 당시/);
+ assert.match(E('localDevicePairing').textContent,/연결됨/);
+ assert.match(E('localDeviceAccessibility').textContent,/허용/);
+ assert.match(E('localDeviceScreen').textContent,/미허용/);
+ assert.match(E('localDeviceAuthority').textContent,/실행 권한 없음/);
+});
+await check('Device status rejects inconsistent authority and clears stale displayed permissions',async()=>{
+ devicePayload={...devicePayload,executionAuthorized:true};
+ await E('localDeviceRefresh').onclick();
+ assert.match(E('localDeviceStatus').textContent,/확인할 수 없/);
+ assert.equal(E('localDeviceAccessibility').textContent,'미확인');
+ devicePayload={ok:true,pairing:'bound',monitor:'stale',accessibility:null,screenRecording:null,focus:'unavailable',remoteActionsEnabled:false,executionAuthorized:false};
+ await E('localDeviceRefresh').onclick();
+ assert.match(E('localDeviceMonitor').textContent,/오래됨/);
+ assert.equal(E('localDeviceAccessibility').textContent,'미확인');
+});
+await check('Device status drops late response after connection change and refuses remote base',async()=>{
+ devicePayload={ok:true,pairing:'bound',monitor:'fresh',accessibility:true,screenRecording:false,focus:'permission_ready',remoteActionsEnabled:false,executionAuthorized:false};
+ deviceHold=true;const pending=E('localDeviceRefresh').onclick();
+ E('serverUrl').value='https://fixture.example';await E('testServer').onclick();
+ deviceResolve();await pending;deviceHold=false;
+ assert.equal(E('localDeviceAccessibility').textContent,'미확인');
+ const count=deviceCalls;await E('localDeviceRefresh').onclick();
+ assert.equal(deviceCalls,count);assert.match(E('localDeviceAuthority').textContent,/실행 권한 없음/);
 });
 console.log(JSON.stringify({results,posts})); if(results.some(x=>!x[1]))process.exitCode=1;
