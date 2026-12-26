@@ -22,7 +22,10 @@ FULL = (
     "test_haru_tick_backoff.py", "test_workflow_metrics.py",
     "test_ai_team_dispatch.py", "test_ai_team_refill.py",
     "test_ai_team_dispatch_efficiency.py",
+    "test_condition_challenge.py",
 )
+FIXED_MODULES = {"test_condition_challenge.py": ("personal-agent/research/multitask_v02", 7)}
+
 SUITES = {
     "full": FULL,
     "team": ("test_ai_team_dispatch.py", "test_ai_team_refill.py",
@@ -64,10 +67,11 @@ def counts(stderr):
 
 def run_one(name):
     started = time.monotonic()
+    test_directory, expected_count = FIXED_MODULES.get(name, ("personal-agent/tests", None))
     try:
         result = subprocess.run(
             [sys.executable, "-m", "unittest", "discover",
-             "-s", "personal-agent/tests", "-p", name, "-v"],
+             "-s", test_directory, "-p", name, "-v"],
             cwd=ROOT, timeout=90, text=True, capture_output=True, check=False,
         )
         code = result.returncode
@@ -76,6 +80,9 @@ def run_one(name):
         if code == 0 and (observed is None or observed[0] <= observed[1] + observed[2]):
             code = 65
             output += "\nHARU: no positive executed-test evidence.\n"
+        if code == 0 and expected_count is not None and observed != (expected_count, 0, 0):
+            code = 65
+            output += "\nHARU: fixed denominator collection mismatch.\n"
     except subprocess.TimeoutExpired:
         code, output = 124, "Test module timed out after 90 seconds."
         observed = None
