@@ -5,13 +5,13 @@ if(!globalThis.crypto)globalThis.crypto=webcrypto;
 globalThis.location={origin:'http://localhost'}; globalThis.localStorage={getItem:()=>null,setItem:()=>{}};
 globalThis.setInterval=()=>0;
 const elements=new Map();
-function el(){return {value:'',textContent:'',children:[],dataset:{},classList:{add(){},remove(){},toggle(){}},
+function el(){return {value:'',textContent:'',children:[],dataset:{},style:{},classList:{add(){},remove(){},toggle(){}},
  replaceChildren(...nodes){this.children=nodes;},append(...nodes){this.children.push(...nodes);},focus(){}};}
 const tabs=[el(),el()];tabs[0].dataset.screen='home';tabs[1].dataset.screen='chat';let shown='';
 tabs.forEach(t=>t.classList.toggle=(_,active)=>{if(active)shown=t.dataset.screen});
 globalThis.document={getElementById(id){if(!elements.has(id))elements.set(id,el());return elements.get(id);},querySelectorAll(sel){return sel==='[data-screen]'?tabs:[]},createElement:el};
 let code=200, hold=false, resolve;const posts=[];
-let uploadCount=0;globalThis.confirm=()=>false;
+let uploadCount=0,csvPreview=false;globalThis.confirm=()=>false;
 globalThis.fetch=async (url,opts)=>{
  const p=new URL(url).pathname;
  const out=(json,status=200)=>new Response(JSON.stringify(json),{status});
@@ -26,7 +26,7 @@ globalThis.fetch=async (url,opts)=>{
  case '/api/conversations/source':return out({ok:true,source:{conversationId:'fixture',messageId:1,
    role:'user',content:'<script>literal test</script>',createdAt:'t1',truncated:false}});
  case '/api/document-search/sources':return out({ok:true,sources:[{id:'a'.repeat(32),filename:'test.txt',size:10}]});
- case '/api/document-search/preview':return out({ok:true,preview:{attachmentId:'a'.repeat(32),filename:'test.txt',text:'<script>literal preview</script>',truncated:false}});
+ case '/api/document-search/preview':if(csvPreview)return out({ok:true,preview:{attachmentId:'a'.repeat(32),filename:'test.csv',text:'raw',truncated:false,table:{rows:[['<img>','=SUM(1,2)']],truncated:true}}});return out({ok:true,preview:{attachmentId:'a'.repeat(32),filename:'test.txt',text:'<script>literal preview</script>',truncated:false}});
  case '/api/document-search/upload':
    uploadCount++;return out({ok:true,source:{id:'a'.repeat(32),filename:'test.txt',size:10}},201);
  case '/api/document-search':return out({ok:true,matched:true,truncated:false,snippets:[{line:1,text:'<img>literal document'}]});
@@ -97,6 +97,14 @@ await check('Document preview is literal, explicit and clears without chat mutat
  assert.equal(E('docSearchPreviewText').textContent,'<script>literal preview</script>');
  E('docSearchPreviewClose').onclick();assert.equal(E('docSearchPreviewPanel').hidden,true);
  assert.equal(E('docSearchPreviewText').textContent,'');assert.equal(posts.length,n);
+});
+await check('CSV preview renders cells literally and clears when closed',async()=>{
+ const n=posts.length;csvPreview=true;await E('docSearchLoad').onclick();E('docSearchFile').value='a'.repeat(32);
+ await E('docSearchPreview').onclick();const box=E('docSearchPreviewTable');
+ assert.equal(box.hidden,false);assert.equal(box.children[0].children[0].children[0].children[0].textContent,'<img>');
+ assert.equal(box.children[0].children[0].children[0].children[1].textContent,'=SUM(1,2)');
+ assert.match(E('docSearchPreviewTableStatus').textContent,/일부/);E('docSearchPreviewClose').onclick();
+ assert.equal(box.hidden,true);assert.equal(box.children.length,0);assert.equal(posts.length,n);csvPreview=false;
 });
 await check('Stored document search runs explicitly and never adds chat turns',async()=>{
  const n=posts.length;await E('docSearchLoad').onclick();

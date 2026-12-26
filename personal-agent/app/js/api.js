@@ -121,6 +121,11 @@ export async function previewDocument(base,attachmentId) {
      [...src.filename].length>200||typeof src.text!=='string'||src.text.length>8000||
      [...src.text].length>4000||typeof src.truncated!=='boolean')
     throw Error('원문 미리보기 응답 오류');
+  const table=src.table;
+  if(table!==undefined&&table!==null&&(!/\.csv$/i.test(src.filename)||
+     typeof table.truncated!=='boolean'||!Array.isArray(table.rows)||!table.rows.length||table.rows.length>12||
+     !table.rows.every(row=>Array.isArray(row)&&row.length<=16&&row.every(cell=>typeof cell==='string'&&
+       cell.length<=320&&[...cell].length<=160))))throw Error('CSV 표 미리보기 응답 오류');
   return src;
 }
 

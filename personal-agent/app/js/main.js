@@ -63,6 +63,19 @@ const docSearch=createDocumentSearch({
     $('docSearchPreviewPanel').hidden=!source;
     $('docSearchPreviewName').textContent=source?.filename||'';
     $('docSearchPreviewText').textContent=source?.text||'';
+    const box=$('docSearchPreviewTable');box.replaceChildren();box.hidden=!source?.table;
+    $('docSearchPreviewTableStatus').textContent=source?.table?
+      (source.table.truncated?'CSV 표 일부 · 최대 12행, 16열, 셀 160자':'CSV 표 · 원문 값'):
+      (source&&/\.csv$/i.test(source.filename)?'표 미리보기 제한 · 아래 원문 확인':'');
+    if(source?.table){
+      const table=el('table'),body=el('tbody');table.style.borderCollapse='collapse';
+      for(const values of source.table.rows){
+        const row=el('tr');
+        for(const val of values){const cell=el('td',val);cell.style.cssText='padding:6px;border:1px solid currentColor;white-space:pre-wrap;min-width:5rem;overflow-wrap:anywhere';row.append(cell);}
+        body.append(row);
+      }
+      table.append(body);box.append(table);
+    }
   },
   showStatus:text=>{$('docSearchStatus').textContent=text;},
   showSources:items=>{

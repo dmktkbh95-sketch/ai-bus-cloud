@@ -87,6 +87,23 @@ class NativeDocumentSearchTests(unittest.TestCase):
         self.auth=False
         self.assertEqual(self.call(route,{'attachmentId':self.aid})[0],403)
 
+    def test_csv_preview_literal_and_bounded(self):
+        route='_handle_document_search_preview'
+        def put(text):
+            raw=text.encode();(self.root/self.aid/'original.csv').write_bytes(raw)
+            with closing(self.connect()) as con, con:
+                con.execute("UPDATE attachments SET filename='fixture.csv',ext='.csv',size=?,sha256=? WHERE id=?",(len(raw),hashlib.sha256(raw).hexdigest(),self.aid))
+        put('상품,설명\n"A,B","<img>\n=SUM(1,2)"\n')
+        code,data=self.call(route,{'attachmentId':self.aid});self.assertEqual(code,200)
+        self.assertEqual(data['preview'].get('table'),{'rows':[['상품','설명'],['A,B','<img>\n=SUM(1,2)']],'truncated':False})
+        put('x,'+'가'*161+'\n'+'z,y\n'*12)
+        table=self.call(route,{'attachmentId':self.aid})[1]['preview']['table']
+        self.assertEqual(len(table['rows']),12);self.assertEqual(len(table['rows'][0][1]),160);self.assertTrue(table['truncated'])
+        put('"malformed');self.assertIsNone(self.call(route,{'attachmentId':self.aid})[1]['preview'].get('table'))
+        put('a,b\n'+('x'*200000));self.assertIsNone(self.call(route,{'attachmentId':self.aid})[1]['preview'].get('table'))
+        put('a,b');(self.root/self.aid/'original.csv').write_bytes(b'bad')
+        self.assertEqual(self.call(route,{'attachmentId':self.aid})[0],400)
+
     def test_spelling_suggestion_is_not_a_search_match(self):
         code,data=self.call('_handle_native_document_search',{'attachmentId':self.aid,'query':'scheduel'})
         self.assertEqual(code,200);self.assertFalse(data['matched']);self.assertEqual(data['snippets'],[])
