@@ -5,7 +5,8 @@ if(!globalThis.crypto)globalThis.crypto=webcrypto;
 globalThis.location={origin:'http://localhost'}; globalThis.localStorage={getItem:()=>null,setItem:()=>{}};
 globalThis.setInterval=()=>0;
 const elements=new Map();
-function el(){return {value:'',dataset:{},classList:{add(){},remove(){},toggle(){}},replaceChildren(){},append(){}};}
+function el(){return {value:'',textContent:'',children:[],dataset:{},classList:{add(){},remove(){},toggle(){}},
+ replaceChildren(...nodes){this.children=nodes;},append(...nodes){this.children.push(...nodes);},focus(){}};}
 const tabs=[el(),el()];tabs[0].dataset.screen='home';tabs[1].dataset.screen='chat';let shown='';
 tabs.forEach(t=>t.classList.toggle=(_,active)=>{if(active)shown=t.dataset.screen});
 globalThis.document={getElementById(id){if(!elements.has(id))elements.set(id,el());return elements.get(id);},querySelectorAll(sel){return sel==='[data-screen]'?tabs:[]},createElement:el};
@@ -17,6 +18,10 @@ globalThis.fetch=async (url,opts)=>{
  case '/api/health':return out({ok:true,policy:{externalAllowed:false}});
  case '/api/jobs':return out({ok:true,jobs:[]});
  case '/api/memories':return out({ok:true,memories:[]});
+ case '/api/conversations/search':return out({ok:true,roleFilter:'user',count:1,results:[{
+   conversationId:'fixture',messageId:1,role:'user',conversationTitle:'fixture',snippet:'sample',createdAt:'t1'}]});
+ case '/api/conversations/source':return out({ok:true,source:{conversationId:'fixture',messageId:1,
+   role:'user',content:'<script>literal test</script>',createdAt:'t1',truncated:false}});
  case '/api/persona':return out({ok:true,body:'',version:1});
  case '/api/chat':
    posts.push(JSON.parse(opts.body).message);
@@ -58,5 +63,18 @@ await check('A failed request can be manually retried and clears only on HTTP 20
  assert.equal(E('chatInput').value,'같은 초안'); assert.equal(posts.length,n+1);
  code=200; await submit('chatForm'); await new Promise(r=>setTimeout(r,20));
  assert.deepEqual(posts.slice(n),['같은 초안','같은 초안']); assert.equal(E('chatInput').value,'');
+});
+await check('Source detail opens literally without adding a chat turn, and closes',async()=>{
+ E('sourceSearchInput').value='sample'; E('sourceSearchRole').value='user';
+ const n=posts.length; await submit('sourceSearchForm');
+ const button=E('sourceSearchResults').children[0].children[1];
+ assert.equal(button.textContent,'원문 보기');
+ await button.onclick();
+ assert.equal(E('sourceDetail').hidden,false);
+ assert.equal(E('sourceDetailText').textContent,'<script>literal test</script>');
+ assert.equal(posts.length,n);
+ E('sourceDetailClose').onclick();
+ assert.equal(E('sourceDetail').hidden,true);
+ assert.equal(E('sourceDetailText').textContent,'');
 });
 console.log(JSON.stringify({results,posts})); if(results.some(x=>!x[1]))process.exitCode=1;

@@ -14,7 +14,7 @@ class ConversationSearchOfflineTests(unittest.TestCase):
             cwd=ROOT, capture_output=True, text=True, timeout=45,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("# pass 3", result.stdout)
+        self.assertIn("# pass 5", result.stdout)
 
     def test_search_privacy_and_owner_scope(self):
         for name in ("test_conversation_search_logging.py", "test_conversation_source_search.py"):

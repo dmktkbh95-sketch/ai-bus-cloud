@@ -62,3 +62,48 @@ test('a stale response after a connection or query changes cannot appear', async
   assert.deepEqual(visible.at(-1),[]);
   assert.ok(!JSON.stringify(visible).includes('private stale'));
 });
+
+test('exact source detail uses only the requested identity and rejects mismatched response',async()=>{
+  const original=globalThis.fetch; let calls=0;
+  const source={conversationId:'a',messageId:1,role:'user'};
+  try{
+    globalThis.fetch=async(url,options)=>{
+      calls++;
+      const u=new URL(url);
+      assert.equal(u.pathname,'/api/conversations/source');
+      assert.equal(u.searchParams.get('conversationId'),'a');
+      assert.equal(u.searchParams.get('messageId'),'1');
+      assert.equal(u.searchParams.get('role'),'user');
+      assert.equal(options.method,'GET');
+      assert.equal(options.cache,'no-store');
+      return new Response(JSON.stringify({ok:true,source:{...source,
+        role:calls===1?'user':'assistant',content:'<script>literal</script>',createdAt:'t1',truncated:false}}));
+    };
+    const result=await api.readConversationSource(base,source);
+    assert.equal(result.content,'<script>literal</script>');
+    await assert.rejects(()=>api.readConversationSource(base,source));
+    await assert.rejects(()=>api.readConversationSource(base,{...source,messageId:0}));
+    assert.equal(calls,2);
+  }finally{globalThis.fetch=original;}
+});
+
+test('source detail cannot reappear after switching result or query',async()=>{
+  const {createConversationSearch}=await import('../app/js/conversation-search.mjs');
+  const first={conversationId:'a',messageId:1,role:'user'}, second={...first,messageId:2};
+  const pending=[],shown=[];
+  let connection={connected:true,epoch:1,base};
+  const c=createConversationSearch({getConnection:()=>connection,
+    search:async()=>({results:[first,second]}),
+    readSource:(_base,item)=>new Promise(resolve=>pending.push({item,resolve})),
+    showStatus:()=>{},showResults:()=>{},showDetail:detail=>shown.push(detail)});
+  await c.run('x','user');
+  const old=c.open(first), fresh=c.open(second);
+  pending[1].resolve({...second,content:'fresh'});await fresh;
+  pending[0].resolve({...first,content:'stale'});await old;
+  assert.equal(shown.at(-1).content,'fresh');
+  const late=c.open(first);c.reset();pending[2].resolve({...first,content:'reset stale'});await late;
+  assert.equal(shown.at(-1),null);
+  await c.open(first);
+  assert.equal(pending.length,3);
+  assert.ok(!JSON.stringify(shown).includes('stale'));
+});

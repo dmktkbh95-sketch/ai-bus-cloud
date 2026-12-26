@@ -93,6 +93,13 @@
             </div>
           </form>
           <p class="hint" id="sourceSearchStatus" role="status"></p>
+          <section class="source-detail" id="sourceDetail" hidden aria-label="선택한 대화 원문">
+            <div class="quick">
+              <span class="row-meta" id="sourceDetailMeta" role="status"></span>
+              <button class="btn" id="sourceDetailClose" type="button">닫기</button>
+            </div>
+            <p class="source-detail-text" id="sourceDetailText"></p>
+          </section>
           <ul class="list" id="sourceSearchResults"></ul>
         </details>
         <div class="messages" id="messages" aria-live="polite"></div>
