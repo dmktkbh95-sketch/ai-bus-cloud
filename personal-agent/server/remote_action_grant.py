@@ -74,11 +74,14 @@ class RemoteActionGrants:
         try:
             with closing(self.devices._db()) as db,db:
                 db.execute("BEGIN IMMEDIATE")
-                if not self._is_bound(db,authenticated_owner,local_device):return False
-                now=self._time()
-                return db.execute("""UPDATE remote_focus_grants_v1 SET used_at=?
-                 WHERE owner=? AND device_id=? AND request_id=? AND digest=?
-                 AND used_at IS NULL AND issued_at<=? AND expires_at>?""",
-                 (now,authenticated_owner,local_device,request,digest,now,now)).rowcount==1
+                return self._consume_in_transaction(db,authenticated_owner,local_device,request,digest,self._time())
         except Exception:
             return False
+    @classmethod
+    def _consume_in_transaction(cls,db,owner,device,request,digest,now):
+        """Internal helper: caller holds BEGIN IMMEDIATE on the same private DB."""
+        if not cls._is_bound(db,owner,device):return False
+        return db.execute("""UPDATE remote_focus_grants_v1 SET used_at=?
+         WHERE owner=? AND device_id=? AND request_id=? AND digest=?
+         AND used_at IS NULL AND issued_at<=? AND expires_at>?""",
+         (now,owner,device,request,digest,now,now)).rowcount==1
