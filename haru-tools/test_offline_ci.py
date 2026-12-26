@@ -31,6 +31,18 @@ class OfflineCITests(unittest.TestCase):
         self.assertEqual(result.code, 0, result.output)
         self.assertGreater(result.ran - result.skipped - result.expected_failures, 0)
 
+    def test_full_gate_collects_exact_condition_denominator(self):
+        name='test_condition_challenge.py'
+        self.assertEqual(offline_ci.SUITES['full'].count(name),1)
+        result=offline_ci.run_one(name)
+        self.assertEqual(result.code,0,result.output)
+        self.assertEqual((result.ran,result.skipped,result.expected_failures),(7,0,0))
+
+    def test_condition_gate_rejects_missing_or_skipped_tests(self):
+        for summary in ('Ran 6 tests in 0.01s\n\nOK\n','Ran 7 tests in 0.01s\n\nOK (skipped=1)\n','Ran 8 tests in 0.01s\n\nOK\n'):
+            with patch.object(offline_ci.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'',summary)):
+                self.assertEqual(offline_ci.run_one('test_condition_challenge.py').code,65)
+
     def test_every_module_runs_and_failure_is_not_hidden(self):
         def fake(argv, **kwargs):
             self.assertEqual(argv[:2], [sys.executable, "-m"])
