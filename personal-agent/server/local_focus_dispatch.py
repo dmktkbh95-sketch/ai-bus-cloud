@@ -59,17 +59,32 @@ class LocalFocusDispatch:
         except Exception:return None
     def claim(self,authenticated_owner,local_device,*,accessibility,stopped):
         """One local consumer; no effect is implied by a claim."""
+        return self._claim(authenticated_owner,local_device,accessibility=accessibility,stopped=stopped,exact=None)
+    def claim_exact(self,authenticated_owner,local_device,dispatch_id,*,accessibility,stopped):
+        """Only the exact approved dispatch, never fallback to another queued action."""
+        if not _match(DISPATCH_ID,dispatch_id):return None
+        return self._claim(authenticated_owner,local_device,accessibility=accessibility,stopped=stopped,exact=dispatch_id)
+    def _claim(self,authenticated_owner,local_device,*,accessibility,stopped,exact):
         if not (_match(OWNER,authenticated_owner) and _match(DEVICE,local_device)) or accessibility is not True or stopped is not False:return None
         try:
             with closing(self.devices._db()) as db,db:
                 db.execute("BEGIN IMMEDIATE")
                 if not self.grants._is_bound(db,authenticated_owner,local_device):return None
                 now=self.grants._time()
-                db.execute("UPDATE local_focus_dispatch_v1 SET state='expired' WHERE owner=? AND device_id=? AND expires_at<=? AND state IN ('queued','claimed')",
-                           (authenticated_owner,local_device,now))
-                row=db.execute("""SELECT dispatch_id,bundle_id FROM local_focus_dispatch_v1
-                 WHERE owner=? AND device_id=? AND state='queued' AND created_at<=? AND expires_at>?
-                 ORDER BY created_at,dispatch_id LIMIT 1""",(authenticated_owner,local_device,now,now)).fetchone()
+                if exact is None:
+                    db.execute("UPDATE local_focus_dispatch_v1 SET state='expired' WHERE owner=? AND device_id=? AND expires_at<=? AND state IN ('queued','claimed')",
+                               (authenticated_owner,local_device,now))
+                else:
+                    db.execute("UPDATE local_focus_dispatch_v1 SET state='expired' WHERE owner=? AND device_id=? AND dispatch_id=? AND expires_at<=? AND state IN ('queued','claimed')",
+                               (authenticated_owner,local_device,exact,now))
+                if exact is None:
+                    row=db.execute("""SELECT dispatch_id,bundle_id FROM local_focus_dispatch_v1
+                     WHERE owner=? AND device_id=? AND state='queued' AND created_at<=? AND expires_at>?
+                     ORDER BY created_at,dispatch_id LIMIT 1""",(authenticated_owner,local_device,now,now)).fetchone()
+                else:
+                    row=db.execute("""SELECT dispatch_id,bundle_id FROM local_focus_dispatch_v1
+                     WHERE owner=? AND device_id=? AND dispatch_id=? AND state='queued' AND created_at<=? AND expires_at>?""",
+                                   (authenticated_owner,local_device,exact,now,now)).fetchone()
                 if not row or row[1] not in LOCAL_BUNDLES:return None
                 count=db.execute("UPDATE local_focus_dispatch_v1 SET state='claimed' WHERE dispatch_id=? AND state='queued'",(row[0],)).rowcount
                 return {"dispatch_id":row[0],"bundle_id":row[1]} if count==1 else None
