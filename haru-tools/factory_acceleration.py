@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 import offline_ci
 
@@ -71,6 +72,29 @@ def linux_limits(cpus, available, proc=Path("/proc/self")):
         return min(cpus, 1), available, False
 
 
+def darwin_available():
+    """Conservative advisory free-memory estimate from built-in macOS tools.
+
+    Query mode only; never allocate memory or invoke pressure simulation.
+    An unparseable, timed-out or unhealthy observation fails closed.
+    """
+    try:
+        mem = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.memsize"], capture_output=True,
+                             text=True, check=True, timeout=3).stdout.strip()
+        report = subprocess.run(["/usr/bin/memory_pressure", "-Q"], capture_output=True,
+                                text=True, check=True, timeout=3).stdout
+        matches = re.findall(r"^System-wide memory free percentage:\s*(\d{1,3})%\s*$",
+                             report, flags=re.MULTILINE)
+        if not re.fullmatch(r"[0-9]{1,20}", mem) or len(matches) != 1:
+            return None
+        total, percent = int(mem), int(matches[0])
+        if total < GIB or percent > 100:
+            return None
+        return total * percent // 100
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def capacity(requested, cpus=None, available=None):
     if type(requested) is not int or not 1 <= requested <= MAX_WORKERS:
         raise ValueError("workers must be 1..20")
@@ -78,11 +102,14 @@ def capacity(requested, cpus=None, available=None):
     if cpus is None:
         cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
     if available is None:
-        try:
-            fields = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
-            available = int(fields["MemAvailable"].split()[0]) * 1024
-        except (OSError, KeyError, ValueError):
-            available = None
+        if sys.platform == "darwin":
+            available = darwin_available()
+        else:
+            try:
+                fields = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+                available = int(fields["MemAvailable"].split()[0]) * 1024
+            except (OSError, KeyError, ValueError):
+                available = None
     if type(cpus) is not int or cpus < 1:
         raise ValueError("invalid cpu measurement")
     if available is not None and (type(available) is not int or available < 0):
@@ -92,7 +119,9 @@ def capacity(requested, cpus=None, available=None):
     if available is None:
         return min(requested, 1)
     memory_slots = max(0, (available - GIB) // (3 * GIB // 2))
-    return min(requested, max(1, cpus - 1), memory_slots)
+    # Laptop lane is intentionally limited to four local test workers.
+    host_limit = 4 if sys.platform == "darwin" else MAX_WORKERS
+    return min(requested, max(1, cpus - 1), memory_slots, host_limit)
 
 def git(repo, *args):
     env = {"PATH": os.environ.get("PATH", ""), "LANG": "C", "LC_ALL": "C",
