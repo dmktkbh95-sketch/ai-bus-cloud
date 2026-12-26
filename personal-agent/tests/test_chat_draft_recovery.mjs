@@ -11,12 +11,17 @@ const tabs=[el(),el()];tabs[0].dataset.screen='home';tabs[1].dataset.screen='cha
 tabs.forEach(t=>t.classList.toggle=(_,active)=>{if(active)shown=t.dataset.screen});
 globalThis.document={getElementById(id){if(!elements.has(id))elements.set(id,el());return elements.get(id);},querySelectorAll(sel){return sel==='[data-screen]'?tabs:[]},createElement:el};
 let code=200, hold=false, resolve;const posts=[];
-let uploadCount=0,csvPreview=false;globalThis.confirm=()=>false;
+let uploadCount=0,csvPreview=false,goalFixture=null;globalThis.confirm=()=>false;
 globalThis.fetch=async (url,opts)=>{
  const p=new URL(url).pathname;
  const out=(json,status=200)=>new Response(JSON.stringify(json),{status});
  switch(p){
  case '/api/health':return out({ok:true,policy:{externalAllowed:false}});
+ case '/api/goals':
+  if(opts.method==='GET')return out({ok:true,goals:goalFixture?[goalFixture]:[]});
+  {const body=JSON.parse(opts.body);goalFixture={id:body.requestId,title:body.title,steps:body.steps.map(title=>({title,evidence:null})),revision:0,createdAt:'t1',nextStep:0,state:'in_progress',executionAuthorized:false,independentlyVerified:false};return out({ok:true,goal:goalFixture},201);}
+ case '/api/goals/complete-step':
+  {const body=JSON.parse(opts.body);assert.equal(body.revision,goalFixture.revision);assert.equal(body.step,goalFixture.nextStep);goalFixture.steps[body.step].evidence=body.evidence;goalFixture.revision++;goalFixture.nextStep=1;return out({ok:true,goal:goalFixture});}
  case '/api/jobs':return out({ok:true,jobs:[]});
  case '/api/memories':return out({ok:true,memories:[]});
  case '/api/conversations/history':
@@ -124,5 +129,12 @@ await check('Document upload requires explicit confirmation and no extra chat tu
  assert.equal(E('docUploadStatus').textContent,'저장 확인: test.txt');
  assert.equal(posts.length,n);
  assert.equal(E('docSearchFile').value,'a'.repeat(32));
+});
+await check('Goal workspace saves explicit steps and records completion evidence without chat or jobs',async()=>{
+ const n=posts.length;await E('goalLoad').onclick();E('goalTitle').value='가상 목표';E('goalSteps').value='조사\n검수';
+ await submit('goalCreateForm');assert.equal(goalFixture.title,'가상 목표');assert.equal(E('goalTitle').value,'');
+ assert.match(E('goalStatus').textContent,/등록/);assert.equal(E('goalNext').textContent,'다음 단계: 조사');
+ E('goalEvidence').value='<img> 확인';await submit('goalFinishForm');assert.equal(goalFixture.steps[0].evidence,'<img> 확인');
+ assert.equal(E('goalNext').textContent,'다음 단계: 검수');assert.equal(posts.length,n);
 });
 console.log(JSON.stringify({results,posts})); if(results.some(x=>!x[1]))process.exitCode=1;

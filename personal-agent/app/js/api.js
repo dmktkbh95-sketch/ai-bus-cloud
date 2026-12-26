@@ -34,6 +34,18 @@ export function chatComplete({serverUrl, message, conversationId, localModel}) {
   return request(serverUrl, '/api/chat', 'POST', {message, conversationId, provider: 'ollama', model: localModel || OLLAMA_DEFAULT_MODEL}, 200000);
 }
 export function jobs(base) { return request(base, '/api/jobs'); }
+function validateGoal(g){
+  const bounded=(x,n)=>typeof x==='string'&&x.length>0&&[...x].length<=n;
+  if(!g||typeof g.id!=='string'||!/^[a-f0-9]{32}$/.test(g.id)||!bounded(g.title,160)||!bounded(g.createdAt,80)||
+     !Array.isArray(g.steps)||!g.steps.length||g.steps.length>12||!g.steps.every(s=>s&&bounded(s.title,200)&&(s.evidence===null||bounded(s.evidence,500)))||
+     !Number.isSafeInteger(g.revision)||g.revision<0||g.revision>g.steps.length||g.executionAuthorized!==false||g.independentlyVerified!==false||
+     g.steps.some((s,i)=>(s.evidence!==null)!==(i<g.revision))||g.nextStep!==(g.revision===g.steps.length?null:g.revision)||
+     g.state!==(g.nextStep===null?'completed':'in_progress'))throw Error('목표 응답 오류');
+  return g;
+}
+export async function listGoals(base){const data=await request(base,'/api/goals');if(!Array.isArray(data.goals)||data.goals.length>50)throw Error('목표 목록 오류');const rows=data.goals.map(validateGoal);if(new Set(rows.map(g=>g.id)).size!==rows.length)throw Error('목표 목록 오류');return rows;}
+export async function saveGoal(base,payload){const data=await request(base,'/api/goals','POST',payload);const goal=validateGoal(data.goal);if(goal.id!==payload.requestId||goal.title!==payload.title||JSON.stringify(goal.steps.map(s=>s.title))!==JSON.stringify(payload.steps))throw Error('목표 저장 확인 오류');return goal;}
+export async function finishGoalStep(base,payload){const data=await request(base,'/api/goals/complete-step','POST',payload);const goal=validateGoal(data.goal);if(goal.id!==payload.goalId||goal.revision!==payload.revision+1||goal.steps[payload.step]?.evidence!==payload.evidence)throw Error('단계 저장 확인 오류');return goal;}
 export function memories(base) { return request(base, '/api/memories'); }
 export function messages(base, id) { return request(base, '/api/conversations/' + encodeURIComponent(id) + '/messages'); }
 export async function searchConversationSources(base, query, role) {
