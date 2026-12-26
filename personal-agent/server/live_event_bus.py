@@ -18,7 +18,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs,urlsplit
 
+# Legacy governed handoff peers remain exactly these three. Additional
+# advisory peers are never enrolled merely because their name is recognized.
 ACTORS=frozenset(('dot','muse','gemini'))
+OPTIONAL_ACTORS=frozenset(('bird','perplexity','ollama','nvidia','claude','copilot','pickle'))
+SUPPORTED_ACTORS=ACTORS|OPTIONAL_ACTORS
 ID=re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,95}\Z')
 TOKEN=re.compile(r'[A-Za-z0-9_-]{32,128}\Z')
 DIGEST=re.compile(r'[0-9a-f]{64}\Z')
@@ -58,8 +62,8 @@ def _private_path(path):
 
 class LiveEventBus:
     def __init__(self,path,tokens):
-        if (type(tokens) is not dict or set(tokens)!=ACTORS or any(type(v) is not str or not TOKEN.fullmatch(v) for v in tokens.values())
-                or len(set(tokens.values()))!=len(ACTORS)):
+        if (type(tokens) is not dict or not ACTORS<=set(tokens)<=SUPPORTED_ACTORS or any(type(v) is not str or not TOKEN.fullmatch(v) for v in tokens.values())
+                or len(set(tokens.values()))!=len(tokens)):
             raise ValueError('distinct_peer_tokens_required')
         self.tokens=dict(tokens);self.path=_private_path(path);self.changed=threading.Condition()
         try:
@@ -87,9 +91,9 @@ class LiveEventBus:
         return {'seq':seq,'id':ident,'from':sender,'to':recipient,'kind':kind,'task':task,'replyTo':reply,'digest':digest}
 
     def publish(self,actor,payload):
-        if actor not in ACTORS or type(payload) is not dict or set(payload)!=FIELDS:raise ValueError('invalid_event')
+        if type(actor) is not str or actor not in self.tokens or type(payload) is not dict or set(payload)!=FIELDS:raise ValueError('invalid_event')
         ident=_id(payload['id']);task=_id(payload['task']);recipient=payload['to'];kind=payload['kind'];reply=payload['replyTo'];digest=payload['digest']
-        if type(recipient) is not str or recipient not in ACTORS or recipient==actor or type(kind) is not str or kind not in KINDS:raise ValueError('invalid_event_target')
+        if type(recipient) is not str or recipient not in self.tokens or recipient==actor or type(kind) is not str or kind not in KINDS:raise ValueError('invalid_event_target')
         if kind=='ping':
             if reply is not None or digest is not None:raise ValueError('invalid_ping')
         else:
@@ -130,7 +134,7 @@ class LiveEventBus:
             return self._view(ping),[self._view(row) for row in acks]
 
     def read(self,actor,after,wait):
-        if actor not in ACTORS or type(after) is not int or not 0<=after<2**63 or type(wait) is not int or not 0<=wait<=WAIT:raise ValueError('invalid_cursor')
+        if type(actor) is not str or actor not in self.tokens or type(after) is not int or not 0<=after<2**63 or type(wait) is not int or not 0<=wait<=WAIT:raise ValueError('invalid_cursor')
         deadline=time.monotonic()+wait
         with self.changed:
             while True:
