@@ -11,6 +11,8 @@ ACTORS={'Muse','Gemini'}
 IDENT=re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,95}\Z')
 PLAINTEXT=re.compile(r'ACK (Muse|Gemini) read confirmed(?: [0-9: -]{1,40} KST)?\Z')
 FIELDS={'v','event','reply_to','from','to','body'}
+SOURCE_FIELDS={'v','event','reply_to','from','to','status','source_url'}
+DOC_SOURCE=re.compile(r'https://docs\.google\.com/document/d/[A-Za-z0-9_-]{1,128}/edit\Z')
 MAX_INPUT=512*1024
 MAX_DOC=192*1024
 
@@ -23,7 +25,9 @@ def _unique(pairs):
     return out
 
 
-def observe(expected,document):
+def observe(expected,document,*,expected_source=None):
+    if expected_source is not None and (type(expected_source) is not str or not DOC_SOURCE.fullmatch(expected_source)):
+        raise ValueError('invalid_expected_source')
     if (type(expected) is not dict or not 1<=len(expected)<=32 or any(type(k) is not str or not IDENT.fullmatch(k) or type(v) is not str or v not in ACTORS for k,v in expected.items())
             or type(document) is not str or len(document)>MAX_DOC or len(document.encode('utf-8'))>MAX_DOC):
         raise ValueError('invalid_observation')
@@ -40,8 +44,11 @@ def observe(expected,document):
         reply=obj.get('reply_to')
         if type(reply) is not str or reply not in expected:continue
         fields=set(obj)
-        valid=(fields in (FIELDS,FIELDS|{'timestamp'}) and type(obj.get('v')) is int and obj['v']==1 and
-               obj.get('from')==expected[reply] and obj.get('to')=='Dot' and obj.get('body')=='read confirmed' and
+        standard=fields in (FIELDS,FIELDS|{'timestamp'}) and obj.get('body')=='read confirmed'
+        source_bound=(expected_source is not None and fields in (SOURCE_FIELDS,SOURCE_FIELDS|{'timestamp'}) and
+                      obj.get('status')=='read confirmed' and obj.get('source_url')==expected_source)
+        valid=((standard or source_bound) and type(obj.get('v')) is int and obj['v']==1 and
+               obj.get('from')==expected[reply] and obj.get('to')=='Dot' and
                ('timestamp' not in obj or type(obj['timestamp']) is str and 0<len(obj['timestamp'])<=80))
         if valid:bound.add(reply)
         else:conflicts.add(reply)
@@ -56,8 +63,8 @@ def main():
         raw=sys.stdin.buffer.read(MAX_INPUT+1)
         if not 0<len(raw)<=MAX_INPUT:raise ValueError('invalid_input_size')
         payload=json.loads(raw.decode('utf-8'),object_pairs_hook=_unique)
-        if type(payload) is not dict or set(payload)!={'expected','document'}:raise ValueError('invalid_input')
-        result=observe(payload['expected'],payload['document'])
+        if type(payload) is not dict or set(payload) not in ({'expected','document'},{'expected','document','expected_source'}):raise ValueError('invalid_input')
+        result=observe(payload['expected'],payload['document'],expected_source=payload.get('expected_source'))
     except (ValueError,TypeError,UnicodeError,RecursionError,OSError):
         print('invalid_drive_ack_observation',file=sys.stderr);return 2
     print(json.dumps(result,sort_keys=True));return 0

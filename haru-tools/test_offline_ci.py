@@ -43,6 +43,13 @@ class OfflineCITests(unittest.TestCase):
             with patch.object(offline_ci.subprocess,'run',return_value=subprocess.CompletedProcess([],0,'',summary)):
                 self.assertEqual(offline_ci.run_one('test_condition_challenge.py').code,65)
 
+    def test_full_gate_collects_read_only_connector_regressions(self):
+        for name,count in (('test_drive_ack_observer.py',4),('test_gmail_history_cursor.py',6)):
+            self.assertEqual(offline_ci.SUITES['full'].count(name),1)
+            result=offline_ci.run_one(name)
+            self.assertEqual(result.code,0,result.output)
+            self.assertEqual(result.ran,count)
+
     def test_every_module_runs_and_failure_is_not_hidden(self):
         def fake(argv, **kwargs):
             self.assertEqual(argv[:2], [sys.executable, "-m"])
