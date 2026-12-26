@@ -79,6 +79,17 @@
         </div>
         <a class="btn" href="./site-handoff.html">사이트 로그인 이어하기 · 모의</a>
         <details class="card source-search">
+          <summary>저장된 대화 둘러보기</summary>
+          <p class="hint">최근 인증된 대화 원문만 표시합니다. 현재 채팅은 바뀌지 않습니다.</p>
+          <button class="btn" id="historyLoad" type="button">대화 목록 불러오기</button>
+          <label for="historyRoom">대화 선택</label>
+          <select class="input" id="historyRoom"><option value="">대화 선택</option></select>
+          <button class="btn" id="historyOpen" type="button">저장된 대화 보기</button>
+          <p class="hint" id="historyStatus" role="status"></p>
+          <ul class="list" id="historyMessages"></ul>
+          <button class="btn" id="historyOlder" type="button" hidden>이전 발언 보기</button>
+        </details>
+        <details class="card source-search">
           <summary>지난 대화에서 찾기</summary>
           <form id="sourceSearchForm">
             <label for="sourceSearchRole">발언자</label>

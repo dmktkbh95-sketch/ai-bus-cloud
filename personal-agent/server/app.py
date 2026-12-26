@@ -1109,6 +1109,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == CONVERSATION_SEARCH_PATH:
                 self._handle_conversation_search(url)
                 return
+            if path == '/api/conversations/history':
+                self._handle_owned_history_list()
+                return
             if path == '/api/conversations/source':
                 self._handle_conversation_source(url)
                 return
@@ -1199,6 +1202,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == ATTACHMENTS_PATH:
             self._handle_attachment_upload()
+            return
+        if path == '/api/conversations/history':
+            self._handle_owned_history_page()
             return
         if path == '/api/document-search':
             self._handle_native_document_search()
@@ -1712,6 +1718,40 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(200, {'ok': True, 'deleted': removed['id'],
                          'messagesDeleted': removed['messagesDeleted']})
+
+    def _handle_owned_history_list(self):
+        if not auth_token():
+            self._error(403, '인증된 대화 목록만 지원합니다.', code='history_auth_required')
+            return
+        import owned_conversation_history
+        try:
+            with closing(connect()) as con:
+                items = owned_conversation_history.list_history(con, conversation_owner())
+        except (ValueError, sqlite3.Error):
+            self._error(400, '대화 목록을 조회할 수 없습니다.', code='history_unavailable')
+            return
+        self._json(200, {'ok': True, 'conversations': items})
+
+    def _handle_owned_history_page(self):
+        if not auth_token():
+            self._error(403, '인증된 대화 원문만 지원합니다.', code='history_auth_required')
+            return
+        payload, problem = self._read_json(limit=4096)
+        if problem:
+            self._error(*problem)
+            return
+        import owned_conversation_history
+        try:
+            with closing(connect()) as con, con:
+                con.execute('BEGIN')
+                page = owned_conversation_history.read_page(con, conversation_owner(), payload)
+        except (ValueError, sqlite3.Error):
+            self._error(400, '대화 원문을 조회할 수 없습니다.', code='history_unavailable')
+            return
+        if page is None:
+            self._error(404, '대화 원문을 조회할 수 없습니다.', code='history_unavailable')
+            return
+        self._json(200, {'ok': True, 'history': page})
 
     def _handle_conversation_search(self, url):
         """본문 LIKE 검색 — 대화 이름이 아니라 메시지 내용을 찾는다. 최대 50건."""

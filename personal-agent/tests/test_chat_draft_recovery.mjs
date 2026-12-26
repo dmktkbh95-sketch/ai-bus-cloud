@@ -19,6 +19,8 @@ globalThis.fetch=async (url,opts)=>{
  case '/api/health':return out({ok:true,policy:{externalAllowed:false}});
  case '/api/jobs':return out({ok:true,jobs:[]});
  case '/api/memories':return out({ok:true,memories:[]});
+ case '/api/conversations/history':
+  return opts.method==='GET'?out({ok:true,conversations:[{id:'fixture',title:'saved',updatedAt:'t1'}]}):out({ok:true,history:{conversationId:'fixture',messages:[{messageId:1,role:'user',content:'<img>saved history',createdAt:'t1',truncated:false}],nextBefore:null}});
  case '/api/conversations/search':return out({ok:true,roleFilter:'user',count:1,results:[{
    conversationId:'fixture',messageId:1,role:'user',conversationTitle:'fixture',snippet:'sample',createdAt:'t1'}]});
  case '/api/conversations/source':return out({ok:true,source:{conversationId:'fixture',messageId:1,
@@ -39,7 +41,7 @@ globalThis.fetch=async (url,opts)=>{
 const dir=new URL('../app/js/',import.meta.url);
 const read=(file)=>readFileSync(new URL(file,dir),'utf8');
 const asModule=(source)=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
-const app=read('main.js').replace(/'\.\/((?:store|api|agent)\.js|(?:next-action|conversation-search|document-search)\.mjs)'/g,(_,file)=>JSON.stringify(new URL(file,dir).href));
+const app=read('main.js').replace(/'\.\/((?:store|api|agent)\.js|(?:next-action|conversation-search|document-search|conversation-history)\.mjs)'/g,(_,file)=>JSON.stringify(new URL(file,dir).href));
 await import(asModule(app));
 const E=(id)=>document.getElementById(id);
 const submit=(id)=>E(id).onsubmit({preventDefault(){}});
@@ -82,6 +84,12 @@ await check('Source detail opens literally without adding a chat turn, and close
  E('sourceDetailClose').onclick();
  assert.equal(E('sourceDetail').hidden,true);
  assert.equal(E('sourceDetailText').textContent,'');
+});
+await check('History browse is explicit literal and does not change chat',async()=>{
+ const n=posts.length;await E('historyLoad').onclick();E('historyRoom').value='fixture';
+ await E('historyOpen').onclick();assert.equal(E('historyMessages').children[0].children[0].children[0].textContent,'<img>saved history');
+ assert.equal(posts.length,n);assert.equal(E('historyOlder').hidden,true);
+ E('historyRoom').onchange();assert.equal(E('historyMessages').children.length,0);
 });
 await check('Document preview is literal, explicit and clears without chat mutation',async()=>{
  const n=posts.length;await E('docSearchLoad').onclick();E('docSearchFile').value='a'.repeat(32);
