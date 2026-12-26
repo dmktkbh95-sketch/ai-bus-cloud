@@ -6,7 +6,9 @@ The feature is off by default and does not use or persist model conversation con
 """
 import re
 
-from document_qa_context import MAX_BYTES, read_selected_document
+from pathlib import PurePath
+
+from document_qa_context import MAX_BYTES, read_selected_document, OWNER, ATTACHMENT, SEARCH_TEXT_EXTENSIONS
 
 MODEL = 'haru-document-search'
 WINDOW = 500
@@ -14,6 +16,24 @@ STRIDE = WINDOW // 2
 LIMIT = 3
 # Local lexical search may inspect more of the verified file than model context.
 SEARCH_CHARS = 200000
+
+
+def list_search_sources(con, owner):
+    """Recent eligible metadata only. Search separately verifies original bytes."""
+    if type(owner) is not str or not OWNER.fullmatch(owner):
+        raise ValueError('authenticated_owner_required')
+    markers = ','.join('?' for _ in SEARCH_TEXT_EXTENSIONS)
+    rows = con.execute(
+        'SELECT id,filename,ext,size FROM attachments WHERE owner=? AND ext IN (' +
+        markers + ') AND size>0 AND size<=? ORDER BY created_at DESC,id DESC LIMIT 50',
+        (owner, *SEARCH_TEXT_EXTENSIONS, MAX_BYTES),
+    ).fetchall()
+    return [{'id': aid,'filename': name,'size': size} for aid,name,ext,size in rows
+            if type(aid) is str and ATTACHMENT.fullmatch(aid) and type(name) is str
+            and 0 < len(name) <= 200 and name == name.strip()
+            and not any(ch in name for ch in ('/', chr(92), '..'))
+            and not any(ord(ch)<32 or ord(ch)==127 for ch in name)
+            and PurePath(name).suffix.lower()==ext and type(size) is int]
 
 
 def document_search_reply(con, root, payload, owner):

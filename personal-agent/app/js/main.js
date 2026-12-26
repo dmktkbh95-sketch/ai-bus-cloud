@@ -1,8 +1,9 @@
 import {load, save, clear, uid} from './store.js';
-import {health, chatComplete, jobs, memories, messages, createJob, addMemory, deleteMemory, resolveBase, setToken, approveMemory, persona, savePersona, canApproveJob, approveAndRun, searchConversationSources, readConversationSource} from './api.js';
+import {health, chatComplete, jobs, memories, messages, createJob, addMemory, deleteMemory, resolveBase, setToken, approveMemory, persona, savePersona, canApproveJob, approveAndRun, searchConversationSources, readConversationSource, documentSearchSources, searchDocument} from './api.js';
 import {heroCopy} from './agent.js';
 import {localDeadlineToIso, selectNextAction} from './next-action.mjs';
 import {createConversationSearch} from './conversation-search.mjs';
+import {createDocumentSearch} from './document-search.mjs';
 const $ = id => document.getElementById(id);
 let settings=load(), connected=false, serverInfo=null, tasks=[], notes=[], chat=[], busy=false, filter='all', epoch=0, pendingJob=null, personaState=null, personaDirty=false, refreshing=0, connecting=false, mutationCount=0;
 const labels={pending_approval:'승인 대기',approved:'승인됨',cancelled:'취소',queued:'대기',running:'실행 중',done:'완료',failed:'실패'};
@@ -37,6 +38,26 @@ $('sourceSearchForm').onsubmit=e=>{e.preventDefault();return sourceSearch.run($(
 $('sourceSearchRole').onchange=()=>sourceSearch.reset();
 $('sourceSearchInput').oninput=()=>sourceSearch.reset();
 $('sourceDetailClose').onclick=()=>sourceSearch.closeDetail();
+const docSearch=createDocumentSearch({
+  getConnection:()=>({connected:connected&&!connecting,epoch,base:settings.serverUrl}),
+  sources:documentSearchSources, search:searchDocument,
+  showStatus:text=>{$('docSearchStatus').textContent=text;},
+  showSources:items=>{
+    const select=$('docSearchFile'), placeholder=el('option','문서 선택');placeholder.value='';
+    select.replaceChildren(placeholder);
+    for(const item of items){const option=el('option',item.filename+' · '+item.size+' B');option.value=item.id;select.append(option);}
+  },
+  showResults:items=>{
+    const root=$('docSearchResults');root.replaceChildren();
+    for(const item of items){const row=el('li','','row'),body=el('div','','row-main');
+      body.append(el('p',item.text,'row-title'),el('p',item.line+'행'+(item.offset===undefined?'':' · '+(item.offset+1)+'자부터'),'row-meta'));
+      row.append(body);root.append(row);}
+  }
+});
+$('docSearchLoad').onclick=()=>docSearch.load();
+$('docSearchFile').onchange=()=>docSearch.clearResults();
+$('docSearchInput').oninput=()=>docSearch.clearResults();
+$('docSearchForm').onsubmit=e=>{e.preventDefault();return docSearch.run($('docSearchFile').value,$('docSearchInput').value);};
 function approvalBlocked() {
   return !connected || connecting || busy || mutationCount > 0;
 }
@@ -93,7 +114,7 @@ function renderNextAction() {
 }
 function render(){renderNextAction();const copy=heroCopy(tasks,connected);$('heroTitle').textContent=copy.title;$('heroText').textContent=copy.text;$('statusText').textContent=connected?'서버 연결됨':'연결 안 됨';$('statusDot').dataset.state=connected?'online':'offline';const local=serverInfo&&serverInfo.providers&&serverInfo.providers.ollama;$('brainLine').textContent='두뇌: '+(local&&local.reachable?'Ollama · '+settings.localModel+' (설정)':'로컬 모델 연결 미확인');$('chatModeBadge').textContent=local&&local.reachable?'로컬 모델':'모델 미확인';$('homeModeHint').textContent=connected?'외부 AI 자동 호출 없음':'서버 미연결 · 가상 응답 없음';$('homeTaskCount').textContent=tasks.filter(t=>t.state==='queued'||t.state==='running'||t.state==='pending_approval').length+'개';$('taskSummary').textContent=tasks.length+'개';list('homeTaskList',tasks.slice(0,3),taskRow,'표시할 작업 없음');list('taskList',tasks.filter(t=>filter==='all'||t.state===filter),taskRow,'표시할 작업 없음');list('memoryList',notes,m=>{const row=el('li','','memory-item');row.append(el('span',m.body+(m.consent===1?'':' · 승인 대기')));const b=el('button','삭제','remove');b.type='button';b.onclick=async()=>{if(!connected||connecting||busy||mutationCount)return;if(!confirm("이 기억을 삭제할까요?"))return;changeMutationCount(1);try{await deleteMemory(settings.serverUrl,m.id);await refresh();}catch(e){toast(e.message);}finally{changeMutationCount(-1);}};row.append(b);if(m.consent===0){const approve=el('button','승인','btn');approve.type='button';approve.onclick=async()=>{if(!connected||connecting||busy||mutationCount||approve.disabled)return;if(!confirm('이 기억을 하루가 대화에서 참고하도록 승인할까요?'))return;approve.disabled=true;changeMutationCount(1);try{await approveMemory(settings.serverUrl,m);await refresh();toast('기억 승인 완료');}catch(e){toast(e.message);}finally{changeMutationCount(-1);approve.disabled=false;}};row.append(approve);}return row;},'표시할 기억 없음');$('messages').replaceChildren();chat.forEach(m=>{const row=el('div','','msg msg--'+m.role);row.append(el('p',m.content,'msg-text'),el('span',m.model||'','msg-meta'));$('messages').append(row);});if(busy)$('messages').append(el('div','로컬 모델 응답 대기 중…','msg msg--assistant msg--thinking'));$('chatSend').disabled=busy||!connected;$('dataSummary').textContent=connected?'서버 데이터 · 대화 '+chat.length+' · 작업 '+tasks.length+' · 기억 '+notes.length:'서버 데이터 미확인';}
 function renderPersona(){const active=connected&&personaState!==null;$('personaInput').disabled=!active;$('personaSave').disabled=!active;$('personaStatus').textContent=active?'서버 인격 · 버전 '+personaState.version:'인격 API 미연결 또는 미지원';if(!personaDirty||!active)$('personaInput').value=active?personaState.body:'';}
-function disconnected(){sourceSearch.reset();$('sourceSearchInput').value='';connected=false;serverInfo=null;tasks=[];notes=[];chat=[];personaState=null;personaDirty=false;renderPersona();render();}
+function disconnected(){docSearch.reset();$('docSearchInput').value='';sourceSearch.reset();$('sourceSearchInput').value='';connected=false;serverInfo=null;tasks=[];notes=[];chat=[];personaState=null;personaDirty=false;renderPersona();render();}
 async function readPersona(stamp,base,seq=refreshing){try{const data=await persona(base);if(stamp!==epoch||seq!==refreshing)return;const p=data.persona||data;if(typeof p.body!=='string'||!Number.isInteger(p.version))throw Error('인격 응답 형식 오류');personaState=p;}catch(e){if(stamp!==epoch||seq!==refreshing)return;personaState=null;personaDirty=false;}renderPersona();}
 async function refresh(){const stamp=epoch, seq=++refreshing, base=settings.serverUrl,id=settings.conversationId;try{const [h,j,m,c]=await Promise.all([health(base),jobs(base),memories(base),messages(base,id)]);if(stamp!==epoch||seq!==refreshing)return false;if(h.policy?.externalAllowed!==false)throw Error("외부 API가 활성화된 서버입니다.");serverInfo=h;tasks=j.jobs;notes=m.memories;chat=c.messages;connected=true;render();await readPersona(stamp,base,seq);return stamp===epoch;}catch(e){if(stamp===epoch&&seq===refreshing){disconnected();$('testResult').textContent=e.message;}return false;}}
 async function connect(){if(busy||connecting||mutationCount)return;connecting=true;syncApprovalButtons();const btn=$('testServer');btn.disabled=true;try{const raw=$('serverUrl').value.trim(),url=resolveBase(raw);const model=$('localModel').value.trim(),candidateToken=$('serverToken').value.trim();if(!model)throw Error('로컬 모델명을 입력하세요.');$('testResult').textContent='연결 확인 중…';const h=await health(url,candidateToken);if(h.policy?.externalAllowed!==false)throw Error('외부 API가 허용된 서버에는 연결하지 않습니다.');epoch++;pendingJob=null;disconnected();if(settings.serverUrl!==url)settings.conversationId=uid();settings.serverUrl=url;settings.localModel=model;setToken(candidateToken);save(settings);if(await refresh())$('testResult').textContent='서버 연결 확인';}catch(e){$('testResult').textContent=e.message;}finally{connecting=false;syncApprovalButtons();btn.disabled=false;}}

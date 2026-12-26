@@ -1112,6 +1112,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/conversations/source':
                 self._handle_conversation_source(url)
                 return
+            if path == '/api/document-search/sources':
+                self._handle_document_search_sources()
+                return
             if path == EXPORT_PATH:
                 self._handle_export(url)
                 return
@@ -1196,6 +1199,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == ATTACHMENTS_PATH:
             self._handle_attachment_upload()
+            return
+        if path == '/api/document-search':
+            self._handle_native_document_search()
             return
         if path == '/api/jobs':
             self._handle_job_create()
@@ -1749,6 +1755,44 @@ class Handler(BaseHTTPRequestHandler):
             self._error(404, '조회할 수 없는 원문입니다.', code='source_not_found')
             return
         self._json(200, {'ok': True, 'source': source})
+
+    def _handle_document_search_sources(self):
+        if not auth_token() or env_text('HARU_DOCUMENT_SEARCH') != '1':
+            self._error(403, '인증된 문서 검색 설정이 필요합니다.', code='document_search_disabled')
+            return
+        import document_search
+        try:
+            with closing(connect()) as con:
+                sources = document_search.list_search_sources(con, conversation_owner())
+        except (ValueError, sqlite3.Error, OSError):
+            self._error(400, '문서 목록을 확인할 수 없습니다.', code='document_search_unavailable')
+            return
+        self._json(200, {'ok': True, 'sources': sources})
+
+    def _handle_native_document_search(self):
+        if not auth_token() or env_text('HARU_DOCUMENT_SEARCH') != '1':
+            self._error(403, '인증된 문서 검색 설정이 필요합니다.', code='document_search_disabled')
+            return
+        payload, problem = self._read_json(limit=32768)
+        if problem:
+            self._error(*problem)
+            return
+        if type(payload) is not dict or set(payload) != {'attachmentId', 'query'}:
+            self._error(400, '문서와 검색어 하나를 지정하세요.', code='invalid_document_search')
+            return
+        import document_search
+        request = {'model': 'haru-document-search', 'stream': False,
+                   'haru_attachments': [payload['attachmentId']],
+                   'messages': [{'role': 'user', 'content': payload['query']}]}
+        try:
+            with closing(connect()) as con:
+                result = document_search.document_search_reply(
+                    con, attachments.base_dir(), request, conversation_owner())
+        except (ValueError, sqlite3.Error, OSError):
+            self._error(400, '문서 또는 검색어를 확인할 수 없습니다.', code='document_search_unavailable')
+            return
+        self._json(200, {'ok': True, 'matched': result['matched'],
+                         'truncated': result['truncated'], 'snippets': result['snippets']})
 
     # -- 첨부(v0.4.3) ----------------------------------------------
 

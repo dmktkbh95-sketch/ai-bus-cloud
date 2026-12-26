@@ -102,6 +102,20 @@
           </section>
           <ul class="list" id="sourceSearchResults"></ul>
         </details>
+        <details class="card source-search">
+          <summary>저장된 문서에서 찾기</summary>
+          <p class="hint">인증된 서버에 이미 올린 최근 텍스트 문서만 검색합니다. AI 답변을 생성하거나 대화를 저장하지 않습니다.</p>
+          <button class="btn" type="button" id="docSearchLoad">문서 목록 불러오기</button>
+          <form id="docSearchForm">
+            <label for="docSearchFile">문서</label>
+            <select class="input" id="docSearchFile" required><option value="">문서 선택</option></select>
+            <label for="docSearchInput">검색어</label>
+            <input class="input" id="docSearchInput" maxlength="4000" required />
+            <button class="btn" type="submit">원문 검색</button>
+          </form>
+          <p class="hint" id="docSearchStatus" role="status"></p>
+          <ul class="list" id="docSearchResults"></ul>
+        </details>
         <div class="messages" id="messages" aria-live="polite"></div>
         <form class="composer" id="chatForm">
           <label class="sr-only" for="chatInput">메시지</label>
