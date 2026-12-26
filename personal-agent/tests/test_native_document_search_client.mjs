@@ -78,3 +78,14 @@ test('native spelling suggestions are separate from matches and never auto-searc
   assert.equal(calls,2);
  }finally{globalThis.fetch=previous;}
 });
+
+test('CSV table response rejects oversized or invalid literal cells',async()=>{
+ const previous=globalThis.fetch;let table={rows:[['<img>','=SUM(1,2)']],truncated:false};
+ try{
+  globalThis.fetch=async()=>new Response(JSON.stringify({ok:true,preview:{attachmentId:id,filename:'fixture.csv',text:'raw',truncated:false,table}}));
+  assert.equal((await api.previewDocument(base,id)).table.rows[0][0],'<img>');
+  table={rows:[['x'.repeat(161)]],truncated:false};await assert.rejects(()=>api.previewDocument(base,id));
+  table={rows:Array.from({length:13},()=>['x']),truncated:false};await assert.rejects(()=>api.previewDocument(base,id));
+  table={rows:[[5]],truncated:false};await assert.rejects(()=>api.previewDocument(base,id));
+ }finally{globalThis.fetch=previous;}
+});

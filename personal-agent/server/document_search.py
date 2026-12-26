@@ -6,6 +6,8 @@ The feature is off by default and does not use or persist model conversation con
 """
 import base64
 import binascii
+import csv
+import io
 import re
 from importlib import metadata
 
@@ -77,6 +79,30 @@ def document_search_reply(con, root, payload, owner, *, include_suggestions=Fals
 
 
 PREVIEW_CHARS = 4000
+CSV_TABLE_MAX_CHARS = 200000
+CSV_TABLE_ROWS = 12
+CSV_TABLE_COLUMNS = 16
+CSV_TABLE_CELL_CHARS = 160
+
+
+def _csv_table(text):
+    """Literal comma-delimited sample; never evaluate formulas or infer headers."""
+    if len(text) > CSV_TABLE_MAX_CHARS:
+        return None
+    rows = []
+    truncated = False
+    try:
+        reader = csv.reader(io.StringIO(text, newline=''), strict=True)
+        for row in reader:
+            if len(rows) == CSV_TABLE_ROWS:
+                truncated = True
+                break
+            if len(row) > CSV_TABLE_COLUMNS or any(len(cell) > CSV_TABLE_CELL_CHARS for cell in row):
+                truncated = True
+            rows.append([cell[:CSV_TABLE_CELL_CHARS] for cell in row[:CSV_TABLE_COLUMNS]])
+    except csv.Error:
+        return None
+    return {'rows': rows, 'truncated': truncated} if rows else None
 
 def preview_search_source(con, root, payload, owner):
     """Explicit original preview; owner/digest checks identical to lexical search."""
@@ -86,8 +112,11 @@ def preview_search_source(con, root, payload, owner):
     request = {'model': 'haru', 'stream': False, 'haru_attachments': [aid],
                'messages': [{'role': 'user', 'content': 'preview'}]}
     _, name, text = read_selected_document(con, root, request, owner, lexical_only=True)
-    return {'attachmentId': aid, 'filename': name, 'text': text[:PREVIEW_CHARS],
-            'truncated': len(text) > PREVIEW_CHARS}
+    result = {'attachmentId': aid, 'filename': name, 'text': text[:PREVIEW_CHARS],
+              'truncated': len(text) > PREVIEW_CHARS}
+    if PurePath(name).suffix.lower() == '.csv':
+        result['table'] = _csv_table(text)
+    return result
 
 
 def search_extracted_text(question, text):
