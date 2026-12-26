@@ -2662,6 +2662,22 @@ class Handler(BaseHTTPRequestHandler):
 # ---------------------------------------------------------------- main
 
 def main(argv):
+    if '--pair-local-device' in argv:
+        # Explicit interactive local configuration mode; never starts a server,
+        # worker or provider and never accepts a token as a command-line argument.
+        if len(argv) != 2 or argv[0] != '--pair-local-device':
+            print('Usage: app.py --pair-local-device PATH', file=sys.stderr)
+            return 2
+        if not auth_token() or is_external_bind(configured_host()):
+            print('Local HARU owner configuration is required.', file=sys.stderr)
+            return 2
+        import local_pairing_host
+        result = local_pairing_host.pair_configured_local_owner(
+            argv[1], conversation_owner(),
+            local_console=local_pairing_host.local_console_available(), confirm=input)
+        print(json.dumps(result, sort_keys=True))
+        return 0 if result['state'] == 'bound' else 2
+
     if '--check' in argv:
         path = init_db()
         host, token, problem = resolve_bind()
