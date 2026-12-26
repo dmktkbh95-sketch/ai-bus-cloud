@@ -44,7 +44,7 @@ class OfflineCITests(unittest.TestCase):
                 self.assertEqual(offline_ci.run_one('test_condition_challenge.py').code,65)
 
     def test_full_gate_collects_read_only_connector_regressions(self):
-        for name,count in (('test_drive_ack_observer.py',4),('test_gmail_history_cursor.py',6),('test_gmail_history_poller.py',11),('test_mac_remote_oss.py',8),('test_local_device_enrollment.py',6),('test_local_pairing_host.py',7)):
+        for name,count in (('test_drive_ack_observer.py',4),('test_gmail_history_cursor.py',6),('test_gmail_history_poller.py',11),('test_mac_remote_oss.py',8),('test_local_device_enrollment.py',6),('test_local_pairing_host.py',7),('test_remote_action_grant.py',7)):
             self.assertEqual(offline_ci.SUITES['full'].count(name),1)
             result=offline_ci.run_one(name)
             self.assertEqual(result.code,0,result.output)
