@@ -64,6 +64,27 @@ export async function readConversationSource(base,item) {
   return src;
 }
 
+export async function documentSearchSources(base) {
+  const data=await request(base,'/api/document-search/sources');
+  if(!Array.isArray(data.sources)||data.sources.length>50||!data.sources.every(item=>item&&
+    typeof item.id==='string'&&/^[a-f0-9]{32}$/.test(item.id)&&typeof item.filename==='string'&&
+    item.filename.length>0&&item.filename.length<=400&&Number.isSafeInteger(item.size)&&
+    item.size>0&&item.size<=10*1024*1024)||new Set(data.sources.map(item=>item.id)).size!==data.sources.length)
+      throw Error('문서 목록 응답 오류');
+  return data.sources;
+}
+export async function searchDocument(base,attachmentId,query) {
+  if(typeof attachmentId!=='string'||! /^[a-f0-9]{32}$/.test(attachmentId)||
+     typeof query!=='string'||!query.trim()||query.length>4000)throw Error('문서와 검색어를 확인하세요.');
+  const data=await request(base,'/api/document-search','POST',{attachmentId,query:query.trim()});
+  if(typeof data.matched!=='boolean'||typeof data.truncated!=='boolean'||!Array.isArray(data.snippets)||
+     data.snippets.length>3||data.matched!==(data.snippets.length>0)||!data.snippets.every(item=>item&&
+       Number.isSafeInteger(item.line)&&item.line>0&&typeof item.text==='string'&&item.text.length<=1000&&
+       [...item.text].length<=500&&(item.offset===undefined||Number.isSafeInteger(item.offset)&&item.offset>=0)))
+    throw Error('문서 검색 응답 오류');
+  return data;
+}
+
 export function createJob(base, payload) { return request(base, '/api/jobs', 'POST', payload); }
 export function addMemory(base, text) { return request(base, '/api/memories', 'POST', {text, source:'user'}); }
 export function deleteMemory(base,id) { return request(base, '/api/memories/' + encodeURIComponent(id), 'DELETE'); }

@@ -22,6 +22,8 @@ globalThis.fetch=async (url,opts)=>{
    conversationId:'fixture',messageId:1,role:'user',conversationTitle:'fixture',snippet:'sample',createdAt:'t1'}]});
  case '/api/conversations/source':return out({ok:true,source:{conversationId:'fixture',messageId:1,
    role:'user',content:'<script>literal test</script>',createdAt:'t1',truncated:false}});
+ case '/api/document-search/sources':return out({ok:true,sources:[{id:'a'.repeat(32),filename:'test.txt',size:10}]});
+ case '/api/document-search':return out({ok:true,matched:true,truncated:false,snippets:[{line:1,text:'<img>literal document'}]});
  case '/api/persona':return out({ok:true,body:'',version:1});
  case '/api/chat':
    posts.push(JSON.parse(opts.body).message);
@@ -33,7 +35,7 @@ globalThis.fetch=async (url,opts)=>{
 const dir=new URL('../app/js/',import.meta.url);
 const read=(file)=>readFileSync(new URL(file,dir),'utf8');
 const asModule=(source)=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
-const app=read('main.js').replace(/'\.\/((?:store|api|agent)\.js|(?:next-action|conversation-search)\.mjs)'/g,(_,file)=>JSON.stringify(new URL(file,dir).href));
+const app=read('main.js').replace(/'\.\/((?:store|api|agent)\.js|(?:next-action|conversation-search|document-search)\.mjs)'/g,(_,file)=>JSON.stringify(new URL(file,dir).href));
 await import(asModule(app));
 const E=(id)=>document.getElementById(id);
 const submit=(id)=>E(id).onsubmit({preventDefault(){}});
@@ -76,5 +78,14 @@ await check('Source detail opens literally without adding a chat turn, and close
  E('sourceDetailClose').onclick();
  assert.equal(E('sourceDetail').hidden,true);
  assert.equal(E('sourceDetailText').textContent,'');
+});
+await check('Stored document search runs explicitly and never adds chat turns',async()=>{
+ const n=posts.length;await E('docSearchLoad').onclick();
+ const option=E('docSearchFile').children[1];assert.equal(option.value,'a'.repeat(32));
+ E('docSearchFile').value=option.value; E('docSearchInput').value='literal';
+ await submit('docSearchForm');
+ const text=E('docSearchResults').children[0].children[0].children[0].textContent;
+ assert.equal(text,'<img>literal document');assert.equal(posts.length,n);
+ E('docSearchInput').oninput();assert.equal(E('docSearchResults').children.length,0);
 });
 console.log(JSON.stringify({results,posts})); if(results.some(x=>!x[1]))process.exitCode=1;
