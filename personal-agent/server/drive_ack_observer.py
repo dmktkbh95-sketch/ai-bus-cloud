@@ -1,0 +1,65 @@
+"""Observe explicitly supplied shared-document ACK claims, not authenticated peers.
+
+This offline adapter never fetches a document, sends data, dispatches a task,
+or converts a claimed response into a token-authenticated live relay event.
+"""
+import json
+import re
+import sys
+
+ACTORS={'Muse','Gemini'}
+IDENT=re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,95}\Z')
+PLAINTEXT=re.compile(r'ACK (Muse|Gemini) read confirmed(?: [0-9: -]{1,40} KST)?\Z')
+FIELDS={'v','event','reply_to','from','to','body'}
+MAX_INPUT=512*1024
+MAX_DOC=192*1024
+
+
+def _unique(pairs):
+    out={}
+    for key,value in pairs:
+        if key in out:raise ValueError('duplicate_key')
+        out[key]=value
+    return out
+
+
+def observe(expected,document):
+    if (type(expected) is not dict or not 1<=len(expected)<=32 or any(type(k) is not str or not IDENT.fullmatch(k) or type(v) is not str or v not in ACTORS for k,v in expected.items())
+            or type(document) is not str or len(document)>MAX_DOC or len(document.encode('utf-8'))>MAX_DOC):
+        raise ValueError('invalid_observation')
+    bound,conflicts,unbound=set(),set(),set()
+    for raw in document.splitlines():
+        line=raw.strip()
+        match=PLAINTEXT.fullmatch(line)
+        if match:
+            unbound.add(match.group(1));continue
+        if not line.startswith('{') or len(line)>4096:continue
+        try:obj=json.loads(line,object_pairs_hook=_unique)
+        except (ValueError,RecursionError):continue
+        if type(obj) is not dict or obj.get('event')!='ack':continue
+        reply=obj.get('reply_to')
+        if type(reply) is not str or reply not in expected:continue
+        fields=set(obj)
+        valid=(fields in (FIELDS,FIELDS|{'timestamp'}) and type(obj.get('v')) is int and obj['v']==1 and
+               obj.get('from')==expected[reply] and obj.get('to')=='Dot' and obj.get('body')=='read confirmed' and
+               ('timestamp' not in obj or type(obj['timestamp']) is str and 0<len(obj['timestamp'])<=80))
+        if valid:bound.add(reply)
+        else:conflicts.add(reply)
+    bound-=conflicts
+    return {'bound_ack_ids':sorted(bound),'conflicting_ids':sorted(conflicts),'pending_ids':sorted(set(expected)-bound),
+            'unbound_actor_claims':sorted(unbound),'transport':'supplied_document_snapshot',
+            'provider_identity_verified':False,'automatic_delivery_verified':False,'execution_authorized':False}
+
+
+def main():
+    try:
+        raw=sys.stdin.buffer.read(MAX_INPUT+1)
+        if not 0<len(raw)<=MAX_INPUT:raise ValueError('invalid_input_size')
+        payload=json.loads(raw.decode('utf-8'),object_pairs_hook=_unique)
+        if type(payload) is not dict or set(payload)!={'expected','document'}:raise ValueError('invalid_input')
+        result=observe(payload['expected'],payload['document'])
+    except (ValueError,TypeError,UnicodeError,RecursionError,OSError):
+        print('invalid_drive_ack_observation',file=sys.stderr);return 2
+    print(json.dumps(result,sort_keys=True));return 0
+
+if __name__=='__main__':raise SystemExit(main())

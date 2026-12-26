@@ -108,8 +108,46 @@ def progress(tasks,order,document):
             "deployment_verified":False,"execution_authorized":False}
 
 
+def package_progress(tasks, report, directory):
+    """Plan evidence review across canonical packages; never dispatch a task."""
+    server = ROOT / 'personal-agent' / 'server'
+    sys.path.insert(0, str(server))
+    try:
+        from canonical_backlog_intake import canonical_tasks, PACKAGE_FILE
+        originals = canonical_tasks(directory)
+    finally:
+        sys.path.remove(str(server))
+    if set(originals) != set(tasks) or any(tuple(originals[k]['depends_on']) != tasks[k] for k in tasks):
+        raise ValueError('canonical_task_mismatch')
+    mapping=json.loads((directory/PACKAGE_FILE).read_text(encoding='utf-8'),object_pairs_hook=_unique)
+    if mapping.get('authority')!='planning_only_no_execution_or_approval':
+        raise ValueError('invalid_package_authority')
+    states=report['states'];completed={k for k,v in states.items() if v=='recorded_complete'}
+    packages=[]
+    for package in mapping['packages']:
+        ids=[row['id'] for row in package['items']]
+        phase=package.get('phase');title=package.get('title');ident=package['package_id']
+        if (not ids or ident!=ids[0] or phase not in ('P0','P1') or
+            type(title) is not str or not title or any(originals[k].get('phase')!=phase for k in ids)):
+            raise ValueError('invalid_package_metadata')
+        frontier=[k for k in ids if states[k] in ('no_evidence','stale') and set(tasks[k])<=completed]
+        packages.append({'package_id':ident,'title':title,'phase':phase,'task_count':len(ids),
+                         'recorded_complete_count':sum(k in completed for k in ids),
+                         'review_frontier':frontier,'task_states':{k:states[k] for k in ids}})
+    # At most one proposed review per package, favor P0 and partly evidenced packages.
+    # This is an evidence-review suggestion; files, resource conflicts, approval,
+    # execution and independent review still require separate verification.
+    ranked=sorted(packages,key=lambda p:(p['phase'],-p['recorded_complete_count'],p['package_id']))
+    batch=[{'package_id':p['package_id'],'task_id':p['review_frontier'][0],'phase':p['phase']}
+           for p in ranked if p['review_frontier']][:4]
+    return {**report,'package_count':len(packages),'packages':packages,'review_batch':batch,
+            'review_batch_is_planning_only':True,'parallel_execution_verified':False}
+
+
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--packages",action="store_true",help="group evidence and suggest up to four review candidates; not dispatch")
+    args=parser.parse_args()
     try:
         paths=[ROOT/"personal-agent"/"backlog"/name for name in CATALOGS]
         tasks,order=load_catalogs(paths)
@@ -117,6 +155,7 @@ def main():
         if not 0<len(raw)<=MAX_BYTES:raise ValueError("invalid_ledger_size")
         ledger=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique)
         report=progress(tasks,order,ledger)
+        if args.packages:report=package_progress(tasks,report,ROOT/"personal-agent"/"backlog")
     except (OSError,UnicodeError,ValueError,KeyError,TypeError,RecursionError):
         print("invalid_backlog_evidence",file=sys.stderr);return 2
     print(json.dumps(report,sort_keys=True))

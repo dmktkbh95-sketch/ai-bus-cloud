@@ -38,6 +38,24 @@ class BacklogProgress(unittest.TestCase):
             p=pathlib.Path(d)/'x.json'
             p.write_text(json.dumps({'order':['a','b'],'items':[{'id':'a','depends_on':['b']},{'id':'b','depends_on':['a']}]}))
             with self.assertRaises(ValueError):load_catalogs([p])
+    def test_package_planning_frontier(self):
+        p=ROOT/'haru-tools/backlog_progress.py'
+        def run(rows):
+            r=subprocess.run([sys.executable,str(p),'--packages'],input=json.dumps({'staging_sha':S,'receipts':rows}).encode(),capture_output=True,check=True)
+            return json.loads(r.stdout)
+        empty=run([]);self.assertEqual(empty['package_count'],78)
+        self.assertEqual(sum(x['task_count'] for x in empty['packages']),372)
+        self.assertEqual(len(empty['review_batch']),4);self.assertEqual(len({x['package_id'] for x in empty['review_batch']}),4)
+        self.assertTrue(all(x['phase']=='P0' for x in empty['review_batch']))
+        self.assertFalse(empty['execution_authorized']);self.assertFalse(empty['independently_verified_by_this_tool'])
+        r=run([receipt('UX-01-1','a'),receipt('UX-02-1','b',outcome='pending'),receipt('UX-03-1','c',outcome='failed')])
+        ix={x['package_id']:x for x in r['packages']}
+        self.assertEqual(ix['UX-01-1']['recorded_complete_count'],1)
+        self.assertEqual(ix['UX-01-1']['review_frontier'],['UX-01-2'])
+        self.assertEqual(ix['UX-02-1']['review_frontier'],[])
+        self.assertEqual(ix['UX-03-1']['review_frontier'],[])
+        self.assertEqual(ix['UX-02-1']['task_states']['UX-02-1'],'awaiting_review')
+
     def test_cli(self):
         p=ROOT/'haru-tools/backlog_progress.py'
         r=subprocess.run([sys.executable,str(p)],input=json.dumps({'staging_sha':S,'receipts':[]}).encode(),capture_output=True,check=True)
