@@ -24,6 +24,7 @@ globalThis.fetch=async (url,opts)=>{
  case '/api/conversations/source':return out({ok:true,source:{conversationId:'fixture',messageId:1,
    role:'user',content:'<script>literal test</script>',createdAt:'t1',truncated:false}});
  case '/api/document-search/sources':return out({ok:true,sources:[{id:'a'.repeat(32),filename:'test.txt',size:10}]});
+ case '/api/document-search/preview':return out({ok:true,preview:{attachmentId:'a'.repeat(32),filename:'test.txt',text:'<script>literal preview</script>',truncated:false}});
  case '/api/document-search/upload':
    uploadCount++;return out({ok:true,source:{id:'a'.repeat(32),filename:'test.txt',size:10}},201);
  case '/api/document-search':return out({ok:true,matched:true,truncated:false,snippets:[{line:1,text:'<img>literal document'}]});
@@ -81,6 +82,13 @@ await check('Source detail opens literally without adding a chat turn, and close
  E('sourceDetailClose').onclick();
  assert.equal(E('sourceDetail').hidden,true);
  assert.equal(E('sourceDetailText').textContent,'');
+});
+await check('Document preview is literal, explicit and clears without chat mutation',async()=>{
+ const n=posts.length;await E('docSearchLoad').onclick();E('docSearchFile').value='a'.repeat(32);
+ await E('docSearchPreview').onclick();assert.equal(E('docSearchPreviewPanel').hidden,false);
+ assert.equal(E('docSearchPreviewText').textContent,'<script>literal preview</script>');
+ E('docSearchPreviewClose').onclick();assert.equal(E('docSearchPreviewPanel').hidden,true);
+ assert.equal(E('docSearchPreviewText').textContent,'');assert.equal(posts.length,n);
 });
 await check('Stored document search runs explicitly and never adds chat turns',async()=>{
  const n=posts.length;await E('docSearchLoad').onclick();

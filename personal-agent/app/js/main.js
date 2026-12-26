@@ -1,5 +1,5 @@
 import {load, save, clear, uid} from './store.js';
-import {health, chatComplete, jobs, memories, messages, createJob, addMemory, deleteMemory, resolveBase, setToken, approveMemory, persona, savePersona, canApproveJob, approveAndRun, searchConversationSources, readConversationSource, documentSearchSources, searchDocument, prepareDocumentUpload, storeDocumentUpload} from './api.js';
+import {health, chatComplete, jobs, memories, messages, createJob, addMemory, deleteMemory, resolveBase, setToken, approveMemory, persona, savePersona, canApproveJob, approveAndRun, searchConversationSources, readConversationSource, documentSearchSources, searchDocument, previewDocument, prepareDocumentUpload, storeDocumentUpload} from './api.js';
 import {heroCopy} from './agent.js';
 import {localDeadlineToIso, selectNextAction} from './next-action.mjs';
 import {createConversationSearch} from './conversation-search.mjs';
@@ -40,7 +40,12 @@ $('sourceSearchInput').oninput=()=>sourceSearch.reset();
 $('sourceDetailClose').onclick=()=>sourceSearch.closeDetail();
 const docSearch=createDocumentSearch({
   getConnection:()=>({connected:connected&&!connecting,epoch,base:settings.serverUrl}),
-  sources:documentSearchSources, search:searchDocument,
+  sources:documentSearchSources, search:searchDocument, preview:previewDocument,
+  showPreview:source=>{
+    $('docSearchPreviewPanel').hidden=!source;
+    $('docSearchPreviewName').textContent=source?.filename||'';
+    $('docSearchPreviewText').textContent=source?.text||'';
+  },
   showStatus:text=>{$('docSearchStatus').textContent=text;},
   showSources:items=>{
     const select=$('docSearchFile'), placeholder=el('option','문서 선택');placeholder.value='';
@@ -55,6 +60,8 @@ const docSearch=createDocumentSearch({
   }
 });
 $('docSearchLoad').onclick=()=>docSearch.load();
+$('docSearchPreview').onclick=()=>docSearch.openPreview($('docSearchFile').value);
+$('docSearchPreviewClose').onclick=()=>docSearch.clearResults();
 $('docSearchFile').onchange=()=>docSearch.clearResults();
 $('docSearchInput').oninput=()=>docSearch.clearResults();
 $('docSearchForm').onsubmit=e=>{e.preventDefault();return docSearch.run($('docSearchFile').value,$('docSearchInput').value);};

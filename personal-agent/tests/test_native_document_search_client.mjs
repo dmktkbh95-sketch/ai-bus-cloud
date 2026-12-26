@@ -36,3 +36,31 @@ test('no unlisted document request or late result after selection or connection 
   pending[2]({matched:true,truncated:false,snippets:[{text:'private late'}]});await late;
   assert.deepEqual(shown.at(-1),[]);assert.ok(!JSON.stringify(shown).includes('private late'));
 });
+
+test('preview explicit no-store POST and wrong identity fail closed',async()=>{
+ const previous=globalThis.fetch;api.setToken('synthetic');let bad=false;
+ try{
+  globalThis.fetch=async(url,opts)=>{
+   assert.equal(new URL(url).pathname,'/api/document-search/preview');
+   assert.equal(opts.method,'POST');assert.equal(opts.cache,'no-store');
+   assert.equal(opts.headers['X-Haru-Token'],'synthetic');
+   assert.deepEqual(JSON.parse(opts.body),{attachmentId:id});
+   return new Response(JSON.stringify({ok:true,preview:{attachmentId:bad?'b'.repeat(32):id,filename:'test.txt',text:'<img>literal',truncated:false}}));
+  };
+  assert.equal((await api.previewDocument(base,id)).text,'<img>literal');
+  bad=true;await assert.rejects(()=>api.previewDocument(base,id));
+ } finally{globalThis.fetch=previous;}
+});
+test('preview requires source selection and drops stale results',async()=>{
+ let connection={connected:true,epoch:1,base};const shown=[],pending=[];
+ const c=createDocumentSearch({getConnection:()=>connection,sources:async()=>[{id}],
+  search:async()=>({matched:false,truncated:false,snippets:[]}),preview:()=>new Promise(r=>pending.push(r)),
+  showStatus:()=>{},showSources:()=>{},showResults:()=>{},showPreview:r=>shown.push(r)});
+ await c.openPreview(id);assert.equal(pending.length,0);
+ await c.load();const old=c.openPreview(id);c.clearResults();const next=c.openPreview(id);
+ pending[1]({text:'fresh'});await next;pending[0]({text:'stale'});await old;
+ assert.equal(shown.at(-1).text,'fresh');
+ const late=c.openPreview(id);connection={connected:true,epoch:2,base};c.reset();
+ pending[2]({text:'private late'});await late;assert.equal(shown.at(-1),null);
+ assert.ok(!JSON.stringify(shown).includes('private late'));
+});

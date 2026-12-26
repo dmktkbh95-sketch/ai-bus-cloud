@@ -116,12 +116,18 @@
           <form id="docSearchForm">
             <label for="docSearchFile">문서</label>
             <select class="input" id="docSearchFile" required><option value="">문서 선택</option></select>
+            <button class="btn" id="docSearchPreview" type="button">원문 미리보기</button>
             <label for="docSearchInput">검색어</label>
             <input class="input" id="docSearchInput" maxlength="4000" required />
             <button class="btn" type="submit">원문 검색</button>
           </form>
           <p class="hint" id="docSearchStatus" role="status"></p>
           <ul class="list" id="docSearchResults"></ul>
+          <section id="docSearchPreviewPanel" hidden>
+            <p id="docSearchPreviewName"></p>
+            <pre id="docSearchPreviewText" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:24rem;overflow:auto"></pre>
+            <button class="btn" type="button" id="docSearchPreviewClose">원문 닫기</button>
+          </section>
         </details>
         <div class="messages" id="messages" aria-live="polite"></div>
         <form class="composer" id="chatForm">

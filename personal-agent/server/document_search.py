@@ -72,6 +72,20 @@ def document_search_reply(con, root, payload, owner):
                    '[원문 검색 · 생성형 답변 아님]')
 
 
+PREVIEW_CHARS = 4000
+
+def preview_search_source(con, root, payload, owner):
+    """Explicit original preview; owner/digest checks identical to lexical search."""
+    if type(payload) is not dict or set(payload) != {'attachmentId'}:
+        raise ValueError('invalid_document_preview')
+    aid = payload['attachmentId']
+    request = {'model': 'haru', 'stream': False, 'haru_attachments': [aid],
+               'messages': [{'role': 'user', 'content': 'preview'}]}
+    _, name, text = read_selected_document(con, root, request, owner, lexical_only=True)
+    return {'attachmentId': aid, 'filename': name, 'text': text[:PREVIEW_CHARS],
+            'truncated': len(text) > PREVIEW_CHARS}
+
+
 def search_extracted_text(question, text):
     """Search an explicitly owner-bound WebUI extracted text, not original bytes."""
     if (type(question) is not str or not question.strip() or len(question) > 4000

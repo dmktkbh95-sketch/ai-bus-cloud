@@ -35,7 +35,7 @@ class NativeDocumentSearchTests(unittest.TestCase):
             con.executemany('INSERT INTO attachments VALUES(?,?,?,?,?,?,?)',rows)
         self.enabled=True;self.auth=True
         source=SERVER/'app.py'
-        wanted={'_handle_document_search_sources','_handle_native_document_search'}
+        wanted={'_handle_document_search_sources','_handle_native_document_search','_handle_document_search_preview'}
         nodes=[x for x in ast.walk(ast.parse(source.read_text())) if isinstance(x,ast.FunctionDef) and x.name in wanted]
         self.assertEqual({x.name for x in nodes},wanted)
         self.ns={'auth_token':lambda:'fixture' if self.auth else '', 'env_text':lambda _: '1' if self.enabled else '0',
@@ -67,6 +67,26 @@ class NativeDocumentSearchTests(unittest.TestCase):
         (self.root/self.aid/'original.txt').write_bytes(b'tampered')
         self.assertEqual(self.call('_handle_native_document_search',{'attachmentId':self.aid,'query':'schedule'})[0],400)
 
+    def test_preview_exact_owner_digest_and_bound(self):
+        route='_handle_document_search_preview'
+        code,data=self.call(route,{'attachmentId':self.aid})
+        self.assertEqual(code,200)
+        self.assertEqual(data['preview']['text'],'project schedule confirmed\nother text')
+        self.assertFalse(data['preview']['truncated'])
+        for wrong in ('b'*32,'c'*32,'d'*32):
+            self.assertEqual(self.call(route,{'attachmentId':wrong})[0],400)
+        self.assertEqual(self.call(route,{'attachmentId':self.aid,'limit':10000})[0],400)
+        raw=('가'*4001).encode(); (self.root/self.aid/'original.txt').write_bytes(raw)
+        with closing(self.connect()) as con, con:
+            con.execute('UPDATE attachments SET size=?,sha256=? WHERE id=?',(len(raw),hashlib.sha256(raw).hexdigest(),self.aid))
+        code,data=self.call(route,{'attachmentId':self.aid})
+        self.assertEqual(code,200);self.assertTrue(data['preview']['truncated'])
+        self.assertEqual(len(data['preview']['text']),4000)
+        (self.root/self.aid/'original.txt').write_bytes(('나'*4001).encode())
+        self.assertEqual(self.call(route,{'attachmentId':self.aid})[0],400)
+        self.auth=False
+        self.assertEqual(self.call(route,{'attachmentId':self.aid})[0],403)
+
     def test_disabled_and_invalid_do_not_return_data(self):
         for payload in ({'attachmentId':self.aid,'query':' '},{'attachmentId':self.aid,'query':'x','model':'other'}):
             self.assertEqual(self.call('_handle_native_document_search',payload)[0],400)
@@ -88,7 +108,8 @@ class NativeDocumentSearchTests(unittest.TestCase):
                 CONVERSATION_SEARCH_PATH='/api/conversations/search',ATTACHMENTS_PATH='/api/attachments')
         exec(compile(ast.Module(body=nodes,type_ignores=[]),str(source),'exec'),ns)
         for method,path,handler in (('do_GET','/api/document-search/sources','_handle_document_search_sources'),
-                                    ('do_POST','/api/document-search','_handle_native_document_search')):
+                                    ('do_POST','/api/document-search','_handle_native_document_search'),
+                                    ('do_POST','/api/document-search/preview','_handle_document_search_preview')):
             calls=[]
             obj=SimpleNamespace(path=path,_require_auth=lambda:False,**{handler:lambda:calls.append(path)})
             ns[method](obj);self.assertEqual(calls,[])

@@ -1,9 +1,9 @@
 // Explicit read-only requests; list and results are discarded on connection change.
-export function createDocumentSearch({getConnection,sources,search,showStatus,showSources,showResults}) {
+export function createDocumentSearch({getConnection,sources,search,preview,showStatus,showSources,showResults,showPreview=()=>{}}) {
   let generation=0, selection=0, known=[];
   const same=(snapshot)=>{const current=getConnection();return current.connected &&
     current.epoch===snapshot.epoch && current.base===snapshot.base;};
-  function clearResults(){selection++;showResults([]);showStatus('');}
+  function clearResults(){selection++;showResults([]);showPreview(null);showStatus('');}
   function reset(){generation++;known=[];clearResults();showSources([]);}
   async function load(){
     reset();
@@ -31,5 +31,18 @@ export function createDocumentSearch({getConnection,sources,search,showStatus,sh
         (result.truncated?' · 앞 200,000자만 검색':''));
     }catch{if(current())showStatus('문서 또는 검색어를 확인할 수 없습니다.');}
   }
-  return {load,run,reset,clearResults};
+  async function openPreview(id){
+    clearResults();
+    const snapshot=getConnection(),ticket=generation,chosen=selection;
+    const current=()=>ticket===generation&&chosen===selection&&same(snapshot);
+    if(!snapshot.connected||!known.some(item=>item.id===id)){showStatus('목록에서 문서를 선택하세요.');return;}
+    showStatus('원문 확인 중…');
+    try{
+      const result=await preview(snapshot.base,id);
+      if(!current())return;
+      showPreview(result);
+      showStatus(result.truncated?'원문 앞 4,000자 · 나머지는 검색으로 확인':'저장된 원문 미리보기');
+    }catch{if(current())showStatus('문서 원문을 확인할 수 없습니다.');}
+  }
+  return {load,run,reset,clearResults,openPreview};
 }
