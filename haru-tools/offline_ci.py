@@ -25,6 +25,7 @@ FULL = (
     "test_condition_challenge.py",
     "test_drive_ack_observer.py", "test_gmail_history_cursor.py",
     "test_gmail_history_poller.py",
+    "test_mac_remote_oss.py",
 )
 FIXED_MODULES = {"test_condition_challenge.py": ("personal-agent/research/multitask_v02", 7)}
 
