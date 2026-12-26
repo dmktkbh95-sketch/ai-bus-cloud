@@ -115,6 +115,20 @@ class LiveEventBus:
             row=db.execute('SELECT * FROM live_events WHERE id=?',(ident,)).fetchone()
             db.commit();self.changed.notify_all();return self._view(row)
 
+    def handoff_ack_snapshot(self,actor,offer_id):
+        """Trusted local read only, no HTTP route; bound to sender/offer.
+        Return at most two ACKs so contradictory evidence cannot be hidden.
+        """
+        if actor not in ACTORS:raise ValueError('invalid_actor')
+        _id(offer_id)
+        with closing(self._db()) as db:
+            db.execute('PRAGMA query_only=ON')
+            db.execute('BEGIN')
+            ping=db.execute('SELECT * FROM live_events WHERE id=? AND sender=?',(offer_id,actor)).fetchone()
+            if ping is None:return None,[]
+            acks=db.execute("SELECT * FROM live_events WHERE reply_to=? AND kind='ack' ORDER BY seq LIMIT 2",(offer_id,)).fetchall()
+            return self._view(ping),[self._view(row) for row in acks]
+
     def read(self,actor,after,wait):
         if actor not in ACTORS or type(after) is not int or not 0<=after<2**63 or type(wait) is not int or not 0<=wait<=WAIT:raise ValueError('invalid_cursor')
         deadline=time.monotonic()+wait
