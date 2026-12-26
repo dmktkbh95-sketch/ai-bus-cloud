@@ -1097,6 +1097,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/health':
                 self._handle_health()
                 return
+            if path == '/api/local-device/status':
+                self._handle_local_device_status(url)
+                return
             if path == PERSONA_PATH:
                 self._handle_persona_get()
                 return
@@ -1399,6 +1402,26 @@ class Handler(BaseHTTPRequestHandler):
                 'aws': {'wiring': 'deployment_candidate', 'deploymentVerified': False},
             },
         }
+
+    def _handle_local_device_status(self, url):
+        """Explicitly authenticated loopback GET; no external visibility or actions."""
+        if not auth_token():
+            self._error(401, 'Local device status requires configured authentication.')
+            return
+        host = self.headers.get('host') or ''
+        origin = self.headers.get('origin')
+        if (self.client_address[0] not in ('127.0.0.1','::1') or not local_host_header(host) or
+                (origin is not None and origin != 'http://' + host)):
+            self._error(403, 'Local device status is loopback only.')
+            return
+        if url.query or url.fragment or url.params:
+            self._error(400, 'Local device status accepts no parameters.')
+            return
+        from local_remote_capability_status import read_status
+        result = read_status(os.environ.get('HARU_LOCAL_DEVICE_DB'),
+                             os.environ.get('HARU_LOCAL_DEVICE_STATUS'),
+                             conversation_owner(),time.time())
+        self._json(200,result)
 
     def _handle_health(self):
         try:
