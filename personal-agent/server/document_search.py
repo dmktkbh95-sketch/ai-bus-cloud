@@ -4,6 +4,8 @@ The V1 handler requires an authenticated token, HARU_DOCUMENT_SEARCH=1,
 model=haru-document-search, a boolean stream and one owner-bound UTF-8 TXT/MD/CSV/JSON/LOG attachment.
 The feature is off by default and does not use or persist model conversation context.
 """
+import base64
+import binascii
 import re
 
 from pathlib import PurePath
@@ -16,6 +18,32 @@ STRIDE = WINDOW // 2
 LIMIT = 3
 # Local lexical search may inspect more of the verified file than model context.
 SEARCH_CHARS = 200000
+
+
+UPLOAD_MAX_BYTES = 2 * 1024 * 1024
+
+
+def prepare_search_upload(payload):
+    """Strict bounded UTF-8 text only, before any attachment persistence."""
+    if type(payload) is not dict or set(payload) != {'filename','content_b64'}:
+        raise ValueError('invalid_upload')
+    name, encoded = payload['filename'], payload['content_b64']
+    if (type(name) is not str or not 0 < len(name) <= 200 or name != name.strip()
+            or any(ch in name for ch in ('/', chr(92), '..'))
+            or any(ord(ch)<32 or ord(ch)==127 for ch in name)
+            or PurePath(name).suffix.lower() not in SEARCH_TEXT_EXTENSIONS
+            or type(encoded) is not str or not 0 < len(encoded) <= ((UPLOAD_MAX_BYTES+2)//3)*4):
+        raise ValueError('invalid_upload')
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+        text = raw.decode('utf-8', errors='strict')
+        name.encode('utf-8', errors='strict')
+    except (ValueError, binascii.Error, UnicodeError) as exc:
+        raise ValueError('invalid_upload') from exc
+    if (not 0 < len(raw) <= UPLOAD_MAX_BYTES or base64.b64encode(raw).decode('ascii') != encoded
+            or not text.strip() or chr(0) in text):
+        raise ValueError('invalid_upload')
+    return name, raw
 
 
 def list_search_sources(con, owner):

@@ -85,6 +85,29 @@ export async function searchDocument(base,attachmentId,query) {
   return data;
 }
 
+export async function prepareDocumentUpload(file) {
+  const name=file?.name;
+  if(typeof name!=='string'||!name||name.length>200||name!==name.trim()||/[/\\\x00-\x1f\x7f]/.test(name)||
+     name.includes('..')||! /\.(txt|md|csv|json|log)$/i.test(name)||
+     !Number.isSafeInteger(file.size)||file.size<=0||file.size>2*1024*1024||typeof file.arrayBuffer!=='function')
+    throw Error('UTF-8 텍스트 파일(최대 2MiB)을 선택하세요.');
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  if(bytes.length!==file.size)throw Error('파일 크기를 확인할 수 없습니다.');
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+  if(!text.trim()||text.includes('\0'))throw Error('비어 있거나 올바른 텍스트가 아닙니다.');
+  let binary='';
+  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  return {filename:name,content_b64:btoa(binary)};
+}
+export async function storeDocumentUpload(base,prepared,size) {
+  const result=await request(base,'/api/document-search/upload','POST',prepared,30000);
+  const source=result.source;
+  if(!source||typeof source.id!=='string'||! /^[a-f0-9]{32}$/.test(source.id)||
+      source.filename!==prepared.filename||source.size!==size)
+    throw Error('저장 응답을 확인할 수 없습니다.');
+  return source;
+}
+
 export function createJob(base, payload) { return request(base, '/api/jobs', 'POST', payload); }
 export function addMemory(base, text) { return request(base, '/api/memories', 'POST', {text, source:'user'}); }
 export function deleteMemory(base,id) { return request(base, '/api/memories/' + encodeURIComponent(id), 'DELETE'); }

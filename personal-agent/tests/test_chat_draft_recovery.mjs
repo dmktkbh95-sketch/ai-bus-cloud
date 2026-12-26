@@ -11,6 +11,7 @@ const tabs=[el(),el()];tabs[0].dataset.screen='home';tabs[1].dataset.screen='cha
 tabs.forEach(t=>t.classList.toggle=(_,active)=>{if(active)shown=t.dataset.screen});
 globalThis.document={getElementById(id){if(!elements.has(id))elements.set(id,el());return elements.get(id);},querySelectorAll(sel){return sel==='[data-screen]'?tabs:[]},createElement:el};
 let code=200, hold=false, resolve;const posts=[];
+let uploadCount=0;globalThis.confirm=()=>false;
 globalThis.fetch=async (url,opts)=>{
  const p=new URL(url).pathname;
  const out=(json,status=200)=>new Response(JSON.stringify(json),{status});
@@ -23,6 +24,8 @@ globalThis.fetch=async (url,opts)=>{
  case '/api/conversations/source':return out({ok:true,source:{conversationId:'fixture',messageId:1,
    role:'user',content:'<script>literal test</script>',createdAt:'t1',truncated:false}});
  case '/api/document-search/sources':return out({ok:true,sources:[{id:'a'.repeat(32),filename:'test.txt',size:10}]});
+ case '/api/document-search/upload':
+   uploadCount++;return out({ok:true,source:{id:'a'.repeat(32),filename:'test.txt',size:10}},201);
  case '/api/document-search':return out({ok:true,matched:true,truncated:false,snippets:[{line:1,text:'<img>literal document'}]});
  case '/api/persona':return out({ok:true,body:'',version:1});
  case '/api/chat':
@@ -87,5 +90,15 @@ await check('Stored document search runs explicitly and never adds chat turns',a
  const text=E('docSearchResults').children[0].children[0].children[0].textContent;
  assert.equal(text,'<img>literal document');assert.equal(posts.length,n);
  E('docSearchInput').oninput();assert.equal(E('docSearchResults').children.length,0);
+});
+await check('Document upload requires explicit confirmation and no extra chat turn',async()=>{
+ const n=posts.length;const file=new File(['0123456789'],'test.txt');
+ E('docSearchUploadFile').files=[file];
+ await submit('docSearchUploadForm');assert.equal(uploadCount,0);
+ globalThis.confirm=()=>true;
+ await submit('docSearchUploadForm');assert.equal(uploadCount,1);
+ assert.equal(E('docUploadStatus').textContent,'저장 확인: test.txt');
+ assert.equal(posts.length,n);
+ assert.equal(E('docSearchFile').value,'a'.repeat(32));
 });
 console.log(JSON.stringify({results,posts})); if(results.some(x=>!x[1]))process.exitCode=1;
