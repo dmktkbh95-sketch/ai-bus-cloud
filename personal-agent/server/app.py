@@ -1203,6 +1203,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/document-search':
             self._handle_native_document_search()
             return
+        if path == '/api/document-search/upload':
+            self._handle_document_search_upload()
+            return
         if path == '/api/jobs':
             self._handle_job_create()
             return
@@ -1793,6 +1796,25 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._json(200, {'ok': True, 'matched': result['matched'],
                          'truncated': result['truncated'], 'snippets': result['snippets']})
+
+    def _handle_document_search_upload(self):
+        if not auth_token() or env_text('HARU_DOCUMENT_SEARCH') != '1':
+            self._error(403, '인증된 문서 검색 설정이 필요합니다.', code='document_search_disabled')
+            return
+        payload, problem = self._read_json(limit=3*1024*1024)
+        if problem:
+            self._error(*problem)
+            return
+        import document_search
+        try:
+            name, raw = document_search.prepare_search_upload(payload)
+            with closing(connect()) as con:
+                meta = attachments.save(con, name, raw, owner=conversation_owner())
+        except (ValueError, sqlite3.Error, OSError, attachments.AttachmentError):
+            self._error(400, 'UTF-8 텍스트 파일을 확인하세요. 최대 2MiB입니다.', code='invalid_document_upload')
+            return
+        self._json(201, {'ok': True, 'source': {'id': meta['id'],
+                    'filename': meta['filename'], 'size': meta['size']}})
 
     # -- 첨부(v0.4.3) ----------------------------------------------
 

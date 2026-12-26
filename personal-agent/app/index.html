@@ -105,6 +105,13 @@
         <details class="card source-search">
           <summary>저장된 문서에서 찾기</summary>
           <p class="hint">인증된 서버에 이미 올린 최근 텍스트 문서만 검색합니다. AI 답변을 생성하거나 대화를 저장하지 않습니다.</p>
+          <form id="docSearchUploadForm">
+            <label for="docSearchUploadFile">개인 서버에 새 텍스트 문서 저장 (선택 사항)</label>
+            <input class="input" id="docSearchUploadFile" type="file" accept=".txt,.md,.csv,.json,.log" required />
+            <p class="hint">UTF-8 텍스트, 최대 2MiB. 저장 버튼을 누르면 원본 파일이 개인 서버에 보관됩니다.</p>
+            <button class="btn" id="docSearchUpload" type="submit">파일 저장</button>
+            <p class="hint" id="docUploadStatus" role="status"></p>
+          </form>
           <button class="btn" type="button" id="docSearchLoad">문서 목록 불러오기</button>
           <form id="docSearchForm">
             <label for="docSearchFile">문서</label>
