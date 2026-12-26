@@ -1,5 +1,5 @@
 import {load, save, clear, uid} from './store.js';
-import {health, chatComplete, jobs, memories, messages, createJob, addMemory, deleteMemory, resolveBase, setToken, approveMemory, persona, savePersona, canApproveJob, approveAndRun, searchConversationSources} from './api.js';
+import {health, chatComplete, jobs, memories, messages, createJob, addMemory, deleteMemory, resolveBase, setToken, approveMemory, persona, savePersona, canApproveJob, approveAndRun, searchConversationSources, readConversationSource} from './api.js';
 import {heroCopy} from './agent.js';
 import {localDeadlineToIso, selectNextAction} from './next-action.mjs';
 import {createConversationSearch} from './conversation-search.mjs';
@@ -13,6 +13,13 @@ function list(id,items,render,empty){const root=$(id);root.replaceChildren();if(
 const sourceSearch=createConversationSearch({
   getConnection:()=>({connected:connected&&!connecting,epoch,base:settings.serverUrl}),
   search:searchConversationSources,
+  readSource:readConversationSource,
+  showDetail:detail=>{
+    $('sourceDetail').hidden=!detail;
+    $('sourceDetailMeta').textContent=!detail?'':detail.loading?'원문 확인 중…':detail.error?'원문을 조회할 수 없어요.':
+      (detail.role==='user'?'내 발언':'하루 답변')+' · '+detail.createdAt+(detail.truncated?' · 앞부분만 표시':' · 저장된 원문');
+    $('sourceDetailText').textContent=detail?.content||'';
+  },
   showStatus:text=>{$('sourceSearchStatus').textContent=text;},
   showResults:rows=>{
     const root=$('sourceSearchResults'); root.replaceChildren();
@@ -20,13 +27,16 @@ const sourceSearch=createConversationSearch({
       const row=el('li','','row'),body=el('div','','row-main');
       body.append(el('p',item.snippet,'row-title'),
                   el('p',item.conversationTitle+' · '+(item.role==='user'?'내 발언':'하루 답변')+' · '+item.createdAt,'row-meta'));
-      row.append(body);root.append(row);
+      const button=el('button','원문 보기','btn');button.type='button';
+      button.onclick=()=>{const pending=sourceSearch.open(item); if(!$('sourceDetail').hidden)$('sourceDetailClose').focus();return pending;};
+      row.append(body,button);root.append(row);
     }
   }
 });
 $('sourceSearchForm').onsubmit=e=>{e.preventDefault();return sourceSearch.run($('sourceSearchInput').value,$('sourceSearchRole').value);};
 $('sourceSearchRole').onchange=()=>sourceSearch.reset();
 $('sourceSearchInput').oninput=()=>sourceSearch.reset();
+$('sourceDetailClose').onclick=()=>sourceSearch.closeDetail();
 function approvalBlocked() {
   return !connected || connecting || busy || mutationCount > 0;
 }

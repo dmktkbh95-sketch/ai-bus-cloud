@@ -1,6 +1,7 @@
 """Real conversation search handler with synthetic SQLite only; no runtime startup."""
 import ast
 import sqlite3
+import re
 import tempfile
 import unittest
 from contextlib import closing
@@ -26,11 +27,11 @@ class SourceSearchTests(unittest.TestCase):
                 (3,'b','user','프로젝트 다른 사람','t3'),
                 (4,'c','user','프로젝트 과거 미확인 소유','t4'),
                 (5,'a','user','프로젝트 100X 일정','t5')])
-        wanted={'owned_conversation_clause','like_pattern','match_snippet','search_messages','_handle_conversation_search'}
+        wanted={'owned_conversation_clause','like_pattern','match_snippet','search_messages','_handle_conversation_search','read_conversation_source','_handle_conversation_source'}
         tree=ast.parse(SOURCE.read_text())
         nodes=[n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name in wanted]
         self.assertEqual({n.name for n in nodes},wanted)
-        self.ns={'conversation_owner':lambda:self.owner,'connect':connect,'closing':closing,'sqlite3':sqlite3,'parse_qs':parse_qs}
+        self.ns={'conversation_owner':lambda:self.owner,'connect':connect,'closing':closing,'sqlite3':sqlite3,'parse_qs':parse_qs,'re':re,'CONVERSATION_ID_OK':re.compile(r'^[A-Za-z0-9_-]{1,64}$')}
         exec(compile(ast.Module(body=nodes,type_ignores=[]),str(SOURCE),'exec'),self.ns)
 
     def request(self,query):
@@ -75,6 +76,57 @@ class SourceSearchTests(unittest.TestCase):
         fixture._require_auth=lambda:True
         ns['do_GET'](fixture)
         self.assertEqual(calls,['q=x&role=user'])
+
+    def source(self,query):
+        reply=[]
+        fixture=SimpleNamespace(_json=lambda code,body,**kw:reply.append((code,body)),
+                                _error=lambda status,message,**kw:reply.append((status,kw)),
+                                _db_error=lambda *args: self.fail('unexpected SQL error'))
+        self.ns['_handle_conversation_source'](fixture,urlparse('/api/conversations/source?'+query))
+        return reply[0]
+
+    def test_source_detail_exact_owner_role_and_message(self):
+        code,body=self.source('conversationId=a&messageId=1&role=user')
+        self.assertEqual(code,200)
+        self.assertEqual(body['source'],dict(conversationId='a',messageId=1,role='user',
+            content='프로젝트 100% 일정',createdAt='t1',truncated=False))
+        for q in ('conversationId=b&messageId=3&role=user',
+                  'conversationId=c&messageId=4&role=user',
+                  'conversationId=a&messageId=2&role=user',
+                  'conversationId=a&messageId=3&role=user',
+                  'conversationId=a&messageId=999&role=user'):
+            self.assertEqual(self.source(q)[0],404)
+
+    def test_source_detail_bounded_and_invalid_params(self):
+        with closing(self.ns['connect']()) as con, con:
+            con.execute("UPDATE messages SET content=? WHERE id=1",('가'*8100,))
+        code,body=self.source('conversationId=a&messageId=1&role=user')
+        self.assertEqual(code,200)
+        self.assertEqual(len(body['source']['content']),8000)
+        self.assertIs(body['source']['truncated'],True)
+        for q in ('conversationId=a&messageId=0&role=user',
+                  'conversationId=a&messageId=9007199254740992&role=user',
+                  'conversationId=a&messageId=1&messageId=2&role=user',
+                  'conversationId=a&messageId=1&role=user&role=assistant',
+                  'conversationId=a&messageId=1&role=unknown',
+                  'conversationId=a&messageId=1&role=user&q=x'):
+            self.assertEqual(self.source(q)[0],400)
+
+    def test_source_detail_route_is_behind_existing_auth(self):
+        source=ast.parse(SOURCE.read_text())
+        node=next(n for n in ast.walk(source) if isinstance(n,ast.FunctionDef) and n.name=='do_GET')
+        ns=dict(self.ns,urlparse=urlparse,time=SimpleNamespace(time=lambda:1),
+                PERSONA_PATH='/api/persona',CONVERSATIONS_PATH='/api/conversations',
+                CONVERSATION_SEARCH_PATH='/api/conversations/search')
+        exec(compile(ast.Module(body=[node],type_ignores=[]),str(SOURCE),'exec'),ns)
+        calls=[]
+        fixture=SimpleNamespace(path='/api/conversations/source?conversationId=a&messageId=1&role=user',
+            _require_auth=lambda:False,_handle_conversation_source=lambda url:calls.append(url.query))
+        ns['do_GET'](fixture)
+        self.assertEqual(calls,[])
+        fixture._require_auth=lambda:True
+        ns['do_GET'](fixture)
+        self.assertEqual(calls,['conversationId=a&messageId=1&role=user'])
 
     def test_filter_literal_percent_and_invalid_values(self):
         code,body=self.request('q=100%25&role=user')

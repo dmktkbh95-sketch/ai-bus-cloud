@@ -574,6 +574,22 @@ def search_messages(con, query, limit=50, *, role=None):
     } for row in rows]
 
 
+def read_conversation_source(con, conversation_id, message_id, role):
+    """One bounded original source, exact owner and role in the same SQL query."""
+    row = con.execute(
+        'SELECT m.id, m.conversation_id, m.role, substr(m.content,1,8000) AS content, '
+        '(length(m.content)>8000 OR instr(m.content,char(0))>0) AS truncated, m.created_at '
+        'FROM messages m JOIN conversations c ON c.id=m.conversation_id '
+        'WHERE c.owner=? AND c.id=? AND m.id=? AND m.role=?',
+        (conversation_owner(), conversation_id, message_id, role),
+    ).fetchone()
+    if row is None or not isinstance(row['content'], str):
+        return None
+    return {'conversationId': row['conversation_id'], 'messageId': row['id'],
+            'role': row['role'], 'content': row['content'], 'createdAt': row['created_at'],
+            'truncated': bool(row['truncated'])}
+
+
 def delete_conversation(con, conversation_id):
     """대화방과 그 메시지를 지운다. 없으면 None, 다른 소유자면 ConversationOwnerError."""
     row = con.execute('SELECT id, owner FROM conversations WHERE id = ?', (conversation_id,)).fetchone()
@@ -1092,6 +1108,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == CONVERSATION_SEARCH_PATH:
                 self._handle_conversation_search(url)
+                return
+            if path == '/api/conversations/source':
+                self._handle_conversation_source(url)
                 return
             if path == EXPORT_PATH:
                 self._handle_export(url)
@@ -1707,6 +1726,29 @@ class Handler(BaseHTTPRequestHandler):
             # A message role is evidence of the stored speaker, not authorization.
             result['roleFilter'] = role
         self._json(200, result)
+
+    def _handle_conversation_source(self, url):
+        query = parse_qs(url.query, keep_blank_values=True)
+        required = {'conversationId', 'messageId', 'role'}
+        if set(query) != required or any(len(values) != 1 for values in query.values()):
+            self._error(400, '원문 식별자를 확인하세요.', code='invalid_source_identity')
+            return
+        conversation_id, message_id, role = (query[k][0] for k in ('conversationId', 'messageId', 'role'))
+        if (not CONVERSATION_ID_OK.fullmatch(conversation_id)
+                or not re.fullmatch(r'[1-9][0-9]{0,15}', message_id)
+                or int(message_id) > 9007199254740991 or role not in ('user', 'assistant')):
+            self._error(400, '원문 식별자를 확인하세요.', code='invalid_source_identity')
+            return
+        try:
+            with closing(connect()) as con:
+                source = read_conversation_source(con, conversation_id, int(message_id), role)
+        except sqlite3.Error as err:
+            self._db_error(err, '대화 원문 조회')
+            return
+        if source is None:
+            self._error(404, '조회할 수 없는 원문입니다.', code='source_not_found')
+            return
+        self._json(200, {'ok': True, 'source': source})
 
     # -- 첨부(v0.4.3) ----------------------------------------------
 

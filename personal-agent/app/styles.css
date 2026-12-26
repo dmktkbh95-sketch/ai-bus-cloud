@@ -682,3 +682,7 @@ body {
 .source-search form { display: grid; gap: 8px; margin-top: 12px; }
 .source-search .row-title, .source-search .row-meta { overflow-wrap: anywhere; white-space: pre-wrap; }
 .source-search .list:empty, .source-search .hint:empty { display: none; }
+
+.source-detail { margin: 12px 0; padding: 12px; border: 1px solid currentColor; border-radius: 8px; }
+.source-detail[hidden] { display: none; }
+.source-detail-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow-y: auto; }

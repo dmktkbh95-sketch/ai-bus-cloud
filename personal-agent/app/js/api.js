@@ -50,6 +50,20 @@ export async function searchConversationSources(base, query, role) {
   return data;
 }
 
+export async function readConversationSource(base,item) {
+  if (!item || typeof item.conversationId!=='string' || !/^[A-Za-z0-9_-]{1,64}$/.test(item.conversationId) ||
+      !Number.isSafeInteger(item.messageId) || item.messageId<=0 || !['user','assistant'].includes(item.role))
+    throw Error('원문 식별자를 확인하세요.');
+  const data=await request(base,'/api/conversations/source?'+new URLSearchParams({
+    conversationId:item.conversationId,messageId:String(item.messageId),role:item.role}));
+  const src=data.source;
+  if (!src || src.conversationId!==item.conversationId || src.messageId!==item.messageId || src.role!==item.role ||
+      typeof src.content!=='string' || src.content.length>16000 || [...src.content].length>8000 ||
+      typeof src.createdAt!=='string' || src.createdAt.length>100 || typeof src.truncated!=='boolean')
+    throw Error('원문 응답을 확인할 수 없어요.');
+  return src;
+}
+
 export function createJob(base, payload) { return request(base, '/api/jobs', 'POST', payload); }
 export function addMemory(base, text) { return request(base, '/api/memories', 'POST', {text, source:'user'}); }
 export function deleteMemory(base,id) { return request(base, '/api/memories/' + encodeURIComponent(id), 'DELETE'); }
