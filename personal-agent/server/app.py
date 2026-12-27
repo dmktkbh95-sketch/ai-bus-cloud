@@ -10,7 +10,7 @@
   - 바인딩은 127.0.0.1. 외부 인터페이스(HARU_HOST=0.0.0.0 등)는 HARU_TOKEN이 없으면 기동을 거부한다.
   - HARU_TOKEN이 있으면 모든 /api/* 요청에 Authorization: Bearer <token> 또는 X-Haru-Token 헤더가 필요하다.
   - CORS는 HARU_ORIGINS(쉼표 구분) + 동일 출처 + Capacitor 앱 오리진만 허용한다(전체 허용 없음).
-  - 개인 런타임 외부 AI API는 항상 차단한다. 연구용 로컬 모델은 HARU_ENABLE_RESEARCH=1일 때만 호출된다.
+  - 개인 런타임의 직접 외부 모델 API 선택은 항상 차단한다. 연구용 로컬 모델은 HARU_ENABLE_RESEARCH=1일 때만 호출된다.
 
 계약(닷과 문서로 확정, docs/API.md)
   GET  /api/health
@@ -2186,7 +2186,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(provider, str) or not isinstance(model, str):
             self._error(400, 'provider/model 형식이 올바르지 않아요.')
             return
-        # 개인 런타임은 개발·검수 플래그와 무관하게 외부 모델 API를 거절한다.
+        # 개인 런타임은 개발·검수 플래그와 무관하게 직접 외부 모델 API 선택을 거절한다.
         if providers.external_selection_requested(provider):
             self._error(400, providers.RUNTIME_EXTERNAL_BLOCKED_MESSAGE, code=providers.EXTERNAL_BLOCKED_CODE)
             return

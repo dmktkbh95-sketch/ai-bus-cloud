@@ -7,7 +7,7 @@
 - OpenRouter는 모델 이름이 ':free'로 끝나야만 호출한다.
 - 외부 API는 HARU_ALLOW_EXTERNAL=1이 명시될 때만 쓴다. 기본값(local)은 로컬 모델뿐이다.
   키가 있다는 이유만으로 대화가 외부로 나가지 않게 하는 것이 이 파일의 기본 계약이다.
-- 제품 기본값은 **local-only**다. HARU_ALLOW_EXTERNAL은 개발·검수 전용 스위치이고,
+- 개인 런타임의 직접 외부 모델 API 선택은 차단한다. HARU_ALLOW_EXTERNAL은 개발·검수 전용 스위치이고,
   ①개발 제공자는 별도 플래그가 없으면 거절하며, 개인 런타임 API는 플래그와 무관하게 차단한다.
   ②자동 선택(auto)은 **플래그와 상관없이 항상 로컬**이다(외부로 자동 전환하지 않는다)
   ③외부 제공자가 실패하면 오류 그대로 끝난다(로컬·다른 제공자로 자동 폴백 없음).
@@ -100,7 +100,7 @@ EXTERNAL_BLOCKED_MESSAGE = (
 )
 # API 경계(app.py /api/chat)가 외부 제공자 직접 선택을 거절할 때 붙이는 기계용 code.
 EXTERNAL_BLOCKED_CODE = 'external_not_allowed'
-RUNTIME_EXTERNAL_BLOCKED_MESSAGE = '이 앱의 대화와 작업은 로컬 모델만 사용합니다. 외부 AI API는 사용할 수 없습니다.'
+RUNTIME_EXTERNAL_BLOCKED_MESSAGE = '이 앱의 대화와 작업에서 외부 모델 API를 직접 선택할 수 없습니다.'
 
 
 class ProviderError(Exception):
@@ -283,7 +283,7 @@ def _http_error(err, local=False):
 def external_allowed():
     """외부 AI API를 써도 되는지. 명시적으로 켜지 않으면 꺼진 상태다.
 
-    이 플래그는 **개발·검수 전용**이다(제품 런타임은 runtime_* 경계로 local-only). 켜지 않으면 외부 제공자를
+    이 플래그는 **개발·검수 전용**이다(개인 runtime_* 경계는 직접 외부 API 선택을 차단한다). 켜지 않으면 외부 제공자를
     직접 골라도 거절하고, 자동 선택은 플래그와 상관없이 로컬만 고른다(choose).
     """
     return (os.environ.get('HARU_ALLOW_EXTERNAL') or '').strip().lower() in ('1', 'true', 'yes', 'on')
@@ -305,16 +305,32 @@ def _require_runtime_provider(provider):
                             code=EXTERNAL_BLOCKED_CODE)
 
 
+def _runtime_unreachable(err):
+    """Do not direct personal runtime callers to the development external switch."""
+    return ProviderError('로컬 모델 연결을 확인해 주세요. 개인 런타임은 외부 모델 API 직접 선택을 차단합니다.',
+                         status=err.status, code=err.code)
+
+
 def runtime_chat(context, provider='', model=''):
-    """Personal chat/worker boundary; separate dev executors use chat()."""
+    """Block direct external API selection; not an endpoint or daemon egress proof."""
     _require_runtime_provider(provider)
-    return chat(context, provider=provider, model=model)
+    try:
+        return chat(context, provider=provider, model=model)
+    except ProviderError as err:
+        if err.code == LOCAL_UNREACHABLE_CODE:
+            raise _runtime_unreachable(err) from err
+        raise
 
 
 def runtime_stream_chat(context, provider='', model=''):
-    """Reject external selection before the first runtime streaming request."""
+    """Reject direct external selection before the first runtime streaming request."""
     _require_runtime_provider(provider)
-    yield from stream_chat(context, provider=provider, model=model)
+    try:
+        yield from stream_chat(context, provider=provider, model=model)
+    except ProviderError as err:
+        if err.code == LOCAL_UNREACHABLE_CODE:
+            raise _runtime_unreachable(err) from err
+        raise
 
 
 def research_enabled():

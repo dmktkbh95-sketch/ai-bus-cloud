@@ -570,21 +570,21 @@ POST /api/jobs/{id}/cancel  (state='running')
 | 제공자 | 조건 | 비고 |
 |---|---|---|
 | `ollama`(로컬) | 기본. **자동 선택(auto)의 유일한 후보** | 키 불필요 |
-| `gemini`/`groq`/`openrouter` | `HARU_ALLOW_EXTERNAL=1`(개발·검수 전용) + 키 + **직접 선택** | 자동 선택으로는 절대 고르지 않는다. 플래그가 없으면 직접 지정도 거절 |
+| `gemini`/`groq`/`openrouter` | `HARU_ALLOW_EXTERNAL=1`(개발·검수 전용) + 키 + **직접 선택** | 개인 런타임은 플래그와 무관하게 직접 선택 차단. 별도 개발·검수 호출에만 위 조건 적용 |
 | `openai_compatible`(연구용) | `HARU_ENABLE_RESEARCH=1` + 명시 선택 | **자동 후보에 절대 없음** |
 
 유료 제공자(OpenAI·Anthropic·Azure)는 호출 경로 자체가 없다(400).
 
 | 규칙 | 동작 |
 |---|---|
-| 외부 provider 선택 요청 (`/api/chat` body `provider`가 `gemini`·`groq`·`openrouter`) | **400** + `{"error": "이 앱의 대화와 작업은 로컬 모델만 사용합니다. …", "code": "external_not_allowed"}` (개발 플래그와 무관) |
+| 외부 provider 선택 요청 (`/api/chat` body `provider`가 `gemini`·`groq`·`openrouter`) | **400** + `{"error": "이 앱의 대화와 작업에서 외부 모델 API를 직접 선택할 수 없습니다. …", "code": "external_not_allowed"}` (개발 플래그와 무관) |
 | `HARU_ALLOW_EXTERNAL=1` | 별도 개발·검수 실행기에서만 기존 명시적 선택 기준으로 사용. 개인 런타임 차단은 유지 |
 | `auto`(`provider` 없음·`HARU_PROVIDER` 비움) | **플래그와 상관없이 로컬 고정**. 로컬이 없으면 503이고 외부로 자동 전환하지 않는다 |
 | 외부 provider 실패(401·429·5xx) | 그 오류 그대로 끝난다. 로컬·다른 제공자로 **자동 폴백 없음** |
 | 작업(`POST /api/jobs`의 `payload.provider`) | 생성은 막지 않는다(승인 화면이 본 내용 그대로). 실행 시 워커가 정책 오류로 `failed` + 한국어 사유를 남기고, 로컬로 대체하지 않는다 |
 
 - `/v1`(OpenAI 호환)은 외부 provider를 선택하거나 서버 기본 제공자가 외부이면 **403 `policy_blocked`**를 낸다(스트리밍 포함). `/api/chat`은 400 `external_not_allowed`로 알린다. 개인 런타임과 작업 워커에는 구형 `HARU_ALLOW_EXTERNAL=1`과 키가 있어도 이 제한이 적용된다. 별도 개발·검수 실행기의 명시적 기존 정책은 변경하지 않는다.
-- 개인 런타임을 로컬로 고정하는 이유: 모델·요금·데이터가 외부 모델 API로 나가지 않게 하기 위해서다. 기존 별도 개발·검수 실행기는 명시적 선택과 독립된 조건을 지킨다.
+- 이 변경은 개인 런타임의 **직접 외부 모델 제공자 API 선택**만 차단한다. `policy.externalAllowed=false`는 이 직접 선택 정책을 뜻하고, `providers`의 외부 키 존재 표시나 전체 네트워크 egress 검증 결과와는 다르다. 기존 로컬 provider의 명시 허용 목록 및 Ollama의 모델 선택 규칙은 그대로이며, 원격 허용 서버나 로컬 데몬이 외부로 중계하는지 증명하지 않는다. 엄격한 오프라인 실행에는 별도의 endpoint·모델·데몬 egress 검증이 필요하다. 기존 별도 개발·검수 실행기의 정책은 변경하지 않는다.
 
 ### 로컬 provider 주소 제한 (v0.3.0, 닷 지적)
 

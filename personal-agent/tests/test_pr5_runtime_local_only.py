@@ -92,6 +92,18 @@ class RuntimeLocalOnly(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_runtime_unreachable_does_not_suggest_enabling_dev_external_api(self):
+        context = {'messages': []}
+        with patch.object(providers, 'ollama_status', return_value={'reachable': False, 'models': []}):
+            for call in (lambda: providers.runtime_chat(context),
+                         lambda: next(providers.runtime_stream_chat(context))):
+                with self.assertRaises(providers.ProviderError) as raised:
+                    call()
+                self.assertEqual(raised.exception.code, providers.LOCAL_UNREACHABLE_CODE)
+                self.assertEqual(raised.exception.status, 503)
+                self.assertNotIn('HARU_ALLOW_EXTERNAL', str(raised.exception))
+        self.assertEqual(self.calls, [])
+
     def test_native_chat_blocks_external_selection_with_legacy_flag_and_keys(self):
         for name in ('gemini', 'groq', 'openrouter'):
             with self.subTest(provider=name):
