@@ -99,7 +99,7 @@
 금지 사항(이 파일이 지키는 계약)
   - subprocess·os.system·shell 없음.
   - 파일 쓰기 없음(DB의 jobs 행 갱신만).
-  - 모델 호출 외의 외부 네트워크 없음(직접 HTTP를 만들지 않고 providers.chat만 쓴다).
+  - 모델 호출 외의 외부 네트워크 없음(직접 HTTP를 만들지 않고 providers.runtime_*를 쓴다).
   - payload의 문자열을 명령·인자로 해석하지 않는다. 모델에 넘길 메시지 텍스트일 뿐이다.
 """
 
@@ -849,7 +849,7 @@ def _describe_error(err):
 def process(job_id, chat=None, timeout=None, stream=None):
     """클레임된 작업 1건을 처리한다. 끝난 상태('done'|'failed'|None)를 돌려준다.
 
-    모델 호출은 기본으로 `providers.stream_chat`을 쓴다(v0.4.3) — 타임아웃으로 응답 대기를 포기할 때
+    모델 호출은 기본으로 `providers.runtime_stream_chat`을 쓴다(v0.4.3) — 타임아웃으로 응답 대기를 포기할 때
     그때까지 받은 조각을 `result`에 남기기 위해서다(비스트림 응답은 완료 시점에 한 번에 오므로
     포기하는 순간에 쓸 텍스트가 없다). `chat`을 주면 그 함수로 비스트림 호출을 한다(테스트용 기존 경로).
     `stream`을 주면 그 제너레이터로 스트림 호출을 한다(테스트용).
@@ -912,7 +912,7 @@ def process(job_id, chat=None, timeout=None, stream=None):
         return 'failed' if _finish(job_id, attempt, error=jobs.EVIDENCE_WRITE_FAILED_ERROR,
                                    code=jobs.EVIDENCE_WRITE_FAILED_CODE) else None
 
-    chat_fn = chat or providers.chat
+    chat_fn = chat or providers.runtime_chat
     # 기본(주입 없음)은 스트림 — 부분 결과를 모을 수 있는 유일한 경로다. chat을 주입한 테스트는
     # 지금까지처럼 비스트림으로 돌린다(부분 텍스트가 없으므로 타임아웃 result는 NULL).
     if stream is not None:
@@ -920,7 +920,7 @@ def process(job_id, chat=None, timeout=None, stream=None):
     elif chat is not None:
         stream_fn = None
     else:
-        stream_fn = providers.stream_chat
+        stream_fn = providers.runtime_stream_chat
     limit = job_timeout() if timeout is None else timeout
     # 동시 호출 상한(MAX_CONCURRENT_CALLS=1): 슬롯은 실제 호출 스레드가 끝날 때 반납된다(v0.4.0).
     # 대기 상한(HARU_SLOT_WAIT)을 넘기면 모델을 부르지 않고 failed + slot_timeout으로 끝낸다.
