@@ -103,3 +103,41 @@ class ContactResolutionContract(unittest.TestCase):
 
     def test_nonrecord_inside_snapshot_fails_closed(self):
         self.assertEqual(self.resolve([self.row(), None]), {"state": "invalid_evidence"})
+
+    def test_conservative_public_tld_syntax(self):
+        for value in ("person@alpha.x", "person@alpha.1a", "person@alpha.a-b",
+                      "person@alpha.xn--", "person@alpha.xn---a"):
+            with self.subTest(value=value):
+                self.assertEqual(self.resolve([self.row(address=value)]), {"state": "invalid_evidence"})
+        for value in ("person@alpha.kr", "person@alpha.example", "person@alpha.xn--p1ai"):
+            with self.subTest(value=value):
+                self.assertEqual(self.resolve([self.row(address=value)])["state"], "resolved")
+
+    def test_reject_subclass_values_before_comparison(self):
+        class EvilStr(str):
+            def __eq__(self, other):
+                return True
+            def __ne__(self, other):
+                return False
+            __hash__ = str.__hash__
+        for field, value in (("owner", EvilStr("owner-evil")), ("entity", EvilStr("entity-evil")),
+                             ("source_id", EvilStr("source-1")), ("evidence_id", EvilStr("ev-1")),
+                             ("address", EvilStr("person@alpha.example"))):
+            with self.subTest(field=field):
+                self.assertEqual(self.resolve([self.row(**{field: value})]), {"state": "invalid_evidence"})
+        with self.assertRaises(ValueError):
+            self.resolve([], owner=EvilStr("owner-a"))
+
+    def test_reject_custom_containers_and_mapping_keys(self):
+        class EvilList(list): pass
+        class EvilTuple(tuple): pass
+        class EvilDict(dict):
+            def get(self, *args):
+                return True
+        class EvilKey(str): pass
+        for rows in (EvilList([self.row()]), EvilTuple([self.row()])):
+            with self.subTest(rows=type(rows)), self.assertRaises(ValueError):
+                self.resolve(rows)
+        self.assertEqual(self.resolve([EvilDict(self.row())]), {"state": "invalid_evidence"})
+        row = {EvilKey(k): v for k, v in self.row().items()}
+        self.assertEqual(self.resolve([row]), {"state": "invalid_evidence"})
