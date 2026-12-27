@@ -4,6 +4,7 @@ This offline adapter never fetches a document, sends data, dispatches a task,
 or converts a claimed response into a token-authenticated live relay event.
 """
 import json
+from datetime import datetime
 import re
 import sys
 
@@ -25,15 +26,27 @@ def _unique(pairs):
     return out
 
 
+def _valid_timestamp(v):
+    if type(v) is not str or not 0<len(v)<=80:return False
+    try:
+        dt=datetime.fromisoformat(v.replace('Z','+00:00'))
+    except ValueError:
+        return False
+    return dt.tzinfo is not None and dt.utcoffset() is not None
+
+
 def observe(expected,document,*,expected_source=None):
     if expected_source is not None and (type(expected_source) is not str or not DOC_SOURCE.fullmatch(expected_source)):
         raise ValueError('invalid_expected_source')
     if (type(expected) is not dict or not 1<=len(expected)<=32 or any(type(k) is not str or not IDENT.fullmatch(k) or type(v) is not str or v not in ACTORS for k,v in expected.items())
             or type(document) is not str or len(document)>MAX_DOC or len(document.encode('utf-8'))>MAX_DOC):
         raise ValueError('invalid_observation')
-    bound,conflicts,unbound=set(),set(),set()
+    bound,conflicts,unbound,warnings=set(),set(),set(),set()
     for raw in document.splitlines():
         line=raw.strip()
+        stripped=line.lstrip('\ufeff\u200b\u200c\u200d')
+        if stripped!=line and stripped.startswith('{'):
+            warnings.add('noncanonical_ack_prefix'); line=stripped
         match=PLAINTEXT.fullmatch(line)
         if match:
             unbound.add(match.group(1));continue
@@ -49,12 +62,12 @@ def observe(expected,document,*,expected_source=None):
                       obj.get('status')=='read confirmed' and obj.get('source_url')==expected_source)
         valid=((standard or source_bound) and type(obj.get('v')) is int and obj['v']==1 and
                obj.get('from')==expected[reply] and obj.get('to')=='Dot' and
-               ('timestamp' not in obj or type(obj['timestamp']) is str and 0<len(obj['timestamp'])<=80))
+               ('timestamp' not in obj or _valid_timestamp(obj['timestamp'])))
         if valid:bound.add(reply)
         else:conflicts.add(reply)
     bound-=conflicts
     return {'bound_ack_ids':sorted(bound),'conflicting_ids':sorted(conflicts),'pending_ids':sorted(set(expected)-bound),
-            'unbound_actor_claims':sorted(unbound),'transport':'supplied_document_snapshot',
+            'unbound_actor_claims':sorted(unbound),'warnings':sorted(warnings),'transport':'supplied_document_snapshot',
             'provider_identity_verified':False,'automatic_delivery_verified':False,'execution_authorized':False}
 
 

@@ -7,6 +7,7 @@ as a completed task. Only fixed synthetic TASKS text enters ai_work_orders.
 from contextlib import closing
 import hashlib
 import json
+import math
 from pathlib import Path
 import sqlite3
 
@@ -31,8 +32,13 @@ REQUIRED_FIELDS = frozenset(("task_id","task_sha256","dispatch_sha256",
                              "provider","model","template_index","approved"))
 
 
+def _valid_now(now):
+    return type(now) in (int,float) and math.isfinite(now) and 0<=now<=10**12
+
 def plan(catalog_dir, queue_db, dispatch_catalog, approvals, manifest, *, now):
     """Validate explicit local mapping; produce only fixed-template work descriptors."""
+    if not _valid_now(now):
+        raise ValueError("invalid_now")
     if (not isinstance(manifest, dict) or set(manifest) != {"purpose","entries"}
             or manifest["purpose"] != PURPOSE or not isinstance(manifest["entries"], list)
             or len(manifest["entries"]) > 32):
@@ -136,7 +142,10 @@ def candidate_status(path):
                    and _key(provider,model,template)==oid)
         digest = None
         if matched and state=="returned" and isinstance(reply,str) and 0<len(reply)<=200000 and reply.strip():
-            digest=hashlib.sha256(reply.encode()).hexdigest()
+            try:
+                digest=hashlib.sha256(reply.encode()).hexdigest()
+            except UnicodeError:
+                matched=False
         result.append({"task_id":tid,"order_id":oid,"task_sha256":td,"dispatch_sha256":dd,
                        "state":state if matched else "identity_mismatch",
                        "candidate_sha256":digest,

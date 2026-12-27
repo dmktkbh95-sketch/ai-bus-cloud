@@ -42,8 +42,10 @@ class QueueTests(unittest.TestCase):
         def check(entries):
             b=json.dumps({'artifact_manifest':entries}).encode(); return verify_manifest(b,hashlib.sha256(b).hexdigest(),root)
         entry={'file':'a.py','bytes':3,'sha256':hashlib.sha256(b'abc').hexdigest()};self.assertTrue(check([entry])['all_valid']);(root/'a.py').write_bytes(b'xyz');self.assertFalse(check([entry])['all_valid'])
-        with self.assertRaises(ValueError):check([{**entry,'file':'../a.py'}])
-        with self.assertRaises(ValueError):check([entry,entry])
+        # Fail-closed contract: malformed/traversal/duplicate entries return
+        # all_valid=False with MALFORMED instead of raising.
+        out=check([{**entry,'file':'../a.py'}]);self.assertFalse(out['all_valid']);self.assertEqual(out['files'][0][1],'MALFORMED')
+        out=check([entry,entry]);self.assertFalse(out['all_valid']);self.assertEqual(out['files'][1][1],'MALFORMED')
         with self.assertRaises(ValueError):verify_manifest(b'{}','0'*64,root)
         (root/'link.py').symlink_to(root/'a.py');self.assertFalse(check([{**entry,'file':'link.py'}])['all_valid'])
     def test_invalid_task(self):
