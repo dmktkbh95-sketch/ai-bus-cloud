@@ -58,6 +58,39 @@ def _hourly_evidence(stamps, now):
             "basis": "current_matched_review_chain_not_historical_audit"}
 
 
+def _dependency_frontier(originals, accepted, reasons):
+    """Attribute unfinished canonical tasks to distinct unresolved root prerequisites.
+
+    This is an evidence-chain diagnostic, not an estimate of dispatchability.
+    Counts include unscoped dependents; resolving a root alone does not
+    guarantee they can run. Only canonical identifiers and fixed reason codes
+    are included.
+    """
+    missing = {
+        ident: sorted(set(task["depends_on"]) - accepted)
+        for ident, task in originals.items() if ident not in accepted
+    }
+    memo = {}
+
+    def roots(ident):
+        if ident not in memo:
+            parents = missing[ident]
+            memo[ident] = (set().union(*(roots(parent) for parent in parents))
+                           if parents else {ident})
+        return memo[ident]
+
+    impact = Counter()
+    direct = {ident: parents for ident, parents in missing.items() if parents}
+    for ident in direct:
+        impact.update(roots(ident))
+    return {
+        "missing_direct": direct,
+        "roots": [{"task_id": ident, "dependent_count": count, "reason": reasons[ident]}
+                  for ident, count in sorted(impact.items(), key=lambda pair: (-pair[1], pair[0]))],
+        "basis": "current_canonical_review_chain_not_dispatch_permission",
+    }
+
+
 def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
     if type(now) is not int or now < 0:
         raise ValueError("invalid_observation_time")
@@ -208,6 +241,7 @@ def readiness(catalog_dir, db_path, dispatch_catalog, approvals, *, now):
             "recorded_package_throughput": _hourly_evidence(package_effective_review, now),
             "package_counts": {k: dict(v) for k,v in sorted(by_package.items())},
             "task_reasons": reasons,
+            "dependency_frontier": _dependency_frontier(originals, accepted, reasons),
             "next_candidate_ids": [i for i,r in reasons.items() if r in
                                    ("ready_candidate","unadmitted_candidate")][:50],
             "independent_reverification_performed": False, "dispatch_authorized": False}
