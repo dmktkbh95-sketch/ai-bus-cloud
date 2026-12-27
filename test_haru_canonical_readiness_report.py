@@ -62,6 +62,30 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(r["task_reasons"]["UX-01-2"],"dependency_evidence_missing")
         self.assertFalse(r["dispatch_authorized"])
 
+    def test_dependency_frontier_exposes_transitive_blockers_without_approval(self):
+        self.scopes(["UX-01-1", "UX-01-2"])
+        before = [p.read_bytes() for p in (self.db, self.catalog, self.approval)]
+        report = self.report()
+        impact = report.get("dependency_frontier", {})
+        self.assertIn("UX-01-4", impact.get("missing_direct", {}))
+        self.assertEqual(impact["missing_direct"]["UX-01-4"], ["UX-01-3"])
+        roots = {row["task_id"]: row for row in impact["roots"]}
+        self.assertEqual(roots["UX-01-1"]["dependent_count"], 3)
+        self.assertEqual(roots["UX-01-1"]["reason"], "unadmitted_candidate")
+        self.assertEqual(roots["UX-02-1"]["reason"], "missing_scope")
+        self.assertFalse(report["dispatch_authorized"])
+        self.assertEqual(before, [p.read_bytes() for p in (self.db, self.catalog, self.approval)])
+
+    def test_dependency_frontier_moves_only_after_reviewed_chain(self):
+        tasks = self.scopes(["UX-01-1", "UX-01-2"])
+        self.complete(tasks[0])
+        report = self.report()
+        roots = {row["task_id"]: row for row in report.get("dependency_frontier", {}).get("roots", [])}
+        self.assertNotIn("UX-01-1", roots)
+        self.assertIn("UX-01-2", roots)
+        self.assertEqual(roots["UX-01-2"]["dependent_count"], 2)
+        self.assertEqual(roots["UX-01-2"]["reason"], "unadmitted_candidate")
+
     def test_failed_rows_reconcile_with_primary_blockers_without_double_counting(self):
         # Synthetic reproduction of #170: ten visible failures and one
         # failed dependent whose prerequisite has no bound review.
