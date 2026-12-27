@@ -114,6 +114,7 @@ import uuid
 from contextlib import closing
 from datetime import datetime, timezone
 
+import action_preview
 import context
 import evidence as evidence_store
 import jobs
@@ -978,6 +979,17 @@ def process(job_id, chat=None, timeout=None, stream=None):
     # 정상 완료 — 증거 갱신을 결과 저장과 분리한다(v0.3.0).
     # 갱신이 실패해도 실행은 되돌릴 수 없으므로 결과는 그대로 남기고 evidence_incomplete로 표시만 한다.
     returned = _returned_evidence(evidence, result)
+    # PR #5 observation-only port: audit model proposals through the existing
+    # server guard. The current job is already approved for generation only;
+    # the preview can never stage, approve, or execute the proposed action.
+    if action_preview.is_candidate(result.get('reply')):
+        try:
+            with closing(_connect()) as con, con:
+                preview = action_preview.preview_model_reply(result['reply'], message, con)
+        except sqlite3.Error:
+            preview = action_preview.evidence_unavailable()
+        if preview is not None:
+            returned['guard'] = preview
     evidence_ok = _update_evidence(job_id, attempt, returned)
     finished = _finish(job_id, attempt, result=result.get('reply'))
     if finished and not evidence_ok:
