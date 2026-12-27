@@ -16,6 +16,7 @@ import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import MappingProxyType
 from urllib.parse import parse_qs,urlsplit
 
 # Legacy governed handoff peers remain exactly these three. Additional
@@ -62,10 +63,10 @@ def _private_path(path):
 
 class LiveEventBus:
     def __init__(self,path,tokens):
-        if (type(tokens) is not dict or not ACTORS<=set(tokens)<=SUPPORTED_ACTORS or any(type(v) is not str or not TOKEN.fullmatch(v) for v in tokens.values())
+        if (type(tokens) is not dict or any(type(k) is not str for k in tokens) or not ACTORS<=set(tokens)<=SUPPORTED_ACTORS or any(type(v) is not str or not TOKEN.fullmatch(v) for v in tokens.values())
                 or len(set(tokens.values()))!=len(tokens)):
             raise ValueError('distinct_peer_tokens_required')
-        self.tokens=dict(tokens);self.path=_private_path(path);self.changed=threading.Condition()
+        self.tokens=MappingProxyType(dict(tokens));self.path=_private_path(path);self.changed=threading.Condition()
         try:
             fd=os.open(self.path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600);os.close(fd)
         except FileExistsError:pass
@@ -123,7 +124,7 @@ class LiveEventBus:
         """Trusted local read only, no HTTP route; bound to sender/offer.
         Return at most two ACKs so contradictory evidence cannot be hidden.
         """
-        if actor not in ACTORS:raise ValueError('invalid_actor')
+        if type(actor) is not str or actor not in ACTORS:raise ValueError('invalid_actor')
         _id(offer_id)
         with closing(self._db()) as db:
             db.execute('PRAGMA query_only=ON')

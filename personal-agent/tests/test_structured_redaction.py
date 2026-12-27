@@ -45,5 +45,10 @@ class Redaction(unittest.TestCase):
                          redaction.project(dict(reversed(list(self.record.items()))),
                                            dict(reversed(list(self.policy.items())))))
 
+    def test_invisible_or_surrogate_policy_values_rejected(self):
+        for value in ['ready\u200b', 'ready\n', '\ud800']:
+            with self.subTest(value=repr(value)), self.assertRaisesRegex(ValueError, '^invalid_policy$'):
+                redaction.project({'stage': value}, {'stage': (value,)})
+
 if __name__ == '__main__':
     unittest.main()

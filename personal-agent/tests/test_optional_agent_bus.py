@@ -33,4 +33,13 @@ class OptionalPeers(unittest.TestCase):
   b.publish('ollama',self.ping('bird'))
   self.assertEqual(len(b.read('bird',0,0)['events']),1)
   self.assertEqual(b.read('perplexity',0,0)['events'],[])
+ def test_handoff_snapshot_rejects_nonstring_actor(self):
+  b=LiveEventBus(self.root/'bus',self.core)
+  for actor in (['dot'],None,1,True):
+   with self.assertRaises(ValueError):b.handoff_ack_snapshot(actor,'p1')
+ def test_subclass_key_and_immutable_tokens(self):
+  class S(str):pass
+  with self.assertRaises(ValueError):LiveEventBus(self.root/'bad',{S('dot'):self.core['dot'],'muse':self.core['muse'],'gemini':self.core['gemini']})
+  b=LiveEventBus(self.root/'bus',self.core)
+  with self.assertRaises(TypeError):b.tokens['attacker']=secrets.token_urlsafe(32)
 if __name__=='__main__':unittest.main()

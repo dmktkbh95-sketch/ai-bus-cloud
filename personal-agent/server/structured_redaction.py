@@ -6,6 +6,7 @@ detector, image/PDF redactor, or publication authorization. No IO occurs.
 """
 import json
 import re
+import unicodedata
 
 _FIELD = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 
@@ -13,7 +14,8 @@ _FIELD = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 def _safe_scalar(value):
     return (type(value) is bool
             or (type(value) is int and -(2**53 - 1) <= value <= 2**53 - 1)
-            or (type(value) is str and len(value) <= 128))
+            or (type(value) is str and len(value) <= 128
+                and all(unicodedata.category(ch) not in ("Cc", "Cf", "Cs") for ch in value)))
 
 
 def project(record, policy):

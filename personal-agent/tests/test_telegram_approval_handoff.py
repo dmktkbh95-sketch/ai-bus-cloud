@@ -190,6 +190,10 @@ class TelegramApprovalHandoffTest(unittest.TestCase):
         self.assertEqual(self.handle(self.cb('ha1:'+('a'*32)),now=True)['status'],'rejected')
         for binding in (OwnerBinding('local',101,202), OwnerBinding(OWNER,True,202), OwnerBinding(OWNER,101,101)):
             with self.assertRaises(ValueError): self.issue(binding=binding)
+        stale=sent(text=self.preview['text']);stale['date']=NOW-301
+        with self.assertRaises(ValueError):
+            issue_buttons(self.con,binding=self.binding,sent_message=stale,job_id=1,
+                          expected_action_hash=self.action_hash,now=NOW)
 
 
 if __name__=='__main__': unittest.main()

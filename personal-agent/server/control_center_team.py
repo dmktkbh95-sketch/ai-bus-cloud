@@ -170,6 +170,7 @@ def adjudicate_public(task, roster, plan, proposals, reviews, verify_owner, veri
                 or criterion not in task['criteria'] or row['criterion_digest'] != task['criteria'][criterion]
                 or type(row['result']) is not str or row['result'] not in ('pass','fail','unknown')
                 or not _digest(evidence) or evidence in candidates or evidence in review_digests
+                or evidence in {plan['plan_digest'],round_id,task['scope_digest'],row['criterion_digest']}
                 or (candidate,criterion) in review_slots):
             raise ValueError('invalid_critique_binding')
         review_slots.add((candidate,criterion));review_digests.add(evidence)

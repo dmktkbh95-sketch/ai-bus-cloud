@@ -141,7 +141,8 @@ def issue_buttons(con, *, binding, sent_message, job_id, expected_action_hash, n
     """
     if (not _valid_binding(binding) or not _positive(now, MAX_JOB - MAX_TTL) or
             type(ttl_seconds) is not int or not 1 <= ttl_seconds <= MAX_TTL or
-            not _direct_message(sent_message, binding, now) or con.in_transaction):
+            not _direct_message(sent_message, binding, now) or now - sent_message['date'] > ttl_seconds
+            or con.in_transaction):
         raise ValueError('invalid_preview_binding')
     try:
         con.execute('BEGIN IMMEDIATE')

@@ -2199,7 +2199,7 @@ def main():
               and legacy_job.get('state') == 'pending_approval', str(legacy_job)[:200])
 
         # 15-i) TTL 환경변수 — 0 이하·해석 불가는 기본값 1800으로 되돌린다
-        for bad in ('0', '-5', 'abc', ''):
+        for bad in ('0', '-5', 'abc', '', 'inf', '-inf', 'nan', '1e30', '86401'):
             os.environ['HARU_APPROVAL_TTL_SEC'] = bad
             check('HARU_APPROVAL_TTL_SEC=%r → 기본 1800' % bad, app.jobs.approval_ttl_sec() == 1800,
                   str(app.jobs.approval_ttl_sec()))
@@ -4545,7 +4545,7 @@ def main():
         cas_attempts = []
         real_cas = app.jobs._invalidate_approval_cas
 
-        def always_zero_cas(con_, job_id_, approved_hash_, reason_, when_):
+        def always_zero_cas(con_, job_id_, approved_hash_, reason_, when_, approval_token=None):
             cas_attempts.append(reason_)
             fresh = con_.execute('SELECT %s FROM jobs WHERE id = ?' % app.jobs._COLUMNS,
                                  (job_id_,)).fetchone()

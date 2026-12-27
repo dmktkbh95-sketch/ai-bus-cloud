@@ -178,7 +178,14 @@ def propose_continuation(con,owner_scope,text,verify_owned):
     try:ids,refs=_snapshot(con,owner_scope,kind,ref)
     except (sqlite3.Error,ValueError,TypeError):return _result('unverified')
     if not ids:return _result('not_found')
-    if len(ids)>1:return _result('ambiguous',choices=ids[:MAX_CHOICES],more=len(ids)>MAX_CHOICES)
+    if len(ids)>1:
+        try:
+            for job_id in ids:
+                _,candidate_refs=_snapshot(con,owner_scope,'job',job_id)
+                if not candidate_refs or not all(_trusted(verify_owned,row) for row in candidate_refs):
+                    return _result('unverified')
+        except (sqlite3.Error,ValueError,TypeError):return _result('unverified')
+        return _result('ambiguous',choices=ids[:MAX_CHOICES],more=len(ids)>MAX_CHOICES)
     if not refs or not all(_trusted(verify_owned,row) for row in refs):return _result('unverified')
     last=refs[-1];proposal={'kind':'continue_verified_job','sourceJobId':ids[0],
         'sourceRevision':last['revision'],'resultRefs':refs[-MAX_PROPOSAL_REFS:],

@@ -113,4 +113,16 @@ class TestContinuation(unittest.TestCase):
         self.assertFalse(recheck_continuation(self.con,OWNER,p,self.verifier(OWNER)))
 
 
+    def test_alias_unicode_normalization_matches(self):
+        import unicodedata
+        self.record(101,alias='가상 브랜드')
+        outcome=self.propose(unicodedata.normalize('NFD','가상  브랜드')+' 건 이어서 해')
+        self.assertEqual(outcome['state'],'pending_approval')
+        self.assertEqual(outcome['proposal']['sourceJobId'],101)
+
+    def test_ambiguous_candidates_are_reverified(self):
+        self.record(101);self.record(202);self.allowed.clear()
+        outcome=self.propose('가상브랜드 건 이어서 해')
+        self.assertEqual(outcome['state'],'unverified');self.assertEqual(outcome['candidateJobIds'],[])
+
 if __name__=='__main__':unittest.main()
