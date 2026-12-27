@@ -14,6 +14,7 @@ AGENTS=frozenset(("gpt","gemini","deepseek","buddy","groq"))
 # An expired worker might still be running. Review-required slots are not freed
 # automatically; independent reconciliation is needed before resuming capacity.
 MAX_UNRESOLVED=2
+MAX_TOTAL_LEASE_SECONDS=3600
 def _id(v):
     if not isinstance(v,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",v):
         raise ValueError("invalid_id")
@@ -38,6 +39,9 @@ def init(con):
       CHECK(state IN ('queued','leased','submitted','review_required')),
       lease_hash TEXT, lease_until INTEGER, result_digest TEXT,
       PRIMARY KEY(cycle,task))""")
+    cols={r[1] for r in con.execute("PRAGMA table_info(dev_mailbox)")}
+    if "leased_at" not in cols:
+        con.execute("ALTER TABLE dev_mailbox ADD COLUMN leased_at INTEGER")
     con.commit()
 
 def offer(con,cycle,task,recipient,candidate_digest,*,actor):
@@ -46,6 +50,7 @@ def offer(con,cycle,task,recipient,candidate_digest,*,actor):
     """
     if _actor(actor)!="gpt": raise PermissionError("coordinator_required")
     _id(cycle); _actor(recipient); _digest(candidate_digest)
+    if recipient==actor: raise ValueError("self_assignment_forbidden")
     if task not in NEXT: raise ValueError("unknown_task")
     con.execute("BEGIN IMMEDIATE")
     try:
@@ -55,7 +60,7 @@ def offer(con,cycle,task,recipient,candidate_digest,*,actor):
             con.commit(); return False
         row=con.execute("SELECT state FROM dev_proposals WHERE cycle=? AND task=?",(cycle,task)).fetchone()
         if row!=("proposed",): raise ValueError("not_pending")
-        con.execute("INSERT INTO dev_mailbox VALUES(?,?,?,?,?,'queued',NULL,NULL,NULL)",(cycle,task,actor,recipient,candidate_digest))
+        con.execute("INSERT INTO dev_mailbox(cycle,task,sender,recipient,candidate_digest,state) VALUES(?,?,?,?,?,'queued')",(cycle,task,actor,recipient,candidate_digest))
         con.commit(); return True
     except BaseException:
         con.rollback(); raise
@@ -79,7 +84,8 @@ def claim(con,*,actor,now,lease_seconds=300):
         if row is None:
             con.commit(); return None
         token=secrets.token_hex(32)
-        con.execute("UPDATE dev_mailbox SET state='leased',lease_hash=?,lease_until=? WHERE cycle=? AND task=?",(_token_hash(token),now+lease_seconds,row[0],row[1]))
+        cur=con.execute("UPDATE dev_mailbox SET state='leased',lease_hash=?,lease_until=?,leased_at=? WHERE cycle=? AND task=? AND state='queued'",(_token_hash(token),now+lease_seconds,now,row[0],row[1]))
+        if cur.rowcount!=1: raise ValueError("claim_conflict")
         con.commit()
         return {"cycle":row[0],"task":row[1],"candidate_digest":row[2],"lease_token":token,"lease_until":now+lease_seconds}
     except BaseException:
@@ -90,9 +96,9 @@ def heartbeat(con,cycle,task,token,*,actor,now,lease_seconds=300):
     if type(lease_seconds) is not int or not 1<=lease_seconds<=900: raise ValueError("invalid_lease_duration")
     with con:
         _expire(con,now)
-        cur=con.execute("""UPDATE dev_mailbox SET lease_until=MAX(lease_until,?)
-          WHERE cycle=? AND task=? AND recipient=? AND state='leased' AND lease_hash=? AND lease_until>?""",
-          (now+lease_seconds,cycle,task,actor,h,now))
+        cur=con.execute("""UPDATE dev_mailbox SET lease_until=MIN(MAX(lease_until,?),leased_at+?)
+          WHERE cycle=? AND task=? AND recipient=? AND state='leased' AND lease_hash=? AND lease_until>? AND leased_at IS NOT NULL AND lease_until<leased_at+?""",
+          (now+lease_seconds,MAX_TOTAL_LEASE_SECONDS,cycle,task,actor,h,now,MAX_TOTAL_LEASE_SECONDS))
         return cur.rowcount==1
 
 def submit(con,cycle,task,token,result_digest,*,actor,now):
