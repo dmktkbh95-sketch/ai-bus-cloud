@@ -565,7 +565,7 @@ POST /api/jobs/{id}/cancel  (state='running')
 
 ## 4. 제공자 정책
 
-제품 런타임의 기본값은 **local-only**다. `HARU_ALLOW_EXTERNAL`은 **개발·검수 전용** 스위치이고, 제품 기본 동작을 바꾸는 설정이 아니다.
+개인 런타임은 **직접 외부 모델 API 선택을 차단**한다. `HARU_ALLOW_EXTERNAL`은 **개발·검수 전용**이며 개인 런타임의 직접 선택 정책을 바꾸지 않는다.
 
 | 제공자 | 조건 | 비고 |
 |---|---|---|
@@ -662,7 +662,7 @@ HARU_ENABLE_RESEARCH=1 python3 server/app.py       # 그리고 앱 설정에서 
 | `HARU_PORT` (예전 `PORT`) | `8000` | 포트 |
 | `HARU_TOKEN` | 없음 | 있으면 모든 `/api/*` 인증. 외부 바인딩 시 필수 |
 | `HARU_ORIGINS` | 없음 | 추가 CORS 허용 오리진(쉼표 구분) |
-| `HARU_ALLOW_EXTERNAL` | 꺼짐 | **개발·검수 전용.** `1`이면 무료 외부 API를 직접 선택할 수 있다. 제품 기본값은 local-only이고 auto는 이 플래그와 무관하게 로컬 고정 |
+| `HARU_ALLOW_EXTERNAL` | 꺼짐 | **개발·검수 전용.** `1`이면 무료 외부 API를 직접 선택할 수 있다. 개인 런타임의 직접 외부 API 선택은 차단되고 auto는 로컬 provider만 선택 |
 | `HARU_ENABLE_RESEARCH` | 꺼짐 | `1`이면 연구용 로컬 모델 허용 |
 | `HARU_DB` | `server/data/app.db` | SQLite 파일 경로 |
 | `HARU_WORKER` | 꺼짐 | `1`이면 승인·실행된 작업을 처리하는 워커 스레드를 켠다 |

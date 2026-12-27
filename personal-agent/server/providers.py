@@ -307,7 +307,7 @@ def _require_runtime_provider(provider):
 
 def _runtime_unreachable(err):
     """Do not direct personal runtime callers to the development external switch."""
-    return ProviderError('로컬 모델 연결을 확인해 주세요. 개인 런타임은 외부 모델 API 직접 선택을 차단합니다.',
+    return ProviderError('로컬 모델(ollama) 연결을 확인해 주세요. 개인 런타임은 외부 모델 API 직접 선택을 차단합니다.',
                          status=err.status, code=err.code)
 
 

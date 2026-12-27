@@ -2947,8 +2947,8 @@ def main():
         check('(4-a) /api/chat에서 외부 선택 → 400 external_not_allowed',
               status == 400 and gate_err.get('code') == 'external_not_allowed',
               '%s %s' % (status, str(gate_err)[:200]))
-        check('(4-a) 개인 런타임은 로컬 모델만 사용하고 플래그 안내 없음',
-              '로컬 모델만' in (gate_err.get('error') or '') and 'HARU_ALLOW_EXTERNAL' not in (gate_err.get('error') or ''),
+        check('(4-a) 개인 런타임 직접 외부 모델 API 선택 차단 및 플래그 안내 없음',
+              '외부 모델 API를 직접 선택할 수 없습니다' in (gate_err.get('error') or '') and 'HARU_ALLOW_EXTERNAL' not in (gate_err.get('error') or ''),
               str(gate_err.get('error'))[:200])
         for name in ('groq', 'openrouter'):
             status, _, body = request(v2_base, '/api/chat', 'POST', {'message': '외부', 'provider': name})
@@ -3016,7 +3016,7 @@ def main():
         ext_row = v2_row(ext_job['id'])
         ext_meta, _ext_text = evidence_of(ext_job['id'])
         check('(4-e) 외부 provider 작업은 failed(로컬 대체 없음)',
-              ext_row['state'] == 'failed' and '로컬 모델만' in (ext_row['error'] or ''),
+              ext_row['state'] == 'failed' and '외부 모델 API를 직접 선택할 수 없습니다' in (ext_row['error'] or ''),
               str(ext_row)[:200])
         check('(4-e) 그 작업의 evidence는 요청한 provider를 그대로 남기고 status=started',
               isinstance(ext_meta, dict) and ext_meta.get('provider') == 'gemini'

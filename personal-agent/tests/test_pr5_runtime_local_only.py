@@ -102,6 +102,7 @@ class RuntimeLocalOnly(unittest.TestCase):
                 self.assertEqual(raised.exception.code, providers.LOCAL_UNREACHABLE_CODE)
                 self.assertEqual(raised.exception.status, 503)
                 self.assertNotIn('HARU_ALLOW_EXTERNAL', str(raised.exception))
+                self.assertIn('ollama', str(raised.exception))
         self.assertEqual(self.calls, [])
 
     def test_native_chat_blocks_external_selection_with_legacy_flag_and_keys(self):
