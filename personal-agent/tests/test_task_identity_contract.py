@@ -62,3 +62,24 @@ class VerifiedOriginContract(unittest.TestCase):
                 ("owner-a", {"telegram":" source-a"}), ("owner-a", [])):
             with self.subTest(owner=owner, namespaces=namespaces), self.assertRaises(ValueError):
                 self.choose([self.row()], owner=owner, namespaces=namespaces)
+
+
+    def test_noncanonical_identifier_rejected_not_silently_merged(self):
+        import unicodedata
+        nfc = "태스크-1"
+        nfd = unicodedata.normalize("NFD", nfc)
+        for bad in (nfd, "id 1", "id\u00a01", "id\t1"):
+            with self.subTest(identifier=bad), self.assertRaises(ValueError):
+                self.choose([self.row(external_id=nfc), self.row(external_id=bad, text="other")])
+        self.assertEqual(self.choose([self.row(external_id=nfc), self.row(external_id=nfc)]), [0])
+
+    def test_unused_bad_namespace_is_not_ignored(self):
+        for bad in ({"telegram":"source-a", "web":" source-b"},
+                    {"telegram":"source-a", "web":123},
+                    {"telegram":"source-a", "":"source-b"}):
+            with self.subTest(namespaces=bad), self.assertRaises(ValueError):
+                self.choose([self.row()], namespaces=bad)
+
+    def test_behavior_bearing_metadata_is_not_silently_dropped(self):
+        with self.assertRaises(ValueError):
+            self.choose([self.row(priority=1), self.row(priority=2)])
