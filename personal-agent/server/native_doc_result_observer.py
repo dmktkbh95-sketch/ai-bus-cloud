@@ -4,7 +4,8 @@ Inputs must be supplied by a trusted read-only connector caller. No provider
 identity, actual execution, or approval is proved by file existence or digest.
 No network, writes, URL following, or document content in output.
 """
-import hashlib,re
+import hashlib,re,unicodedata
+MARKER=re.compile(r'(?i)[\[\(\s]*(?:ACK|PENDING|SAVE[ _]UNKNOWN|처리\s*중|작성\s*중)(?:[\s:|.·\-)\]][^\n]*)?')
 IDENT=re.compile(r'[A-Za-z0-9_-]{15,160}\Z')
 REV=re.compile(r'[A-Za-z0-9_-]{1,256}\Z')
 TITLE=re.compile(r'HARU-(?:G[0-9]{4}-GEMINI|M[0-9]{4}-MUSE)-RESULT\Z')
@@ -34,6 +35,7 @@ def observe_native_doc(*,expected_id,expected_title,expected_parent,metadata,tex
  text=[];total=0
  for p in paragraphs:
   if type(p) is not dict or type(p.get("text")) is not str:return _view("invalid_content",revision=revision)
+  if total+len(p["text"])+1>MAX_BYTES:return _view("invalid_content",revision=revision)
   try:b=p["text"].encode("utf-8")
   except UnicodeError:return _view("invalid_content",revision=revision)
   total+=len(b)+1
@@ -43,11 +45,11 @@ def observe_native_doc(*,expected_id,expected_title,expected_parent,metadata,tex
  # Ignore empty lines, exact title headings and transport-only markers.
  body_lines=[]
  for line in joined.splitlines():
-  cleaned=line.strip()
+  cleaned=''.join(c for c in unicodedata.normalize('NFC',line) if unicodedata.category(c)!='Cf').strip()
   if not cleaned or cleaned.lstrip("# ").strip()==expected_title:continue
-  if re.fullmatch(r'(?i)(?:ACK|PENDING|SAVE UNKNOWN|처리 중|작성 중)(?:[\s:|][^\n]{0,180})?',cleaned):continue
+  if MARKER.fullmatch(cleaned):continue
   body_lines.append(cleaned)
  body="\n".join(body_lines)
- if not body:return _view("waiting_body",revision=revision)
+ if not body:return _view("waiting_body",revision=revision,count=len(paragraphs))
  if len(body)<40:return _view("insufficient_body",revision=revision,count=len(paragraphs))
- return _view("advisory_body_observed",hashlib.sha256(joined.encode("utf-8")).hexdigest(),revision,len(paragraphs))
+ return _view("advisory_body_observed",hashlib.sha256(body.encode("utf-8")).hexdigest(),revision,len(paragraphs))
