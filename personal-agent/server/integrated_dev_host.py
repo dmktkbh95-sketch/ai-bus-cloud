@@ -134,6 +134,56 @@ class IntegratedDevHost:
     def run_once(self,*,enabled=False):
         if enabled is not True:
             return {"state":"disabled","calls":0}
+        return self._with_tick_lock(self._run_locked_tick)
+
+    def run_batch(self, *, enabled=False, max_cycles=4):
+        """Advance pinned independent or dependent candidates without a new user prompt.
+
+        Keep the existing exclusive host lock for the entire bounded batch. Every
+        candidate still passes the same immutable catalog, quota, independent
+        review, fixed tests, draft-only publisher and uncertain-effect ledger.
+        An idle/blocked policy or unknown side effect ends the batch; no replay.
+        This method is a host scheduler entry point, not a new permission or daemon.
+        ``calls`` counts attempted model stages, not verified network requests.
+        """
+        if enabled is not True:
+            return {"state":"disabled","calls":0}
+        if type(max_cycles) is not int or not 1 <= max_cycles <= 16:
+            raise ValueError("invalid_batch_cycle_limit")
+
+        def advance_batch():
+            report={"state":"batch_finished","calls":0,"cycles":0,"completed":0,
+                    "review_rejected":0,"stop_reason":"cycle_limit"}
+            for _ in range(max_cycles):
+                result=self._run_locked_tick()
+                report["cycles"]+=1
+                state=result.get("state") if type(result) is dict else None
+                calls=result.get("calls") if type(result) is dict else None
+                if type(calls) is not int or not 0<=calls<=2 or type(state) is not str:
+                    report["stop_reason"]="unknown_outcome"
+                    break
+                report["calls"]+=calls
+                diagnosis=result.get("diagnosis")
+                findings=diagnosis.get("findings") if type(diagnosis) is dict else None
+                verified_diagnosis=(type(diagnosis) is dict and diagnosis.get("state") in ("attention","no_known_issue")
+                    and type(findings) is list and all(type(f) is dict and type(f.get("priority")) is int and f["priority"]>0 for f in findings))
+                if state=="completed" and calls==2:
+                    report["completed"]+=1
+                    if not verified_diagnosis:
+                        report["stop_reason"]="diagnostic_blocked"
+                        break
+                    continue
+                if state=="blocked" and calls==2 and verified_diagnosis and any(f.get("code")=="candidate_blocked" for f in findings):
+                    # The coordinator already durably rejected this candidate;
+                    # only unrelated eligible work may now be selected.
+                    report["review_rejected"]+=1
+                    continue
+                report["stop_reason"]=state if state in ("idle","waiting_dependencies","policy_blocked","reconciliation_required","review_required","blocked") else "unknown_outcome"
+                break
+            return report
+        return self._with_tick_lock(advance_batch)
+
+    def _with_tick_lock(self, operation):
         # One process owns the full candidate tick, including provider and
         # draft effects. Never remove the lock file; inode identity matters.
         # Kernel releases the lock on process exit. Uncertain ledger effects
@@ -153,7 +203,7 @@ class IntegratedDevHost:
                 fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:
                 return {"state":"worker_busy","calls":0}
-            return self._run_locked_tick()
+            return operation()
         finally:
             os.close(fd)
 

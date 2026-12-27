@@ -340,7 +340,7 @@ def main():
             time.sleep(0.2)
         check('모델을 부를 수 없으면 failed', failed_job.get('state') == 'failed', str(failed_job)[:160])
         check('실패 사유가 한국어 error로 남음',
-              '외부 AI 호출이 꺼져' in (failed_job.get('error') or ''), str(failed_job)[:200])
+              '외부 모델 API를 직접 선택할 수 없습니다' in (failed_job.get('error') or ''), str(failed_job)[:200])
 
         # 9) 인격(persona): 사용자가 정한 성격이 프롬프트에 들어가고, 바꾸면 버전이 오르는가
         status, before = call('GET', '/api/persona')

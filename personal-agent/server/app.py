@@ -10,7 +10,7 @@
   - 바인딩은 127.0.0.1. 외부 인터페이스(HARU_HOST=0.0.0.0 등)는 HARU_TOKEN이 없으면 기동을 거부한다.
   - HARU_TOKEN이 있으면 모든 /api/* 요청에 Authorization: Bearer <token> 또는 X-Haru-Token 헤더가 필요하다.
   - CORS는 HARU_ORIGINS(쉼표 구분) + 동일 출처 + Capacitor 앱 오리진만 허용한다(전체 허용 없음).
-  - 외부 AI API는 HARU_ALLOW_EXTERNAL=1, 연구용 로컬 모델은 HARU_ENABLE_RESEARCH=1일 때만 호출된다.
+  - 개인 런타임의 직접 외부 모델 API 선택은 항상 차단한다. 연구용 로컬 모델은 HARU_ENABLE_RESEARCH=1일 때만 호출된다.
 
 계약(닷과 문서로 확정, docs/API.md)
   GET  /api/health
@@ -1437,7 +1437,7 @@ class Handler(BaseHTTPRequestHandler):
             'time': datetime.now(timezone.utc).isoformat(timespec='seconds'),
             'providers': providers.status(),
             'policy': {
-                'externalAllowed': providers.external_allowed(),
+                'externalAllowed': False,
                 'researchEnabled': providers.research_enabled(),
                 'tokenRequired': bool(auth_token()),
                 'origins': configured_origins(),
@@ -2186,10 +2186,9 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(provider, str) or not isinstance(model, str):
             self._error(400, 'provider/model 형식이 올바르지 않아요.')
             return
-        # 제품 기본값은 local-only다. 외부 API 제공자를 **직접 골랐는데** 플래그가 없으면 400으로 거절한다
-        # (HARU_ALLOW_EXTERNAL은 개발·검수 전용 — docs/DECISIONS.md). auto('')는 로컬만 고르므로 해당 없음.
-        if providers.external_selection_requested(provider) and not providers.external_allowed():
-            self._error(400, providers.EXTERNAL_BLOCKED_MESSAGE, code=providers.EXTERNAL_BLOCKED_CODE)
+        # 개인 런타임은 개발·검수 플래그와 무관하게 직접 외부 모델 API 선택을 거절한다.
+        if providers.external_selection_requested(provider):
+            self._error(400, providers.RUNTIME_EXTERNAL_BLOCKED_MESSAGE, code=providers.EXTERNAL_BLOCKED_CODE)
             return
 
         # conversationId 계약: 클라이언트가 안 보내면 서버가 만들어서 항상 응답에 돌려준다.
@@ -2252,7 +2251,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            result = providers.chat(built, provider=provider, model=model)
+            result = providers.runtime_chat(built, provider=provider, model=model)
         except providers.ProviderError as err:
             # err.code가 있으면 기계용 이름도 함께 준다(예: local_endpoint_not_loopback).
             self._error(err.status, str(err), code=getattr(err, 'code', None))
@@ -2513,7 +2512,7 @@ class Handler(BaseHTTPRequestHandler):
                        context_continued=False):
         """비스트림 응답 — OpenAI chat.completion 모양."""
         try:
-            result = providers.chat(built, provider=provider_name, model=model_name)
+            result = providers.runtime_chat(built, provider=provider_name, model=model_name)
         except providers.ProviderError as err:
             self._v1_error(err.status, str(err), code=v1_error_code(err.status))
             return
@@ -2570,12 +2569,12 @@ class Handler(BaseHTTPRequestHandler):
         이미 완성된 턴은 저장한다(save_turn을 마지막 쓰기보다 앞에 둔다).
 
         완료는 `done` 이벤트를 실제로 받았을 때만 확정한다(v0.4.2). 스트림이 완료 신호 없이 끝나면
-        `providers.stream_chat`이 `ProviderError(code=stream_ended_before_done)`을 내고, 여기서는
+        `providers.runtime_stream_chat`이 `ProviderError(code=stream_ended_before_done)`을 내고, 여기서는
         오류 프레임만 보낸 뒤 `finish_reason=stop` 없이 닫는다 — 잘린 부분 응답을 정상 완료로 보이게 하지 않는다.
         """
         created = int(time.time())
         try:
-            gen = providers.stream_chat(built, provider=provider_name, model=model_name)
+            gen = providers.runtime_stream_chat(built, provider=provider_name, model=model_name)
             first = next(gen)
         except StopIteration:
             self._v1_error(502, '모델이 빈 응답을 보냈어요.')
@@ -2711,7 +2710,7 @@ def main(argv):
             'db': str(path),
             'bind': {'host': host, 'tokenRequired': bool(token), 'warning': problem},
             'providers': providers.status(),
-            'policy': {'externalAllowed': providers.external_allowed(),
+            'policy': {'externalAllowed': False,
                        'researchEnabled': providers.research_enabled(),
                        'origins': configured_origins()},
         }, ensure_ascii=False, indent=2))
@@ -2737,10 +2736,8 @@ def main(argv):
     if local.get('reachable'):
         parts.append('로컬(ollama) %d개 모델' % len(local.get('models') or []))
     keys = [name for name in providers.API_PROVIDERS if info.get(name)]
-    if keys and providers.external_allowed():
-        parts.append('외부 API 허용: ' + ', '.join(keys))
-    elif keys:
-        parts.append('외부 API 키 있음(꺼짐 — HARU_ALLOW_EXTERNAL=1이면 사용)')
+    if keys:
+        parts.append('외부 API 키 있음(개인 런타임에서는 사용하지 않음)')
     if providers.research_enabled():
         parts.append('연구용 로컬 모델 켜짐(%s, 직접 선택할 때만)' % providers.research_url())
     print('  model: %s' % (' · '.join(parts) if parts else '없음 (오프라인 데모로만 동작)'))

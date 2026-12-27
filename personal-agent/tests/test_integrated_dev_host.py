@@ -187,4 +187,97 @@ class HostTest(unittest.TestCase):
         h._run_locked_tick=original
         self.assertEqual(self.host().run_once(enabled=True)["task_id"],"task1")
         self.assertEqual(self.published,["task1"])
+
+    def test_autonomous_batch_advances_dependencies_with_one_request(self):
+        from fixed_candidate_verifier import FixedCandidateVerifier, Case, Suite, catalog_digest
+        suites=tuple(Suite(d.digest(d.canonical(e.task.payload())),"helper",1,
+            (Case((0,),1),Case((2,),3),Case((-3,),-2))) for e in self.entries)
+        h=IntegratedDevHost(self.root,self.entries,c.policy_digest(self.entries),
+            {"ollama":Route("ollama","test-local"),"groq":Route("groq","test-free")},
+            quota_reserve=self.reserve, sandbox_verify=FixedCandidateVerifier(suites,trusted_digest=catalog_digest(suites)),
+            publish_draft=self.publish,provider_module=self.provider)
+        result=h.run_batch(enabled=True,max_cycles=4)
+        self.assertEqual((result["completed"],result["calls"],result["stop_reason"]),(2,4,"idle"))
+        self.assertEqual(self.published,["task1","task2"])
+        self.assertEqual(h.status()["states"],{"completed":2})
+        again=self.host().run_batch(enabled=True,max_cycles=4)
+        self.assertEqual((again["completed"],again["calls"],again["stop_reason"]),(0,0,"idle"))
+        self.assertEqual(len(self.provider.calls),4)
+
+    def test_autonomous_batch_respects_limit_and_resume(self):
+        h=self.host()
+        self.assertEqual(h.run_batch(),{"state":"disabled","calls":0})
+        for bad in (True,0,17,1.5):
+            with self.assertRaises(ValueError):h.run_batch(enabled=True,max_cycles=bad)
+        self.assertEqual(self.provider.calls,[])
+        one=h.run_batch(enabled=True,max_cycles=1)
+        self.assertEqual((one["completed"],one["stop_reason"]),(1,"cycle_limit"))
+        two=self.host().run_batch(enabled=True,max_cycles=1)
+        self.assertEqual((two["completed"],two["stop_reason"]),(1,"cycle_limit"))
+        self.assertEqual(self.published,["task1","task2"])
+
+    def test_autonomous_batch_stops_on_uncertain_model_effect(self):
+        self.provider.fail=True
+        first=self.host().run_batch(enabled=True,max_cycles=8)
+        self.assertEqual((first["completed"],first["stop_reason"]),(0,"review_required"))
+        self.assertEqual(len(self.provider.calls),1)
+        later=self.host().run_batch(enabled=True,max_cycles=8)
+        self.assertEqual(later["stop_reason"],"reconciliation_required")
+        self.assertEqual(len(self.provider.calls),1)
+        self.assertEqual(self.published,[])
+
+    def test_autonomous_batch_holds_existing_tick_lock_across_tasks(self):
+        competing=[]
+        old_publish=self.publish
+        def publish(task, code, digest, receipt):
+            competing.append(self.host().run_once(enabled=True))
+            return old_publish(task,code,digest,receipt)
+        h=IntegratedDevHost(self.root,self.entries,c.policy_digest(self.entries),
+            {"ollama":Route("ollama","test-local"),"groq":Route("groq","test-free")},
+            quota_reserve=self.reserve,sandbox_verify=self.verify,publish_draft=publish,
+            provider_module=self.provider)
+        result=h.run_batch(enabled=True,max_cycles=4)
+        self.assertEqual(result["completed"],2)
+        self.assertEqual(competing,[{"state":"worker_busy","calls":0}]*2)
+        self.assertEqual(self.published,["task1","task2"])
+
+    def test_autonomous_batch_continues_independent_work_after_known_rejection(self):
+        third=c.Entry(d.ReviewedTask("task3","Independent helper","personal-agent/research/autonomous_candidates/helper_3.py", "def helper(x): return x", "Must return x+1", "a"*40,"ollama","groq"),(),3)
+        self.entries=(*self.entries,third)
+        original=self.provider.chat
+        def rejecting(context,provider,model):
+            result=original(context,provider,model)
+            if provider=="groq":
+                payload=json.loads(context["messages"][0]["content"])
+                if payload["task"]["task_id"]=="task1":
+                    result["reply"]=json.dumps({"candidate_digest":payload["candidate_digest"],"verdict":"reject"})
+            return result
+        self.provider.chat=rejecting
+        h=self.host(); result=h.run_batch(enabled=True,max_cycles=5)
+        self.assertEqual((result["completed"],result["review_rejected"],result["stop_reason"]),(1,1,"waiting_dependencies"))
+        self.assertEqual(self.published,["task3"])
+        self.assertEqual(h.status()["states"],{"blocked":1,"not_admitted":1,"completed":1})
+
+
+    def test_autonomous_batch_stops_after_completion_when_diagnosis_unavailable(self):
+        import sqlite3
+        from unittest.mock import patch
+        original=c.diagnose
+        observations=[]
+        def diagnose(*args,**kwargs):
+            observations.append(1)
+            if len(observations)==2:
+                raise sqlite3.Error("synthetic diagnostic unavailable")
+            return original(*args,**kwargs)
+        h=self.host()
+        with patch.object(c,"diagnose",side_effect=diagnose):
+            result=h.run_batch(enabled=True,max_cycles=4)
+        self.assertEqual((result["completed"],result["calls"],result["stop_reason"]),(1,2,"diagnostic_blocked"))
+        self.assertEqual(self.published,["task1"])
+        self.assertEqual(h.status()["states"],{"completed":1,"not_admitted":1})
+        later=self.host().run_batch(enabled=True,max_cycles=4)
+        self.assertEqual((later["completed"],later["stop_reason"]),(1,"idle"))
+        self.assertEqual(self.published,["task1","task2"])
+        self.assertEqual(len(self.provider.calls),4)
+
 if __name__=="__main__":unittest.main()
