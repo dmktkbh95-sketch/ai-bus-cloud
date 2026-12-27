@@ -785,6 +785,13 @@ def run(con, job_id, approval_token=None, expected_hash=None):
     # attempt: 실행 회차(v0.4.0). 늦게 끝난 1회차 호출의 결과가 재승인된 2회차 행에 붙지 않게,
     # 워커의 evidence UPDATE가 이 값을 조건으로 건다.
     timestamp = _now()
+    # Revalidate at the consumption timestamp, not just before payload hashing.
+    if _expired(row['approval_expires_at'], timestamp):
+        _clear_expired_approval(con, job_id, row)
+        raise JobError(
+            '승인 유효 시간이 지났어요. 다시 승인해 주세요.',
+            status=409, code='approval_expired',
+        )
     cur = con.execute(
         "UPDATE jobs SET state = 'running', error = NULL, error_code = NULL, updated_at = ?, "
         "approval_token = NULL, approval_expires_at = NULL, approval_consumed_at = ?, "
