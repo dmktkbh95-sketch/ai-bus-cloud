@@ -3,30 +3,53 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 import ipaddress
 import math
+import re
+
+_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+_NUMERIC_LABEL = re.compile(r"(?:[0-9]+|0x[0-9a-f]*)")
+
 
 def origin(url, *, allow_loopback=False):
+    """Accept canonical browser authority spellings only.
+
+    Do not use Python's legacy IDNA conversion to equate distinct browser
+    origins. A caller may supply an already canonical ASCII A-label instead.
+    This pure policy does not resolve DNS or prove network destination safety.
+    """
     try:
+        if type(url) is not str or not url or any(
+                ord(c) <= 32 or ord(c) == 127 or c == chr(92) for c in url):
+            return None
         p=urlsplit(url)
         if p.scheme!="https" or not p.hostname or p.username is not None or p.password is not None:
             return None
-        host=p.hostname.lower().rstrip(".")
-        if not host:
+        host=p.hostname.lower()
+        if not p.netloc.isascii() or not host.isascii() or host.endswith(".") or "%" in host or p.netloc.endswith(":"):
+            return None
+        port=p.port
+        if port is not None and not 1 <= port <= 65535:
             return None
         try:
             ip=ipaddress.ip_address(host)
         except ValueError:
-            host=host.encode("idna").decode("ascii")
+            # WHATWG accepts several IPv4 aliases that ipaddress rejects.
+            # Never treat these as ordinary DNS labels, or permit localhost
+            # names through the explicit IP-only loopback opt-in.
+            labels=host.split(".")
+            if (len(host)>253 or len(labels)<2 or
+                    any(not _DNS_LABEL.fullmatch(x) for x in labels) or
+                    _NUMERIC_LABEL.fullmatch(labels[-1]) or
+                    labels[-1] in {"localhost","local","internal","home","lan"}):
+                return None
         else:
-            # Private/reserved hosts are always blocked; loopback only with
-            # an explicit opt-in bound to the grant (default fail-closed).
             if ip.is_loopback:
                 if allow_loopback is not True:
                     return None
             elif not ip.is_global:
                 return None
             host=ip.compressed
-        return (p.scheme,host,p.port or 443)
-    except (ValueError,TypeError,AttributeError):
+        return (p.scheme,host,443 if port is None else port)
+    except (ValueError,TypeError,AttributeError,UnicodeError):
         return None
 
 @dataclass(frozen=True)
