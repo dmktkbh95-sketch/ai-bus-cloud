@@ -16,6 +16,9 @@
   approve() — 사용자가 앱에서 호출. pending_approval 작업에만 동작하고,
               화면이 본 actionHash(expectedActionHash)와 현재 내용이 같을 때만
               1회용 approval_token을 발급하고 approved_at·approved_hash를 남긴다.
+              DB에는 토큰 원문이 아니라 sha256 해시만 저장한다(#5 선별 포팅) — DB·백업이
+              새어도 저장값만으로는 실행을 열 수 없다. 해시 도입 전 평문으로 저장된 토큰은
+              대조에 실패해 실행되지 않는다(fail-closed, 다시 승인하면 된다).
   run()     — 그 토큰이 맞고, 승인 뒤 내용이 바뀌지 않았을 때(approved_hash == 현재 actionHash)
               pending_approval → running. 토큰은 실행에 성공하면 지운다(1회용).
               검사 순서는 **승인 이력 → 토큰 → 만료 → 상태 → 승인 해시**다. 토큰 검증을 만료보다
@@ -143,6 +146,11 @@ APPROVAL_WINDOW_UNKNOWN_ERROR = (
 
 # /run이 body로 받는 expectedActionHash(앱이 본 해시)의 형식.
 ACTION_HASH_PATTERN = re.compile(r'^[0-9a-fA-F]{64}$')
+
+
+def approval_token_hash(token):
+    """DB에 저장할 승인 토큰 해시(sha256 hex). 원문은 approve 응답으로 1회만 나간다."""
+    return hashlib.sha256(token.encode('utf-8')).hexdigest()
 
 # 승인 뒤 **서버 쪽** payload가 실제로 바뀐 경우(v0.3.0) — 승인 자체를 무효로 만든다.
 # 앱이 보낸 해시가 낡은 경우(아래)와 구분한다: 이쪽은 서버가 승인 화면과 다른 내용을 들고 있다.
@@ -597,7 +605,7 @@ def approve(con, job_id, expected_hash=None, request_started_at=None):
     - 승인 시점의 해시를 approved_hash에 저장한다(실행 직전에 다시 대조한다).
     - 승인 유효 시각(approval_expires_at)을 함께 남긴다(기본 30분, HARU_APPROVAL_TTL_SEC).
     - 다시 승인하면 토큰을 새로 발급해 이전 토큰을 무효로 만든다.
-    - 토큰은 응답으로 1회만 나가고 job 객체에는 싣지 않는다.
+    - 토큰은 응답으로 1회만 나가고 job 객체에는 싣지 않는다. DB에는 해시만 남는다.
     - 동시 승인(A-12): UPDATE는 state='pending_approval'과 방금 읽은 approval_token을 함께 조건으로 건다.
       같은 순간에 들어온 두 번째 승인은 rowcount 0으로 끝나고 409 'approval_race'가 된다
       (이미 있는 승인은 건드리지 않는다). request_started_at(이 요청이 시작된 시각)이 있으면
@@ -641,7 +649,7 @@ def approve(con, job_id, expected_hash=None, request_started_at=None):
         "UPDATE jobs SET approval_token = ?, approved_hash = ?, approved_at = ?, "
         "approval_expires_at = ?, invalidated_reason = NULL, invalidated_at = NULL, updated_at = ? "
         "WHERE id = ? AND state = 'pending_approval' AND approval_token IS ?",
-        (token, current, now, expires_at, now, job_id, row['approval_token']),
+        (approval_token_hash(token), current, now, expires_at, now, job_id, row['approval_token']),
     )
     if cur.rowcount != 1:
         # 그 사이 다른 승인이 먼저 들어와 토큰이 바뀌었다 — 그 승인은 그대로 둔다.
@@ -675,7 +683,7 @@ def run(con, job_id, approval_token=None, expected_hash=None):
     승인 토큰을 지워 버릴 수 있다(만료 뒤 정리는 토큰·만료 시각을 NULL로 만든다).
 
     - 승인 이력이 없으면 409.
-    - 토큰이 없거나 틀리면 403(hmac.compare_digest). 이때는 만료됐어도 아무것도 지우지 않는다.
+    - 토큰이 없거나 틀리면 403(해시를 hmac.compare_digest로 대조). 이때는 만료됐어도 아무것도 지우지 않는다.
     - 승인 유효 시간을 읽을 수 없거나(NULL·손상) 지났으면 409 'approval_expired' — 토큰·만료 시각을
       지우고 state는 pending_approval로 둔다(fail-closed).
     - 이미 실행 중이거나 끝났으면 409.
@@ -715,7 +723,8 @@ def run(con, job_id, approval_token=None, expected_hash=None):
     given = approval_token.strip() if isinstance(approval_token, str) else ''
     if not given:
         raise JobError('승인 토큰이 필요해요. 승인할 때 받은 approvalToken을 body에 담아 주세요.', status=403)
-    if not hmac.compare_digest(given, stored):
+    # 저장값은 토큰 해시다. 해시 도입 전 평문 행은 여기서 실패한다(다시 승인하면 된다).
+    if not hmac.compare_digest(approval_token_hash(given), stored):
         raise JobError('승인 토큰이 올바르지 않아요.', status=403)
 
     # body의 expectedActionHash(앱이 본 해시) — 형식부터 본다(토큰을 맞힌 호출자에게만 형식 안내).

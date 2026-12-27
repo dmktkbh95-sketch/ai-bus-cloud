@@ -2002,13 +2002,13 @@ def main():
         check('만료된 승인 + 틀린 토큰 → 403(만료 안내보다 토큰이 먼저)', status == 403, str(status))
         raw_order = job_raw(order_job['id'])
         check('틀린 토큰은 만료됐어도 승인 토큰을 지우지 않음',
-              raw_order['approval_token'] == order_token and raw_order['approval_expires_at'] is not None,
+              raw_order['approval_token'] == hashlib.sha256(order_token.encode()).hexdigest() and raw_order['approval_expires_at'] is not None,
               str(dict(raw_order)))
         status, _, body = request(base, '/api/jobs/%s/run' % order_job['id'], 'POST', {})
         check('만료된 승인 + 토큰 없음 → 403', status == 403, str(status))
         raw_order = job_raw(order_job['id'])
         check('토큰 없는 호출도 승인을 지우지 않음',
-              raw_order['approval_token'] == order_token and raw_order['approval_expires_at'] is not None,
+              raw_order['approval_token'] == hashlib.sha256(order_token.encode()).hexdigest() and raw_order['approval_expires_at'] is not None,
               str(dict(raw_order)))
         status, _, body = run_call(order_job['id'], order_token)
         order_body = json.loads(body)
@@ -2718,7 +2718,7 @@ def main():
               str(mismatch_err.get('error'))[:160])
         raw = v2_raw(mismatch_job['id'])
         check('(2-b) 불일치 뒤 토큰·state 보존(pending_approval)',
-              raw['approval_token'] == mismatch_token and raw['state'] == 'pending_approval',
+              raw['approval_token'] == hashlib.sha256(mismatch_token.encode()).hexdigest() and raw['state'] == 'pending_approval',
               str(dict(raw))[:200])
         status, _, body = v2_run(mismatch_job['id'], mismatch_token, expected=mismatch_job.get('actionHash'))
         check('(2-b) 보존된 토큰 + 맞는 해시로 다시 run 200',
@@ -2748,7 +2748,7 @@ def main():
                   '%s %s' % (status, str(bad_err)[:160]))
         raw = v2_raw(format_job['id'])
         check('(2-d) 형식 위반 뒤 state·토큰 그대로',
-              raw['state'] == 'pending_approval' and raw['approval_token'] == format_token,
+              raw['state'] == 'pending_approval' and raw['approval_token'] == hashlib.sha256(format_token.encode()).hexdigest(),
               str(dict(raw))[:200])
         status, _, body = v2_run(format_job['id'], format_token, expected=format_job.get('actionHash'))
         check('(2-d) 올바른 해시로는 실행된다(200)',
@@ -3062,7 +3062,7 @@ def main():
               str(ii_err.get('actionHash'))[:80])
         raw_ii = v2_raw(ii_job['id'])
         check('(ii) 토큰·승인·state를 그대로 둔다(재승인 없이 실행 가능)',
-              raw_ii['approval_token'] == ii_token and raw_ii['approved_at'] is not None
+              raw_ii['approval_token'] == hashlib.sha256(ii_token.encode()).hexdigest() and raw_ii['approved_at'] is not None
               and raw_ii['state'] == 'pending_approval', str(dict(raw_ii))[:200])
         status, _, body = v2_run(ii_job['id'], ii_token, expected=ii_job.get('actionHash'))
         check('(ii) 뒤 원래 토큰 + 맞는 해시로 실행 200',
@@ -3133,7 +3133,7 @@ def main():
         status, _, body = v2_run(fmt_job['id'], fmt_token, expected='not-a-hash')
         check('형식 위반 → 400 invalid_action_hash(토큰·승인 유지)',
               status == 400 and (json.loads(body).get('code')) == 'invalid_action_hash'
-              and v2_raw(fmt_job['id'])['approval_token'] == fmt_token,
+              and v2_raw(fmt_job['id'])['approval_token'] == hashlib.sha256(fmt_token.encode()).hexdigest(),
               '%s %s' % (status, body.decode('utf-8', 'replace')[:160]))
 
         print('24) 대화방 소유권 — 남의 방 id를 이어받지 않는다(v0.3.0)')
@@ -3642,7 +3642,7 @@ def main():
                 con, cas_job['id'], 'f' * 64, 'payload_changed', app.jobs.now_iso())
         check('④-3 approved_hash가 다르면 CAS는 0행(다른 승인을 건드리지 않는다)',
               affected == 0 and fresh is not None
-              and v2_raw(cas_job['id'])['approval_token'] == cas_token,
+              and v2_raw(cas_job['id'])['approval_token'] == hashlib.sha256(cas_token.encode()).hexdigest(),
               '%s %s' % (affected, str(dict(v2_raw(cas_job['id'])))[:200]))
         status, _, body = v2_run(cas_job['id'], cas_token, expected=cas_job.get('actionHash'))
         check('④-3 그대로 실행하면 CAS 경로로 무효화되고 payload_changed',
