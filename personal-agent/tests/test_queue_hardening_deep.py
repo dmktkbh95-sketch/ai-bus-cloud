@@ -1,4 +1,4 @@
-import hashlib, json, sys, tempfile
+import hashlib, json, os, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from haru_queue_hardening import verify_manifest
@@ -44,3 +44,18 @@ def test_payload_validation():
             q.enqueue("deep", deep, 1); assert False
         except ValueError:
             pass
+
+def test_fifo_and_directory_rejected_without_blocking():
+    # A FIFO with no writer would block a plain O_RDONLY open() forever;
+    # verify_manifest must refuse it (and directories) promptly instead.
+    if not hasattr(os, "mkfifo"):
+        return
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        os.mkfifo(root / "pipe.py")
+        (root / "dir.py").mkdir()
+        empty = hashlib.sha256(b"").hexdigest()
+        for name in ("pipe.py", "dir.py"):
+            out = run([{"file": name, "sha256": empty, "bytes": 0}], td)
+            assert out["all_valid"] is False, name
+            assert out["files"][0][1] == "MISSING_OR_UNSAFE", name

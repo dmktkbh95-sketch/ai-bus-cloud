@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import sqlite3
+import stat
 import time
 from pathlib import Path
 
@@ -135,13 +136,25 @@ def verify_manifest(manifest_bytes, trusted_sha, root):
             results.append((name if isinstance(name,str) else '<malformed>','MALFORMED')); continue
         seen.add(name.lower()); p=root/name
         try:
-            fd=os.open(p, os.O_RDONLY|getattr(os,'O_NOFOLLOW',0))
+            # O_NONBLOCK: a FIFO/device must not block open() forever waiting
+            # for a writer; regular files are unaffected. O_NOFOLLOW keeps
+            # symlink rejection. Non-regular files are refused via fstat.
+            fd=os.open(p, os.O_RDONLY|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0))
         except OSError:
             results.append((name,'MISSING_OR_UNSAFE')); continue
-        with os.fdopen(fd,'rb') as fh:
-            if os.fstat(fh.fileno()).st_size!=size:
-                results.append((name,'MISMATCH')); continue
-            actual=hashlib.sha256(fh.read()).hexdigest()
+        try:
+            with os.fdopen(fd,'rb') as fh:
+                info=os.fstat(fh.fileno())
+                if not stat.S_ISREG(info.st_mode):
+                    results.append((name,'MISSING_OR_UNSAFE')); continue
+                if info.st_size!=size:
+                    results.append((name,'MISMATCH')); continue
+                data=fh.read(size+1)
+        except OSError:
+            results.append((name,'MISSING_OR_UNSAFE')); continue
+        if len(data)!=size:
+            results.append((name,'MISMATCH')); continue
+        actual=hashlib.sha256(data).hexdigest()
         results.append((name,'OK' if actual==expected else 'MISMATCH'))
     return {'all_valid':all(s=='OK' for _,s in results),'files':results}
 

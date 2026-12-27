@@ -2,13 +2,15 @@
 from pathlib import Path
 import sqlite3
 import sys
+import unicodedata
 
 # app.py is also a directly executable script, not only a package module.
 ROOT = str(Path(__file__).resolve().parents[1])
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from guard.guarded_dispatch import GuardError, TrustedContext, parse_and_guard, route
+from guard.guarded_dispatch import (GuardError, TrustedContext, canonical_memo_query,
+                                    parse_and_guard, route)
 
 MEMO_PREFIX = "메모 검색:"
 
@@ -68,15 +70,27 @@ def preview_model_reply(reply, user_message, con):
     except GuardError as e:
         return {"mode":"shadow", "action":"abstain", "reason":str(e),
                 "conditionVerified":False, "evidenceVerified":False}
-    requested = (user_message[len(MEMO_PREFIX):].strip()
-                 if isinstance(user_message,str) and user_message.startswith(MEMO_PREFIX) else "")
+    # The trusted request may itself arrive NFD (macOS/Korean IME), prefix
+    # included; canonicalize it exactly like the proposal query so the
+    # comparison does not fail on normalization form alone.
+    message_nfc = unicodedata.normalize("NFC", user_message) if isinstance(user_message, str) else ""
+    requested_raw = (message_nfc[len(MEMO_PREFIX):]
+                     if message_nfc.startswith(MEMO_PREFIX) else "")
+    requested = canonical_memo_query(requested_raw)
     condition = (proposal.intent=="memo_search" and bool(requested)
                  and requested == proposal.slots["query"])
     evidence = False
     if condition and con is not None:
+        # Saved bodies keep their original normalization (memory.normalize
+        # preserves NFD) and whitespace-collapsed form, so look up the
+        # canonical NFC form, its NFD twin, and the exact raw request.
+        candidates = sorted({requested, unicodedata.normalize("NFD", requested),
+                             requested_raw.strip(),
+                             unicodedata.normalize("NFD", requested_raw.strip())} - {""})
+        placeholders = ",".join("?" * len(candidates))
         try:
             row = con.execute("SELECT 1 FROM memories WHERE consent=1 AND scope='user' "
-                              "AND body=? LIMIT 1", (requested,)).fetchone()
+                              f"AND body IN ({placeholders}) LIMIT 1", candidates).fetchone()
             evidence = row is not None
         except sqlite3.Error:
             return evidence_unavailable()

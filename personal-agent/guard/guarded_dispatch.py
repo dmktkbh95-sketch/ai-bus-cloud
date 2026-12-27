@@ -56,6 +56,18 @@ def _reject_constant(_):
     raise GuardError("nonfinite_number")
 
 
+def canonical_memo_query(text):
+    """One canonical form for memo queries/requests: NFC, whitespace collapsed.
+
+    Saved memo bodies keep their original normalization (memory.normalize
+    preserves NFD), so callers doing a body lookup must also try the NFD
+    form of this canonical text; comparison itself uses only this form.
+    """
+    if not isinstance(text, str):
+        return ""
+    return " ".join(unicodedata.normalize("NFC", text).split())
+
+
 def parse_and_guard(raw_output):
     if not isinstance(raw_output, str) or len(raw_output) > 16_000:
         raise GuardError("invalid_model_output")
@@ -91,6 +103,12 @@ def parse_and_guard(raw_output):
                 any(not c.isprintable() and not (slot == "body" and c == "\n") for c in v)):
             raise GuardError("invalid_slot")
         checked[slot] = v
+    if intent == "memo_search":
+        # Same canonical form the trusted-request comparison uses, so an
+        # NFD proposal and an NFD/NFC request compare equal.
+        checked["query"] = canonical_memo_query(checked["query"])
+        if not checked["query"]:
+            raise GuardError("invalid_slot")
     if intent == "schedule_create":
         try:
             dt = datetime.fromisoformat(checked["datetime"])
