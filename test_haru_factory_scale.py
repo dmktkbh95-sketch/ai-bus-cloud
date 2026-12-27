@@ -25,13 +25,17 @@ class FactoryScaleTests(unittest.TestCase):
             )
 
     def test_capacity_limits(self):
-        self.assertEqual(f.capacity(20, 24, 40*f.GIB), 20)
-        self.assertEqual(f.capacity(20, 6, 40*f.GIB), 5)
-        self.assertEqual(f.capacity(20, 24, 4*f.GIB), 2)
-        self.assertEqual(f.capacity(20, 24, f.GIB), 0)
-        for invalid in (0, 21, True):
-            with self.assertRaises(ValueError):
-                f.capacity(invalid, 24, 40*f.GIB)
+        # Explicit platform matrices avoid importing the host's policy into
+        # a synthetic capacity fixture. Both platform limits stay asserted.
+        for platform, cap, six_cpu_cap in (("linux", 20, 5), ("darwin", 4, 4)):
+            with self.subTest(platform=platform), patch.object(f.sys, "platform", platform):
+                self.assertEqual(f.capacity(20, 24, 40*f.GIB), cap)
+                self.assertEqual(f.capacity(20, 6, 40*f.GIB), six_cpu_cap)
+                self.assertEqual(f.capacity(20, 24, 4*f.GIB), 2)
+                self.assertEqual(f.capacity(20, 24, f.GIB), 0)
+                for invalid in (0, 21, True):
+                    with self.assertRaises(ValueError):
+                        f.capacity(invalid, 24, 40*f.GIB)
 
     def test_nested_cgroup_and_parent_limits(self):
         with tempfile.TemporaryDirectory() as d:
@@ -51,8 +55,24 @@ class FactoryScaleTests(unittest.TestCase):
                                     ("memory.current", current), ("memory.high", "max")):
                     (node / name).write_text(value)
             self.assertEqual(f.linux_limits(24, 40*f.GIB, proc), (2, 3*f.GIB, True))
-            with patch.object(f, "linux_limits", return_value=(2, 3*f.GIB, True)):
+            # Route the observation to the same synthetic cgroup and meminfo
+            # on any host. The real parser and capacity arithmetic still run;
+            # no reliance on the host's /proc or memory pressure remains.
+            (proc / "meminfo").write_text(f"MemAvailable: {40*f.GIB//1024} kB\n")
+            real_path = f.Path
+            real_limits = f.linux_limits
+            def fixture_path(value, *args, **kwargs):
+                if value == "/proc/self":
+                    return proc
+                if value == "/proc/meminfo":
+                    return proc / "meminfo"
+                return real_path(value, *args, **kwargs)
+            with patch.object(f.sys, "platform", "linux"), \
+                 patch.object(f, "Path", side_effect=fixture_path), \
+                 patch.object(f, "linux_limits", side_effect=lambda cpus, available:
+                              real_limits(cpus, available, proc)) as limits:
                 self.assertEqual(f.capacity(20, cpus=24), 1)
+                limits.assert_called_once_with(24, 40*f.GIB)
             (proc / "mountinfo").write_text(f"29 23 0:26 /hidden {mount} rw - cgroup2 cgroup rw\n")
             self.assertEqual(f.linux_limits(24, 40*f.GIB, proc), (1, 40*f.GIB, False))
 
