@@ -577,14 +577,14 @@ POST /api/jobs/{id}/cancel  (state='running')
 
 | 규칙 | 동작 |
 |---|---|
-| 기본(미설정)에서 외부 provider 선택 요청 (`/api/chat` body `provider`가 `gemini`·`groq`·`openrouter`) | **400** + `{"error": "외부 AI 호출이 꺼져 있어요. …", "code": "external_not_allowed"}` |
-| `HARU_ALLOW_EXTERNAL=1` | 외부 provider 직접 선택이 통과한다(개발·검수용). 이때만 키를 쓴다 |
+| 외부 provider 선택 요청 (`/api/chat` body `provider`가 `gemini`·`groq`·`openrouter`) | **400** + `{"error": "이 앱의 대화와 작업은 로컬 모델만 사용합니다. …", "code": "external_not_allowed"}` (개발 플래그와 무관) |
+| `HARU_ALLOW_EXTERNAL=1` | 별도 개발·검수 실행기에서만 기존 명시적 선택 기준으로 사용. 개인 런타임 차단은 유지 |
 | `auto`(`provider` 없음·`HARU_PROVIDER` 비움) | **플래그와 상관없이 로컬 고정**. 로컬이 없으면 503이고 외부로 자동 전환하지 않는다 |
 | 외부 provider 실패(401·429·5xx) | 그 오류 그대로 끝난다. 로컬·다른 제공자로 **자동 폴백 없음** |
 | 작업(`POST /api/jobs`의 `payload.provider`) | 생성은 막지 않는다(승인 화면이 본 내용 그대로). 실행 시 워커가 정책 오류로 `failed` + 한국어 사유를 남기고, 로컬로 대체하지 않는다 |
 
-- `/v1`(OpenAI 호환)의 오류 모델은 따로다: 외부 provider를 직접 골랐는데 플래그가 꺼져 있으면 **403 `policy_blocked`**를 낸다(§7 오류 요약, 기존 계약 유지). 같은 정책을 `/api/chat`은 앱 계약에 맞춰 400 `external_not_allowed`로 알린다.
-- 자동 선택이 로컬 고정인 이유: 모델·요금·데이터가 사용자의 의사 없이 외부로 나가지 않게 하기 위해서다. 외부는 설정에서 그 제공자를 직접 골랐을 때만 쓴다.
+- `/v1`(OpenAI 호환)은 외부 provider를 선택하거나 서버 기본 제공자가 외부이면 **403 `policy_blocked`**를 낸다(스트리밍 포함). `/api/chat`은 400 `external_not_allowed`로 알린다. 개인 런타임과 작업 워커에는 구형 `HARU_ALLOW_EXTERNAL=1`과 키가 있어도 이 제한이 적용된다. 별도 개발·검수 실행기의 명시적 기존 정책은 변경하지 않는다.
+- 개인 런타임을 로컬로 고정하는 이유: 모델·요금·데이터가 외부 모델 API로 나가지 않게 하기 위해서다. 기존 별도 개발·검수 실행기는 명시적 선택과 독립된 조건을 지킨다.
 
 ### 로컬 provider 주소 제한 (v0.3.0, 닷 지적)
 
