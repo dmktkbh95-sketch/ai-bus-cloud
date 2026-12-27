@@ -5,6 +5,7 @@ Each method owns a transaction; one connection per worker/thread.
 import hashlib
 import json
 import math
+import os
 import re
 import secrets
 import sqlite3
@@ -17,6 +18,25 @@ ACTIVE = ('RUNNING', 'REVIEW_REQUIRED', 'HANDED_OFF')
 
 def canonical(obj):
     return json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
+
+def _validate_payload(v, depth=0):
+    if depth>16: raise ValueError('invalid_payload')
+    if v is None or type(v) is bool or type(v) is int: return
+    if type(v) is float:
+        if not math.isfinite(v): raise ValueError('invalid_payload')
+        return
+    if type(v) is str:
+        if any(0xD800<=ord(c)<=0xDFFF for c in v): raise ValueError('invalid_payload')
+        return
+    if type(v) is list:
+        for x in v: _validate_payload(x, depth+1)
+        return
+    if type(v) is dict:
+        for k,x in v.items():
+            if type(k) is not str: raise ValueError('invalid_payload')
+            _validate_payload(k, depth+1); _validate_payload(x, depth+1)
+        return
+    raise ValueError('invalid_payload')
 
 class FencedQueue:
     def __init__(self, path):
@@ -45,8 +65,12 @@ class FencedQueue:
     def enqueue(self, ident, payload, priority):
         if not isinstance(ident,str) or not ID.fullmatch(ident) or type(priority) is not int or not 0<=priority<=3:
             raise ValueError('invalid_task')
-        if not isinstance(payload,dict): raise ValueError('invalid_payload')
-        raw=canonical(payload)
+        if type(payload) is not dict: raise ValueError('invalid_payload')
+        _validate_payload(payload)
+        try:
+            raw=canonical(payload)
+        except (TypeError,ValueError,UnicodeError) as e:
+            raise ValueError('invalid_payload') from e
         if len(raw.encode())>65536: raise ValueError('payload_too_large')
         def op():
             prior=self.conn.execute('SELECT payload,priority FROM queue_v2 WHERE id=?',(ident,)).fetchone()
@@ -97,17 +121,27 @@ def verify_manifest(manifest_bytes, trusted_sha, root):
     """
     if not isinstance(trusted_sha,str) or not SHA.fullmatch(trusted_sha) or hashlib.sha256(manifest_bytes).hexdigest()!=trusted_sha:
         raise ValueError('manifest_not_trusted')
-    entries=json.loads(manifest_bytes)['artifact_manifest']
+    try:
+        entries=json.loads(manifest_bytes)['artifact_manifest']
+    except (ValueError,TypeError,KeyError):
+        return {'all_valid':False,'files':[('<manifest>','MALFORMED')]}
     if not isinstance(entries,list) or not 1<=len(entries)<=256: raise ValueError('invalid_manifest')
     root=Path(root).resolve(strict=True); seen=set(); results=[]
     for e in entries:
+        if not isinstance(e,dict) or set(e)!={'file','sha256','bytes'}:
+            results.append(('<malformed>','MALFORMED')); continue
         name=e['file']; expected=e['sha256']; size=e['bytes']
-        if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}',name) or name in seen or not isinstance(expected,str) or not SHA.fullmatch(expected) or type(size) is not int or not 0<=size<=16*1024*1024:
-            raise ValueError('invalid_manifest_entry')
-        seen.add(name); p=root/name
-        if p.is_symlink() or not p.is_file(): results.append((name,'MISSING_OR_UNSAFE')); continue
-        if p.stat().st_size!=size: results.append((name,'MISMATCH')); continue
-        actual=hashlib.sha256(p.read_bytes()).hexdigest()
+        if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}',name) or name.lower() in seen or not isinstance(expected,str) or not SHA.fullmatch(expected) or type(size) is not int or not 0<=size<=16*1024*1024:
+            results.append((name if isinstance(name,str) else '<malformed>','MALFORMED')); continue
+        seen.add(name.lower()); p=root/name
+        try:
+            fd=os.open(p, os.O_RDONLY|getattr(os,'O_NOFOLLOW',0))
+        except OSError:
+            results.append((name,'MISSING_OR_UNSAFE')); continue
+        with os.fdopen(fd,'rb') as fh:
+            if os.fstat(fh.fileno()).st_size!=size:
+                results.append((name,'MISMATCH')); continue
+            actual=hashlib.sha256(fh.read()).hexdigest()
         results.append((name,'OK' if actual==expected else 'MISMATCH'))
     return {'all_valid':all(s=='OK' for _,s in results),'files':results}
 

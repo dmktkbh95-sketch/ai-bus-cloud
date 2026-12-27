@@ -12,9 +12,35 @@ from guard.guarded_dispatch import GuardError, TrustedContext, parse_and_guard, 
 
 MEMO_PREFIX = "메모 검색:"
 
+# Invisible prefix characters a model can prepend to dodge a naive "{" check.
+_INVISIBLE_PREFIX = "\ufeff\u200b\u200c\u200d\u2060"
+_ACTION_KEYS = ('"intent"', '"action"', '"tool"', '"tool_call"')
+
+
+def _candidate_view(reply):
+    """Return (view, bypassed): strip only invisible/space prefix chars.
+
+    The raw reply is never mutated for parsing; a bypassed format is audited
+    as shadow abstain and never promoted to a parseable proposal.
+    """
+    view = reply.lstrip(" \t\r\n" + _INVISIBLE_PREFIX)
+    return view, view != reply.lstrip(" \t\r\n")
+
 
 def is_candidate(reply):
-    return isinstance(reply, str) and reply.lstrip().startswith("{")
+    if not isinstance(reply, str):
+        return False
+    view, _ = _candidate_view(reply)
+    if view.startswith("{"):
+        return True
+    if view.startswith("[{") and any(k in view[:512] for k in _ACTION_KEYS):
+        return True
+    if view.startswith("```"):
+        first, _, rest = view.partition("\n")
+        lang = first[3:].strip().lower()
+        body = rest.lstrip(" \t\r\n" + _INVISIBLE_PREFIX)
+        return lang in ("", "json", "action") and body.startswith(("{", "[{"))
+    return False
 
 
 def evidence_unavailable():
@@ -30,6 +56,13 @@ def preview_model_reply(reply, user_message, con):
     """
     if not is_candidate(reply):
         return None
+    view, bypassed = _candidate_view(reply)
+    if bypassed or not view.startswith("{"):
+        # Fenced/array/invisible-prefixed candidates are audit-only: record
+        # the abstain, never normalize them into an executable proposal.
+        return {"mode": "shadow", "action": "abstain",
+                "reason": "noncanonical_candidate_format",
+                "conditionVerified": False, "evidenceVerified": False}
     try:
         proposal = parse_and_guard(reply)
     except GuardError as e:

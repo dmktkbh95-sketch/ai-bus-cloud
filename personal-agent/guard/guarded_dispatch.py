@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import json
 import math
+import unicodedata
 from types import MappingProxyType
 
 CONTRACT = {
@@ -81,10 +82,15 @@ def parse_and_guard(raw_output):
     checked = {}
     for slot, size in required.items():
         v = slots[slot]
-        if (type(v) is not str or not v.strip() or len(v) > size or
+        if type(v) is not str or len(v) > size * 4:
+            raise GuardError("invalid_slot")
+        # NFC-normalize (macOS/Korean IME input is often NFD) so exact-match
+        # and dedup see one canonical form; length cap applies after.
+        v = unicodedata.normalize("NFC", v).strip()
+        if (not v or len(v) > size or
                 any(not c.isprintable() and not (slot == "body" and c == "\n") for c in v)):
             raise GuardError("invalid_slot")
-        checked[slot] = v.strip()
+        checked[slot] = v
     if intent == "schedule_create":
         try:
             dt = datetime.fromisoformat(checked["datetime"])

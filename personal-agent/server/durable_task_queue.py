@@ -16,10 +16,19 @@ PRIORITY_AGING_SECONDS = 60
 
 DEDUP_KEY = re.compile(r"[a-z][a-z0-9_-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 
+_RESERVED_SEGMENTS = {".git", ".github", "control_plane",
+                      "con", "prn", "aux", "nul",
+                      *(f"com{i}" for i in range(1, 10)),
+                      *(f"lpt{i}" for i in range(1, 10))}
+
+def _segment_key(part):
+    # Windows strips trailing dots/spaces; Mac folds case and Unicode form.
+    return unicodedata.normalize("NFC", part).casefold().rstrip(". ")
+
 def _path_key(path):
     # Mac volumes may be case-insensitive and Unicode-normalizing.
     # Treat aliases conservatively on all hosts; do not change actual Git paths.
-    return unicodedata.normalize("NFC", path).casefold()
+    return "/".join(_segment_key(part) for part in path.split("/"))
 
 
 def _valid_path(path):
@@ -29,9 +38,12 @@ def _valid_path(path):
         return True
     return (isinstance(path, str) and bool(path) and not path.startswith("/")
             and "\\" not in path and ":" not in path
-            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in path)
-            and all(part not in ("", ".", "..") for part in path.split("/"))
-            and not any(_path_key(part) in (".git", ".github", "control_plane")
+            and not any(ord(ch) < 32 or ord(ch) == 127 or not ch.isprintable()
+                        for ch in path)
+            and all(part not in ("", ".", "..") and part == part.rstrip(". ")
+                    for part in path.split("/"))
+            and not any(_segment_key(part) in _RESERVED_SEGMENTS
+                        or _segment_key(part).split(".")[0] in _RESERVED_SEGMENTS
                         for part in path.split("/")))
 
 
