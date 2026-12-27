@@ -521,11 +521,15 @@ class DurableQueue:
         return _stored_completion_digest(*row)
 
     def lease_is_current(self, tid, worker, token, now):
+        if type(token) is not int or not 1 <= token <= (1 << 63) - 1:
+            return False
         with closing(sqlite3.connect(self.path, timeout=10)) as c:
             return c.execute("""SELECT 1 FROM tasks WHERE id=? AND state='leased'
                 AND worker=? AND token=? AND expires>?""", (tid, worker, token, now)).fetchone() is not None
 
     def heartbeat(self, tid, worker, token, now, ttl=300):
+        if type(token) is not int or not 1 <= token <= (1 << 63) - 1:
+            return False
         if not _positive_number(ttl) or type(now) not in (int, float) or not math.isfinite(now):
             raise ValueError("invalid lease parameters")
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
@@ -535,6 +539,8 @@ class DurableQueue:
 
     def mark_publication_scope(self, tid, worker, token, now, branch):
         """Reserve the fenced Draft branch once before a possibly ambiguous GitHub write."""
+        if type(token) is not int or not 1 <= token <= (1 << 63) - 1:
+            return False
         if branch != f"haru/dev-{tid.lower()}-{token}":
             raise ValueError("publication_scope_mismatch")
         with closing(sqlite3.connect(self.path, timeout=10)) as c, c:
@@ -544,7 +550,7 @@ class DurableQueue:
                 (branch, tid, worker, token, now)).rowcount == 1
 
     def finish(self, tid, worker, token, now, receipt=None):
-        if type(token) is not int or token <= 0:
+        if type(token) is not int or not 1 <= token <= (1 << 63) - 1:
             return False
         if receipt is not None and not _valid_stored_receipt(receipt, tid, token):
             return False
@@ -560,6 +566,8 @@ class DurableQueue:
             return ok
 
     def fail(self, tid, worker, token, now, reason, retryable=False, max_attempts=2, retry_delay=0, *, return_state=False, retry_delay_cap=None):
+        if type(token) is not int or not 1 <= token <= (1 << 63) - 1:
+            return False
         if retry_delay_cap is not None and (
             type(retry_delay) is not int or type(retry_delay_cap) is not int
             or not 0 < retry_delay <= retry_delay_cap

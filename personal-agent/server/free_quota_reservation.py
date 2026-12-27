@@ -112,6 +112,6 @@ def reserve(path, provider, limit, *, now=None):
             counts[provider] = counts.get(provider, 0) + 1
             _save(path, day, counts)
         return True
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         # Never call after uncertainty about whether the reservation persisted.
         return False
