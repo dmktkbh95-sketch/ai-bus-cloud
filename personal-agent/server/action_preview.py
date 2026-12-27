@@ -13,13 +13,22 @@ from guard.guarded_dispatch import GuardError, TrustedContext, parse_and_guard, 
 MEMO_PREFIX = "메모 검색:"
 
 
+def is_candidate(reply):
+    return isinstance(reply, str) and reply.lstrip().startswith("{")
+
+
+def evidence_unavailable():
+    return {"mode": "shadow", "action": "abstain", "reason": "evidence_store_unavailable",
+            "conditionVerified": False, "evidenceVerified": False}
+
+
 def preview_model_reply(reply, user_message, con):
     """Return a minimal audit result for a JSON-object candidate, or None.
 
     Auto-execution is disabled. A scoped, explicit search may only check whether
     an exact approved saved memo is present; no memo body is returned.
     """
-    if not isinstance(reply, str) or not reply.lstrip().startswith("{"):
+    if not is_candidate(reply):
         return None
     try:
         proposal = parse_and_guard(reply)
@@ -37,8 +46,7 @@ def preview_model_reply(reply, user_message, con):
                               "AND body=? LIMIT 1", (requested,)).fetchone()
             evidence = row is not None
         except sqlite3.Error:
-            return {"mode":"shadow", "action":"abstain", "reason":"evidence_store_unavailable",
-                    "conditionVerified":False, "evidenceVerified":False}
+            return evidence_unavailable()
     trusted = TrustedContext(condition_ok=condition,has_evidence=evidence,
                              abstain_prob=None,calibrated_threshold=None,allow_auto_read=False)
     decision = route(proposal,trusted)

@@ -668,7 +668,8 @@ def main():
 
         status, _, body = request(base, '/api/jobs', 'POST',
                                   {'requestId': 'req-1', 'conversationId': 'conv-iso-a',
-                                   'message': '아침 브리핑 정리'})
+                                   'message': '아침 브리핑 정리',
+                                   'payload': {'dueAt': '2099-12-14T06:00:00.000Z'}})
         data = json.loads(body)
         job = data.get('job') or {}
         jid = job.get('id')
@@ -680,11 +681,16 @@ def main():
               bool(re.match(r'^[a-f0-9]{64}$', job.get('actionHash') or '')), str(job.get('actionHash')))
         check('생성 응답에 summary(승인 화면 본문)', job.get('summary') == '아침 브리핑 정리',
               str(job.get('summary')))
+        list_status, _, list_body = request(base, '/api/jobs')
+        check('등록한 마감일이 큐 목록에서 유지됨',
+              list_status == 200 and
+              json.loads(list_body)['jobs'][0]['payload']['dueAt'] == '2099-12-14T06:00:00.000Z')
         origin_at = job.get('created_at')
 
         status, _, body = request(base, '/api/jobs', 'POST',
                                   {'requestId': 'req-1', 'conversationId': 'conv-iso-a',
-                                   'message': '아침 브리핑 정리'})
+                                   'message': '아침 브리핑 정리',
+                                   'payload': {'dueAt': '2099-12-14T06:00:00.000Z'}})
         again = json.loads(body)
         check('같은 requestId·같은 내용 재전송 → 200, 새로 만들지 않음',
               status == 200 and again.get('created') is False and (again.get('job') or {}).get('id') == jid
@@ -1996,13 +2002,13 @@ def main():
         check('만료된 승인 + 틀린 토큰 → 403(만료 안내보다 토큰이 먼저)', status == 403, str(status))
         raw_order = job_raw(order_job['id'])
         check('틀린 토큰은 만료됐어도 승인 토큰을 지우지 않음',
-              raw_order['approval_token'] == order_token and raw_order['approval_expires_at'] is not None,
+              raw_order['approval_token'] == hashlib.sha256(order_token.encode()).hexdigest() and raw_order['approval_expires_at'] is not None,
               str(dict(raw_order)))
         status, _, body = request(base, '/api/jobs/%s/run' % order_job['id'], 'POST', {})
         check('만료된 승인 + 토큰 없음 → 403', status == 403, str(status))
         raw_order = job_raw(order_job['id'])
         check('토큰 없는 호출도 승인을 지우지 않음',
-              raw_order['approval_token'] == order_token and raw_order['approval_expires_at'] is not None,
+              raw_order['approval_token'] == hashlib.sha256(order_token.encode()).hexdigest() and raw_order['approval_expires_at'] is not None,
               str(dict(raw_order)))
         status, _, body = run_call(order_job['id'], order_token)
         order_body = json.loads(body)
@@ -2193,7 +2199,7 @@ def main():
               and legacy_job.get('state') == 'pending_approval', str(legacy_job)[:200])
 
         # 15-i) TTL 환경변수 — 0 이하·해석 불가는 기본값 1800으로 되돌린다
-        for bad in ('0', '-5', 'abc', ''):
+        for bad in ('0', '-5', 'abc', '', 'inf', '-inf', 'nan', '1e30', '86401'):
             os.environ['HARU_APPROVAL_TTL_SEC'] = bad
             check('HARU_APPROVAL_TTL_SEC=%r → 기본 1800' % bad, app.jobs.approval_ttl_sec() == 1800,
                   str(app.jobs.approval_ttl_sec()))
@@ -2712,7 +2718,7 @@ def main():
               str(mismatch_err.get('error'))[:160])
         raw = v2_raw(mismatch_job['id'])
         check('(2-b) 불일치 뒤 토큰·state 보존(pending_approval)',
-              raw['approval_token'] == mismatch_token and raw['state'] == 'pending_approval',
+              raw['approval_token'] == hashlib.sha256(mismatch_token.encode()).hexdigest() and raw['state'] == 'pending_approval',
               str(dict(raw))[:200])
         status, _, body = v2_run(mismatch_job['id'], mismatch_token, expected=mismatch_job.get('actionHash'))
         check('(2-b) 보존된 토큰 + 맞는 해시로 다시 run 200',
@@ -2742,7 +2748,7 @@ def main():
                   '%s %s' % (status, str(bad_err)[:160]))
         raw = v2_raw(format_job['id'])
         check('(2-d) 형식 위반 뒤 state·토큰 그대로',
-              raw['state'] == 'pending_approval' and raw['approval_token'] == format_token,
+              raw['state'] == 'pending_approval' and raw['approval_token'] == hashlib.sha256(format_token.encode()).hexdigest(),
               str(dict(raw))[:200])
         status, _, body = v2_run(format_job['id'], format_token, expected=format_job.get('actionHash'))
         check('(2-d) 올바른 해시로는 실행된다(200)',
@@ -3056,7 +3062,7 @@ def main():
               str(ii_err.get('actionHash'))[:80])
         raw_ii = v2_raw(ii_job['id'])
         check('(ii) 토큰·승인·state를 그대로 둔다(재승인 없이 실행 가능)',
-              raw_ii['approval_token'] == ii_token and raw_ii['approved_at'] is not None
+              raw_ii['approval_token'] == hashlib.sha256(ii_token.encode()).hexdigest() and raw_ii['approved_at'] is not None
               and raw_ii['state'] == 'pending_approval', str(dict(raw_ii))[:200])
         status, _, body = v2_run(ii_job['id'], ii_token, expected=ii_job.get('actionHash'))
         check('(ii) 뒤 원래 토큰 + 맞는 해시로 실행 200',
@@ -3127,7 +3133,7 @@ def main():
         status, _, body = v2_run(fmt_job['id'], fmt_token, expected='not-a-hash')
         check('형식 위반 → 400 invalid_action_hash(토큰·승인 유지)',
               status == 400 and (json.loads(body).get('code')) == 'invalid_action_hash'
-              and v2_raw(fmt_job['id'])['approval_token'] == fmt_token,
+              and v2_raw(fmt_job['id'])['approval_token'] == hashlib.sha256(fmt_token.encode()).hexdigest(),
               '%s %s' % (status, body.decode('utf-8', 'replace')[:160]))
 
         print('24) 대화방 소유권 — 남의 방 id를 이어받지 않는다(v0.3.0)')
@@ -3636,7 +3642,7 @@ def main():
                 con, cas_job['id'], 'f' * 64, 'payload_changed', app.jobs.now_iso())
         check('④-3 approved_hash가 다르면 CAS는 0행(다른 승인을 건드리지 않는다)',
               affected == 0 and fresh is not None
-              and v2_raw(cas_job['id'])['approval_token'] == cas_token,
+              and v2_raw(cas_job['id'])['approval_token'] == hashlib.sha256(cas_token.encode()).hexdigest(),
               '%s %s' % (affected, str(dict(v2_raw(cas_job['id'])))[:200]))
         status, _, body = v2_run(cas_job['id'], cas_token, expected=cas_job.get('actionHash'))
         check('④-3 그대로 실행하면 CAS 경로로 무효화되고 payload_changed',
@@ -4334,8 +4340,6 @@ def main():
             worker._record_started_evidence(p02b['id'], 1, base_meta)
         finally:
             worker._connect = real_worker_connect
-            trace_con.set_trace_callback(None)
-            trace_con.close()
         started_statements = [s for s in cancel_sql if 'UPDATE JOBS SET EVIDENCE' in s.upper()]
         check('P0-2② started 기록은 cancel_requested_at IS NULL을 같은 문장에 건다(원자 판정)',
               len(started_statements) == 1 and 'CANCEL_REQUESTED_AT IS NULL' in started_statements[0].upper(),
@@ -4541,7 +4545,7 @@ def main():
         cas_attempts = []
         real_cas = app.jobs._invalidate_approval_cas
 
-        def always_zero_cas(con_, job_id_, approved_hash_, reason_, when_):
+        def always_zero_cas(con_, job_id_, approved_hash_, reason_, when_, approval_token=None):
             cas_attempts.append(reason_)
             fresh = con_.execute('SELECT %s FROM jobs WHERE id = ?' % app.jobs._COLUMNS,
                                  (job_id_,)).fetchone()

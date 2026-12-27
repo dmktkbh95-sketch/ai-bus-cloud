@@ -39,25 +39,53 @@ def complete(con,cycle,task,receipt,*,verified):
     if not isinstance(receipt,str) or not re.fullmatch(r"[a-f0-9]{64}",receipt):
         raise ValueError("invalid_receipt_digest")
     con.execute("BEGIN IMMEDIATE")
-    try:
-        row=con.execute("SELECT state,receipt FROM dev_proposals WHERE cycle=? AND task=?",(cycle,task)).fetchone()
-        if row is None: raise ValueError("unproposed_task")
-        if row[0]!="proposed":
-            if row==( "verified" if verified else "blocked",receipt):
-                con.commit()
-                return ()
-            raise ValueError("conflicting_completion")
-        con.execute("UPDATE dev_proposals SET state=?,receipt=? WHERE cycle=? AND task=?",("verified" if verified else "blocked",receipt,cycle,task))
-        added=[]
-        if verified:
-            for nxt in NEXT[task]:
-                cur=con.execute("INSERT OR IGNORE INTO dev_proposals VALUES(?,?,'proposed',NULL)",(cycle,nxt))
-                if cur.rowcount: added.append(nxt)
-        con.commit()
-        return tuple(added)
-    except BaseException:
-        con.rollback()
-        raise
+    with con:
+        return _complete(con, cycle, task, receipt, verified)
+
+
+def _complete(con, cycle, task, receipt, verified):
+    row = con.execute("SELECT state,receipt FROM dev_proposals WHERE cycle=? AND task=?",
+                      (cycle,task)).fetchone()
+    if row is None:
+        raise ValueError("unproposed_task")
+    state = "verified" if verified else "blocked"
+    if row[0] != "proposed":
+        if row == (state, receipt):
+            return ()
+        raise ValueError("conflicting_completion")
+    con.execute("UPDATE dev_proposals SET state=?,receipt=? WHERE cycle=? AND task=?",
+                (state,receipt,cycle,task))
+    added = []
+    if verified:
+        for nxt in NEXT[task]:
+            cur = con.execute("INSERT OR IGNORE INTO dev_proposals VALUES(?,?,'proposed',NULL)",
+                              (cycle,nxt))
+            if cur.rowcount:
+                added.append(nxt)
+    return tuple(added)
+
+
+def accept_reviewed_queue_task(con, cycle, queue, source_task_id):
+    """Deliver a verified queue completion to an already proposed review stage."""
+    _id(cycle)
+    digest = queue.reviewed_completion_digest(source_task_id)
+    con.execute("BEGIN IMMEDIATE")
+    with con:
+        con.execute("""CREATE TABLE IF NOT EXISTS dev_review_handoffs(
+            source_task_id TEXT PRIMARY KEY, cycle TEXT NOT NULL UNIQUE, receipt TEXT NOT NULL)""")
+        existing = con.execute("SELECT cycle,receipt FROM dev_review_handoffs WHERE source_task_id=?",
+                               (source_task_id,)).fetchone()
+        if existing is not None:
+            if existing != (cycle, digest):
+                raise ValueError("conflicting_review_handoff")
+            return ()
+        if con.execute("SELECT 1 FROM dev_review_handoffs WHERE cycle=?", (cycle,)).fetchone():
+            raise ValueError("conflicting_review_handoff")
+        added = _complete(con, cycle, "review_candidate", digest, True)
+        con.execute("INSERT INTO dev_review_handoffs VALUES(?,?,?)",
+                    (source_task_id, cycle, digest))
+        return added
+
 
 def pending(con,cycle):
     _id(cycle)

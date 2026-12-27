@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "previous": 1200,
+  "new_count": 4000,
+  "total": 5200,
+  "counts": {
+    "library": 1197,
+    "infra": 272,
+    "mcp": 788,
+    "ml_library": 685,
+    "public_api": 739,
+    "hosted": 270,
+    "selfhosted": 49
+  },
+  "files": [
+    {
+      "name": "candidates-01.json",
+      "count": 500,
+      "commit": "686bb9294498eebac17cbf65a8ea0428917a1459"
+    },
+    {
+      "name": "candidates-02.json",
+      "count": 500,
+      "commit": "3037a1edbf8609a6faee86d91329eeabfeff9dd5"
+    },
+    {
+      "name": "candidates-03.json",
+      "count": 500,
+      "commit": "cd366b85441ce5e200751417ac8cfd3a2a5b1edf"
+    },
+    {
+      "name": "candidates-04.json",
+      "count": 500,
+      "commit": "9a2ca0c7dd005fea42ae320cdd9acd12848d47fb"
+    },
+    {
+      "name": "candidates-05.json",
+      "count": 500,
+      "commit": "c929695282577e3df0ce78edcc0279465dc75db4"
+    },
+    {
+      "name": "candidates-06.json",
+      "count": 500,
+      "commit": "4f6f1f1d3069372069874cc8744a8e72862a4be6"
+    },
+    {
+      "name": "candidates-07.json",
+      "count": 500,
+      "commit": "daaa157a5ab616443656235bff99a09b37cf5dbf"
+    },
+    {
+      "name": "candidates-08.json",
+      "count": 500,
+      "commit": "0c7f5848a6047b45621a566e6409b35ba6988aa5"
+    }
+  ],
+  "sources": [
+    {
+      "repository": "ripienaar/free-for-dev",
+      "blob_sha": "c620de042b25c79eaadda137c3527a4ebee6e550",
+      "eligible_rows": 995
+    },
+    {
+      "repository": "awesome-selfhosted/awesome-selfhosted",
+      "blob_sha": "e3ff3df74a13b331bbafbfb1e0665ed6ad556efe",
+      "eligible_rows": 547
+    },
+    {
+      "repository": "vinta/awesome-python",
+      "blob_sha": "48fcff28cb5f483eebe0c7cf3e5c6af49a2d706c",
+      "eligible_rows": 566
+    },
+    {
+      "repository": "awesome-foss/awesome-sysadmin",
+      "blob_sha": "5f30cab985a1d3455d07ba000cec911e8c35f600",
+      "eligible_rows": 290
+    },
+    {
+      "repository": "avelino/awesome-go",
+      "blob_sha": "ff1963a24611c74e777a820ec7929520d9535e77",
+      "eligible_rows": 1665
+    },
+    {
+      "repository": "punkpeye/awesome-mcp-servers",
+      "blob_sha": "706902ef5502b8e1a9e369aef7622bfd692efcf1",
+      "eligible_rows": 2772
+    },
+    {
+      "repository": "public-apis/public-apis",
+      "blob_sha": "fc7bc1f10523c33c693b47c8635ed66f6fb916bc",
+      "eligible_rows": 1306
+    },
+    {
+      "repository": "josephmisiti/awesome-machine-learning",
+      "blob_sha": "f2adca75fe2a71353ba83168d1a4cb8ee8faa9b5",
+      "eligible_rows": 901
+    }
+  ],
+  "policy": {
+    "default_disabled": true,
+    "unknown_cost": "deny",
+    "unverified_license": "deny",
+    "no_automatic_paid_calls": true,
+    "no_automatic_recharge": true,
+    "no_automatic_email": true,
+    "no_automatic_deployment": true,
+    "no_automatic_main_merge": true,
+    "company_data": "deny",
+    "daily_budget_krw": 2000,
+    "monthly_budget_krw": 30000
+  },
+  "note": "Discovery metadata only. All candidates unverified and inactive. Name and URL matching is heuristic, not canonical project identity. Free availability, terms, license, code provenance and host compatibility require individual verification."
+}

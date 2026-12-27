@@ -1,0 +1,9 @@
+{
+  "name": "HARU Independent Worker",
+  "url": "https://github.com/dmktkbh95-sketch/ai-bus-cloud",
+  "public": false,
+  "hook_attributes": {"active": false},
+  "default_permissions": {"contents": "write", "pull_requests": "write"},
+  "default_events": [],
+  "request_oauth_on_install": false
+}

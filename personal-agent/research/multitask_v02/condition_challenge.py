@@ -36,15 +36,32 @@ def frozen_cases():
 
 
 def score(cases, predictions):
-    if set(predictions) != {r["id"] for r in cases}:
+    # Validate the denominator before scoring: a duplicate ID or polarity
+    # must not overwrite a pair member or silently inflate case accuracy.
+    if not isinstance(cases, (list, tuple)) or not cases:
+        raise ValueError("empty or invalid cases")
+    ids = set()
+    groups = {}
+    for r in cases:
+        if (type(r) is not dict or type(r.get("id")) is not str
+                or not r["id"] or type(r.get("pair")) is not str
+                or not r["pair"] or type(r.get("answerable")) is not bool):
+            raise ValueError("invalid case identity or gold label")
+        if r["id"] in ids:
+            raise ValueError("duplicate case ID")
+        ids.add(r["id"])
+        group = groups.setdefault(r["pair"], {})
+        if r["answerable"] in group:
+            raise ValueError("duplicate gold polarity in pair")
+        group[r["answerable"]] = r["id"]
+    if any(set(g) != {True, False} for g in groups.values()):
+        raise ValueError("missing pair member")
+    if not isinstance(predictions, dict) or set(predictions) != ids:
         raise ValueError("predictions must cover exactly the frozen cases")
     if any(type(v) is not bool for v in predictions.values()):
         raise ValueError("predictions must be booleans")
-    grouped = {}
-    for r in cases:
-        grouped.setdefault(r["pair"], {})[r["answerable"]] = predictions[r["id"]]
-    if not grouped or any(set(g) != {True,False} for g in grouped.values()):
-        raise ValueError("missing pair member")
+    grouped = {pair: {label: predictions[case_id] for label, case_id in members.items()}
+               for pair, members in groups.items()}
     return {"correct_cases":sum(predictions[r["id"]] == r["answerable"] for r in cases),
             "case_total":len(cases),
             "both_correct_pairs":sum(g[True] and not g[False] for g in grouped.values()),

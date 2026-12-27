@@ -16,6 +16,9 @@
   approve() — 사용자가 앱에서 호출. pending_approval 작업에만 동작하고,
               화면이 본 actionHash(expectedActionHash)와 현재 내용이 같을 때만
               1회용 approval_token을 발급하고 approved_at·approved_hash를 남긴다.
+              DB에는 토큰 원문이 아니라 sha256 해시만 저장한다(#5 선별 포팅) — DB·백업이
+              새어도 저장값만으로는 실행을 열 수 없다. 해시 도입 전 평문으로 저장된 토큰은
+              대조에 실패해 실행되지 않는다(fail-closed, 다시 승인하면 된다).
   run()     — 그 토큰이 맞고, 승인 뒤 내용이 바뀌지 않았을 때(approved_hash == 현재 actionHash)
               pending_approval → running. 토큰은 실행에 성공하면 지운다(1회용).
               검사 순서는 **승인 이력 → 토큰 → 만료 → 상태 → 승인 해시**다. 토큰 검증을 만료보다
@@ -92,6 +95,7 @@ DB 연결은 호출자가 넘긴다(app.py의 connect()). 화면은 닷 담당�
 """
 
 import hashlib
+import math
 import hmac
 import json
 import os
@@ -143,6 +147,11 @@ APPROVAL_WINDOW_UNKNOWN_ERROR = (
 
 # /run이 body로 받는 expectedActionHash(앱이 본 해시)의 형식.
 ACTION_HASH_PATTERN = re.compile(r'^[0-9a-fA-F]{64}$')
+
+
+def approval_token_hash(token):
+    """DB에 저장할 승인 토큰 해시(sha256 hex). 원문은 approve 응답으로 1회만 나간다."""
+    return hashlib.sha256(token.encode('utf-8')).hexdigest()
 
 # 승인 뒤 **서버 쪽** payload가 실제로 바뀐 경우(v0.3.0) — 승인 자체를 무효로 만든다.
 # 앱이 보낸 해시가 낡은 경우(아래)와 구분한다: 이쪽은 서버가 승인 화면과 다른 내용을 들고 있다.
@@ -277,6 +286,10 @@ def now_iso():
     return _now()
 
 
+def _digest_eq(a,b):
+    return hmac.compare_digest(str(a).encode('utf-8','surrogatepass'),str(b).encode('utf-8','surrogatepass'))
+
+
 def approval_ttl_sec():
     """승인 유효 시간(초). HARU_APPROVAL_TTL_SEC이 없거나 0 이하·해석 불가면 1800."""
     raw = (os.environ.get('HARU_APPROVAL_TTL_SEC') or '').strip()
@@ -286,7 +299,7 @@ def approval_ttl_sec():
         value = float(raw)
     except ValueError:
         return DEFAULT_APPROVAL_TTL_SEC
-    if value != value or value <= 0:  # NaN · 0 이하
+    if not math.isfinite(value) or value <= 0 or value > 86400:  # NaN·inf·0 이하·1일 초과
         return DEFAULT_APPROVAL_TTL_SEC
     return value
 
@@ -296,6 +309,8 @@ def _ttl_label(seconds):
     try:
         seconds = float(seconds)
     except (TypeError, ValueError):
+        seconds = DEFAULT_APPROVAL_TTL_SEC
+    if not math.isfinite(seconds) or seconds <= 0:
         seconds = DEFAULT_APPROVAL_TTL_SEC
     if seconds >= 60 and abs(seconds / 60 - round(seconds / 60)) < 1e-9:
         return '%d분' % int(round(seconds / 60))
@@ -546,7 +561,9 @@ def create(con, title=None, payload=None, request_id=None, conversation_id=None,
       같은 request_id로 다른 내용을 보내면 409 'request_conflict'다(조용히 다른 작업을
       돌려주면 화면이 본 내용과 저장된 내용이 갈라진다).
     """
-    request_id = (request_id or '').strip()[:MAX_REQUEST_ID] or None
+    if request_id is not None and (type(request_id) is not str or len(request_id.strip()) > MAX_REQUEST_ID):
+        raise JobError('requestId가 올바르지 않아요.', status=400)
+    request_id = (request_id or '').strip() or None
     if not isinstance(payload, (dict, list)) and payload is not None:
         raise JobError('payload는 JSON 객체나 배열이어야 해요.', status=400)
 
@@ -595,13 +612,14 @@ def approve(con, job_id, expected_hash=None, request_started_at=None):
     - 승인 시점의 해시를 approved_hash에 저장한다(실행 직전에 다시 대조한다).
     - 승인 유효 시각(approval_expires_at)을 함께 남긴다(기본 30분, HARU_APPROVAL_TTL_SEC).
     - 다시 승인하면 토큰을 새로 발급해 이전 토큰을 무효로 만든다.
-    - 토큰은 응답으로 1회만 나가고 job 객체에는 싣지 않는다.
+    - 토큰은 응답으로 1회만 나가고 job 객체에는 싣지 않는다. DB에는 해시만 남는다.
     - 동시 승인(A-12): UPDATE는 state='pending_approval'과 방금 읽은 approval_token을 함께 조건으로 건다.
       같은 순간에 들어온 두 번째 승인은 rowcount 0으로 끝나고 409 'approval_race'가 된다
       (이미 있는 승인은 건드리지 않는다). request_started_at(이 요청이 시작된 시각)이 있으면
       그 뒤에 만들어진 승인도 같은 승인으로 보고 거부한다 — 두 요청이 동시에 읽고 순서대로 쓴 경우까지 막는다.
     """
     job_id = _as_id(job_id)
+    _begin_write(con)
     row = con.execute('SELECT %s FROM jobs WHERE id = ?' % _COLUMNS, (job_id,)).fetchone()
     if row is None:
         raise JobError('그 작업을 찾지 못했어요: %s' % job_id, status=404)
@@ -611,14 +629,14 @@ def approve(con, job_id, expected_hash=None, request_started_at=None):
             % row['state'],
             status=409,
         )
-    expected = expected_hash.strip() if isinstance(expected_hash, str) else ''
+    expected = expected_hash.strip().lower() if isinstance(expected_hash, str) else ''
     if not expected:
         raise JobError(
             'expectedActionHash가 필요해요. 승인 화면에서 본 작업의 actionHash를 body에 담아 주세요.',
             status=400,
         )
     current = action_hash(row)
-    if not hmac.compare_digest(expected, current):
+    if not _digest_eq(expected, current):
         raise JobError('작업 내용이 바뀌었어요. 새로 승인해 주세요.', status=409, code='action_mismatch')
 
     # 이 요청이 시작된 뒤에 승인이 만들어졌다면, 같은 승인을 두 번 누른 것으로 본다(동시 승인).
@@ -638,7 +656,7 @@ def approve(con, job_id, expected_hash=None, request_started_at=None):
         "UPDATE jobs SET approval_token = ?, approved_hash = ?, approved_at = ?, "
         "approval_expires_at = ?, invalidated_reason = NULL, invalidated_at = NULL, updated_at = ? "
         "WHERE id = ? AND state = 'pending_approval' AND approval_token IS ?",
-        (token, current, now, expires_at, now, job_id, row['approval_token']),
+        (approval_token_hash(token), current, now, expires_at, now, job_id, row['approval_token']),
     )
     if cur.rowcount != 1:
         # 그 사이 다른 승인이 먼저 들어와 토큰이 바뀌었다 — 그 승인은 그대로 둔다.
@@ -672,7 +690,7 @@ def run(con, job_id, approval_token=None, expected_hash=None):
     승인 토큰을 지워 버릴 수 있다(만료 뒤 정리는 토큰·만료 시각을 NULL로 만든다).
 
     - 승인 이력이 없으면 409.
-    - 토큰이 없거나 틀리면 403(hmac.compare_digest). 이때는 만료됐어도 아무것도 지우지 않는다.
+    - 토큰이 없거나 틀리면 403(해시를 hmac.compare_digest로 대조). 이때는 만료됐어도 아무것도 지우지 않는다.
     - 승인 유효 시간을 읽을 수 없거나(NULL·손상) 지났으면 409 'approval_expired' — 토큰·만료 시각을
       지우고 state는 pending_approval로 둔다(fail-closed).
     - 이미 실행 중이거나 끝났으면 409.
@@ -712,7 +730,8 @@ def run(con, job_id, approval_token=None, expected_hash=None):
     given = approval_token.strip() if isinstance(approval_token, str) else ''
     if not given:
         raise JobError('승인 토큰이 필요해요. 승인할 때 받은 approvalToken을 body에 담아 주세요.', status=403)
-    if not hmac.compare_digest(given, stored):
+    # 저장값은 토큰 해시다. 해시 도입 전 평문 행은 여기서 실패한다(다시 승인하면 된다).
+    if not _digest_eq(approval_token_hash(given), stored):
         raise JobError('승인 토큰이 올바르지 않아요.', status=403)
 
     # body의 expectedActionHash(앱이 본 해시) — 형식부터 본다(토큰을 맞힌 호출자에게만 형식 안내).
@@ -751,11 +770,11 @@ def run(con, job_id, approval_token=None, expected_hash=None):
     # approved_hash가 비어 있는 옛 승인도 "승인한 내용과 지금 내용이 같음을 증명할 수 없다"로 같은 처리다.
     # 무효화는 **자기 트랜잭션으로 먼저 커밋**하고 그 뒤 409를 만든다(v0.4.0) — 판정 트랜잭션 안에서
     # 지우면 응답을 만들다 예외가 날 때 롤백되어 무효화되지 않은 토큰이 살아남는다.
-    if not approved_hash or not hmac.compare_digest(approved_hash, current_hash):
+    if not approved_hash or not _digest_eq(approved_hash, current_hash):
         _payload_changed_response(con, job_id, row, current_hash)
 
     # (ii) 앱이 보낸 해시만 다르다 — 서버 내용은 승인한 그대로다. 토큰을 보존하고 화면 갱신용 해시를 준다.
-    if expected is not None and not hmac.compare_digest(expected, current_hash):
+    if expected is not None and not _digest_eq(expected, current_hash):
         raise JobError(ACTION_MISMATCH_ERROR, status=409, code=ACTION_MISMATCH_CODE,
                        extra={'actionHash': current_hash})
 
@@ -774,10 +793,10 @@ def run(con, job_id, approval_token=None, expected_hash=None):
         "AND approved_hash = ? "
         "AND COALESCE(request_id, '') = ? AND COALESCE(conversation_id, '') = ? "
         "AND title = ? AND COALESCE(payload, '') = ? "
-        "AND approval_expires_at IS NOT NULL AND approval_expires_at > ?",
+        "AND approval_expires_at IS ?",
         (timestamp, timestamp, job_id, row['approval_token'], current_hash,
          row['request_id'] or '', row['conversation_id'] or '', row['title'] or '',
-         row['payload'] or '', timestamp),
+         row['payload'] or '', row['approval_expires_at']),
     )
     if cur.rowcount != 1:
         current_row = con.execute('SELECT %s FROM jobs WHERE id = ?' % _COLUMNS, (job_id,)).fetchone()
@@ -797,7 +816,7 @@ def run(con, job_id, approval_token=None, expected_hash=None):
     return get(con, job_id)
 
 
-def _invalidate_approval_cas(con, job_id, approved_hash, reason, invalidated_at):
+def _invalidate_approval_cas(con, job_id, approved_hash, reason, invalidated_at, approval_token=None):
     """승인을 무효화한다 — CAS(`approved_hash` 조건) + 자기 트랜잭션(v0.4.0).
 
     반환: (1, None) 무효화를 **커밋했다**. (0, 최신행) 그 사이 승인·상태가 바뀌어 아무것도 바꾸지 않았다.
@@ -811,8 +830,9 @@ def _invalidate_approval_cas(con, job_id, approved_hash, reason, invalidated_at)
         'UPDATE jobs SET approval_token = NULL, approved_at = NULL, approved_hash = NULL, '
         'approval_expires_at = NULL, approval_consumed_at = NULL, '
         'invalidated_reason = ?, invalidated_at = ?, updated_at = ? '
-        "WHERE id = ? AND COALESCE(approved_hash, '') = ? AND state = 'pending_approval'",
-        (reason, invalidated_at, invalidated_at, job_id, approved_hash or ''),
+        "WHERE id = ? AND COALESCE(approved_hash, '') = ? AND state = 'pending_approval' "
+        "AND approval_token IS ?",
+        (reason, invalidated_at, invalidated_at, job_id, approved_hash or '', approval_token),
     )
     if cur.rowcount == 1:
         con.commit()     # 응답을 만들기 전에 확정 — 뒤에서 무슨 예외가 나도 무효화는 남는다.
@@ -833,7 +853,8 @@ def _payload_changed_response(con, job_id, row, current_hash):
     """
     for _ in range(3):
         affected, fresh = _invalidate_approval_cas(
-            con, job_id, row['approved_hash'] or '', PAYLOAD_CHANGED_CODE, _now())
+            con, job_id, row['approved_hash'] or '', PAYLOAD_CHANGED_CODE, _now(),
+            approval_token=row['approval_token'])
         if affected:
             raise JobError(PAYLOAD_CHANGED_ERROR, status=409, code=PAYLOAD_CHANGED_CODE,
                            extra={'actionHash': current_hash})
@@ -844,7 +865,7 @@ def _payload_changed_response(con, job_id, row, current_hash):
             raise JobError('이미 %s 상태라 실행할 수 없어요.' % fresh['state'], status=409)
         fresh_current = action_hash(fresh)
         fresh_approved = fresh['approved_hash'] or ''
-        if not fresh_approved or not hmac.compare_digest(fresh_approved, fresh_current):
+        if not fresh_approved or not _digest_eq(fresh_approved, fresh_current):
             # 여전히 승인 내용 ≠ 현재 내용 — 최신 값으로 다시 CAS한다.
             row, current_hash = fresh, fresh_current
             continue
@@ -863,7 +884,8 @@ def _invalidate_approval(con, job_id, row):
     남기는 것: state(`pending_approval`)와 작업 내용 — 화면은 새 해시로 **다시 승인**하면 된다.
     """
     affected, _fresh = _invalidate_approval_cas(
-        con, job_id, row['approved_hash'] or '', PAYLOAD_CHANGED_CODE, _now())
+        con, job_id, row['approved_hash'] or '', PAYLOAD_CHANGED_CODE, _now(),
+            approval_token=row['approval_token'])
     return affected
 
 
@@ -904,6 +926,7 @@ def cancel(con, job_id):
     - 새 state를 만들지 않는다. 클라이언트가 아는 상태는 pending_approval/running/done/failed뿐이다.
     """
     job_id = _as_id(job_id)
+    _begin_write(con)
     row = con.execute('SELECT %s FROM jobs WHERE id = ?' % _COLUMNS, (job_id,)).fetchone()
     if row is None:
         raise JobError('그 작업을 찾지 못했어요: %s' % job_id, status=404)
@@ -1006,8 +1029,10 @@ def recover_orphans(con):
 
 def list_jobs(con, state=None, limit=LIST_DEFAULT, conversation_id=None):
     try:
+        if isinstance(limit, bool):
+            raise ValueError('boolean limit')
         limit = max(1, min(int(limit), 200))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise JobError('limit은 숫자여야 해요.', status=400)
     sql = 'SELECT %s FROM jobs' % _COLUMNS
     where = []
@@ -1032,6 +1057,7 @@ def set_state(con, job_id, state, error=None, code=None):
     """상태 전이. 허용되지 않는 전이는 409. `code`는 실패 사유의 기계용 이름(errorCode)."""
     if not valid_state(state):
         raise JobError('state는 %s 중 하나여야 해요.' % '|'.join(STATES), status=400)
+    _begin_write(con)
     current = get(con, job_id)
     if current['state'] == 'pending_approval' and state == 'running':
         # 실행은 승인 토큰을 가진 /api/jobs/{id}/run 한 곳에서만 열린다(모델·내부 호출자 포함).

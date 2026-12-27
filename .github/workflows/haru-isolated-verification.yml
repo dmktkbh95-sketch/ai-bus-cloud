@@ -1,0 +1,103 @@
+name: HARU isolated verification
+on:
+  push:
+    branches:
+      - dot/haru-verify-only-20261208
+    paths:
+      - .github/workflows/haru-isolated-verification.yml
+      - personal-agent/server/verify_runner.py
+      - personal-agent/tests/test_verify_runner.py
+  pull_request:
+    paths:
+      - .github/workflows/haru-isolated-verification.yml
+      - personal-agent/server/verify_runner.py
+      - personal-agent/tests/test_verify_runner.py
+permissions:
+  contents: read
+jobs:
+  verifier-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run offline queue and verifier contracts
+        run: python3 -B personal-agent/tests/test_verify_runner.py -v
+  verifier-one-job:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: verifier
+      - uses: actions/checkout@v4
+        with:
+          ref: f21cf0c06433e4bc894a7b2ddb773d6261716515
+          persist-credentials: false
+          path: pinned-fixture
+      - name: Install isolated runner prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap nodejs
+      - name: Run one exact-revision job through a disposable queue
+        working-directory: verifier
+        run: |
+          PYTHONPATH=personal-agent/server python3 -B - <<'PY'
+          import json
+          from contextlib import closing
+          from pathlib import Path
+          import sqlite3
+          import tempfile
+
+          import verify_runner as v
+
+          with tempfile.TemporaryDirectory() as tmp:
+              with closing(sqlite3.connect(Path(tmp) / "verify.db")) as db:
+                  v.init(db)
+                  created, job_id = v.offer(db, "ci", v.TEST_ID, v.PINNED_SHA, "gpt", actor="gpt")
+                  assert created
+                  assert v.offer(db, "ci", v.TEST_ID, v.PINNED_SHA, "gpt", actor="gpt") == (False, job_id)
+                  assert v.run_once(db, actor="gpt", repo=Path("../pinned-fixture"))
+                  assert not v.run_once(db, actor="gpt", repo=Path("../pinned-fixture"))
+                  state, reason, checks, changes, paid = db.execute(
+                      "SELECT state, reason, checks, changed_files, paid_calls FROM verify_jobs WHERE id=?",
+                      (job_id,),
+                  ).fetchone()
+                  print(json.dumps({"job_id": job_id, "state": state, "reason": reason,
+                                    "checks": json.loads(checks) if checks else None,
+                                    "changed_files": changes, "paid_calls": paid}, sort_keys=True))
+                  if reason == "E_SANDBOX_UNAVAILABLE":
+                      # A repeat of the harmless version probe only, never a non-isolated fallback.
+                      import re
+                      import subprocess
+                      node = Path("/usr/bin/node")
+                      sandbox = Path("/usr/bin/bwrap")
+                      if not node.is_file() or not sandbox.is_file():
+                          category = "missing_binary"
+                      else:
+                          with tempfile.TemporaryDirectory() as empty:
+                              try:
+                                  probe = v._spawn([*v._sandbox(Path(empty), node), "--version"], timeout=8)
+                                  err = probe.stderr.lower()
+                                  if (b"loopback" in err or b"netlink_route" in err) and (b"not permitted" in err or b"permission denied" in err):
+                                      category = "network_namespace_loopback_permission"
+                                  elif b"namespace" in err and any(x in err for x in (b"not permitted", b"permission denied", b"no permissions")):
+                                      category = "namespace_permission"
+                                  elif b"mount" in err or b"bind" in err:
+                                      category = "filesystem_mount"
+                                  elif b"shared libraries" in err or b"library not found" in err:
+                                      category = "runtime_dependency"
+                                  elif probe.returncode == 0:
+                                      category = "version_or_runtime_mismatch" if not re.fullmatch(rb"v(?:1[89]|[2-9][0-9])\.\d+\.\d+\n?", probe.stdout) else "not_reproduced"
+                                  else:
+                                      category = "startup_failed"
+                              except subprocess.TimeoutExpired:
+                                  category = "startup_timeout"
+                              except OSError:
+                                  category = "startup_error"
+                      print(json.dumps({"sandbox_diagnostic": category}))
+                  assert (state, reason, changes, paid) == ("review_required", "OK", 0, 0)
+                  assert json.loads(checks) == dict.fromkeys(v.MARKERS, True)
+          PY

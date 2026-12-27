@@ -32,7 +32,7 @@ v0.4.3 — 개인비서의 보편 기능 중 서버 쪽(앱 화면과 별개)
   POST /api/attachments                   (base64 JSON 또는 multipart/form-data, 파일당 10MB)
   GET·DELETE /api/attachments/{id}         (메타+추출 글자 / 삭제)
   GET  /api/conversations                 (대화 목록: 제목·메시지 수·최근 시각)
-  GET  /api/conversations/search?q=       (메시지 본문 LIKE, 최대 50건)
+  GET  /api/conversations/search?q=       (메시지 본문 LIKE, 최대 50건; role=user|assistant 선택 가능)
   DELETE /api/conversations/{id}          (대화와 메시지 삭제)
   GET  /api/export?format=json            (대화·메시지·기억·페르소나·작업·첨부 메타 — 토큰·증거 제외)
   GET  /manifest.webmanifest · /sw.js · /icon.svg   (PWA 최소 지원 — 서버가 문자열로 제공)
@@ -79,11 +79,13 @@ import sqlite3
 import sys
 import time
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlparse
 
+import action_preview
 import context
 import jobs
 import memory
@@ -94,6 +96,9 @@ import attachments
 import backup
 import pwa
 import tools
+import web_search
+import oss_public_reader
+import oss_web_research
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT.parent / 'app'
@@ -399,7 +404,7 @@ def migrate(con):
 def init_db():
     """schema.sql을 그대로 실행하고 빠진 컬럼을 메운다(이미 있는 DB도 안전)."""
     schema = SCHEMA_PATH.read_text(encoding='utf-8')
-    with connect() as con:
+    with closing(connect()) as con, con:
         con.executescript(schema)
         migrate(con)
     return DB_PATH
@@ -408,7 +413,7 @@ def init_db():
 def save_exchange(conversation_id, user_text, reply, provider, model, persona_id='default', owner=None):
     now = datetime.now(timezone.utc).isoformat(timespec='seconds')
     title = user_text.strip().replace('\n', ' ')[:40] or '새 대화'
-    with connect() as con:
+    with closing(connect()) as con, con:
         con.execute(
             'INSERT INTO conversations (id, persona_id, title, owner, created_at, updated_at) '
             'VALUES (?, ?, ?, ?, ?, ?) '
@@ -431,28 +436,28 @@ def save_exchange(conversation_id, user_text, reply, provider, model, persona_id
 def save_memories(items):
     if not items:
         return []
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.add_many(con, items)
 
 
 def list_memories(limit=50, only_approved=False):
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.list_recent(con, limit, only_approved=only_approved)
 
 
 def add_memory(body, source='user', consent=1):
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.add(con, body, source=source, consent=consent)
 
 
 def delete_memory(memory_id):
-    with connect() as con:
+    with closing(connect()) as con, con:
         return memory.delete(con, memory_id)
 
 
 def conversation_messages(conversation_id, limit=200):
     limit = max(1, min(int(limit), 500))
-    with connect() as con:
+    with closing(connect()) as con, con:
         conversation = con.execute(
             'SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?',
             (conversation_id,),
@@ -466,7 +471,7 @@ def conversation_messages(conversation_id, limit=200):
 
 
 def db_summary():
-    with connect() as con:
+    with closing(connect()) as con, con:
         messages = con.execute('SELECT COUNT(*) FROM messages').fetchone()[0]
         memories = con.execute('SELECT COUNT(*) FROM memories').fetchone()[0]
         jobs_count = con.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]
@@ -538,9 +543,16 @@ def match_snippet(content, query, width=160):
     return prefix + content[start:end].replace('\n', ' ') + suffix
 
 
-def search_messages(con, query, limit=50):
-    """메시지 본문 LIKE 검색(내 대화방만). 최대 50건, 최신순."""
-    clause, args = owned_conversation_clause()
+def search_messages(con, query, limit=50, *, role=None):
+    """메시지 본문 LIKE 검색. 명시적 역할 필터는 확인된 소유자의 원문만 조회한다."""
+    if role is None:
+        clause, args = owned_conversation_clause()
+    elif type(role) is str and role in ('user', 'assistant'):
+        # A source-specific query must never mix in legacy/unclaimed rooms.
+        # The existing unfiltered endpoint retains its compatibility behavior.
+        clause, args = 'c.owner = ? AND m.role = ?', (conversation_owner(), role)
+    else:
+        raise ValueError('invalid_role_filter')
     rows = con.execute(
         'SELECT m.id, m.conversation_id, m.role, m.content, m.created_at, c.title, '
         "(SELECT m2.content FROM messages m2 WHERE m2.conversation_id = c.id AND m2.role = 'user' "
@@ -560,6 +572,22 @@ def search_messages(con, query, limit=50):
         'snippet': match_snippet(row['content'], query),
         'createdAt': row['created_at'],
     } for row in rows]
+
+
+def read_conversation_source(con, conversation_id, message_id, role):
+    """One bounded original source, exact owner and role in the same SQL query."""
+    row = con.execute(
+        'SELECT m.id, m.conversation_id, m.role, substr(m.content,1,8000) AS content, '
+        '(length(m.content)>8000 OR instr(m.content,char(0))>0) AS truncated, m.created_at '
+        'FROM messages m JOIN conversations c ON c.id=m.conversation_id '
+        'WHERE c.owner=? AND c.id=? AND m.id=? AND m.role=?',
+        (conversation_owner(), conversation_id, message_id, role),
+    ).fetchone()
+    if row is None or not isinstance(row['content'], str):
+        return None
+    return {'conversationId': row['conversation_id'], 'messageId': row['id'],
+            'role': row['role'], 'content': row['content'], 'createdAt': row['created_at'],
+            'truncated': bool(row['truncated'])}
 
 
 def delete_conversation(con, conversation_id):
@@ -962,7 +990,9 @@ class Handler(BaseHTTPRequestHandler):
     def _log(self, status, size):
         self._started = getattr(self, '_started', time.time())
         took = time.time() - self._started
-        sys.stderr.write('%s %s -> %s %dB %.2fs\n' % (self.command, self.path, status, size, took))
+        # Query strings may contain private search text; log the path only.
+        log_path = self.path.partition('?')[0]
+        sys.stderr.write('%s %s -> %s %dB %.2fs\n' % (self.command, log_path, status, size, took))
 
     def log_message(self, fmt, *args):
         # 기본 로그(본문·헤더 포함 가능)는 끈다. 키·토큰은 어디에도 남기지 않는다.
@@ -1067,6 +1097,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/health':
                 self._handle_health()
                 return
+            if path == '/api/local-device/status':
+                self._handle_local_device_status(url)
+                return
             if path == PERSONA_PATH:
                 self._handle_persona_get()
                 return
@@ -1079,12 +1112,24 @@ class Handler(BaseHTTPRequestHandler):
             if path == CONVERSATION_SEARCH_PATH:
                 self._handle_conversation_search(url)
                 return
+            if path == '/api/conversations/history':
+                self._handle_owned_history_list()
+                return
+            if path == '/api/conversations/source':
+                self._handle_conversation_source(url)
+                return
+            if path == '/api/document-search/sources':
+                self._handle_document_search_sources()
+                return
             if path == EXPORT_PATH:
                 self._handle_export(url)
                 return
             attachment_id = ATTACHMENT_ID_PATH.match(path)
             if attachment_id:
                 self._handle_attachment_get(attachment_id.group(1))
+                return
+            if path == '/api/goals':
+                self._handle_goal_list()
                 return
             if path == '/api/jobs':
                 self._handle_job_list(url)
@@ -1164,6 +1209,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == ATTACHMENTS_PATH:
             self._handle_attachment_upload()
             return
+        if path == '/api/conversations/history':
+            self._handle_owned_history_page()
+            return
+        if path == '/api/document-search':
+            self._handle_native_document_search()
+            return
+        if path == '/api/document-search/preview':
+            self._handle_document_search_preview()
+            return
+        if path == '/api/document-search/upload':
+            self._handle_document_search_upload()
+            return
+        if path == '/api/goals':
+            self._handle_goal_create()
+            return
+        if path == '/api/goals/complete-step':
+            self._handle_goal_complete_step()
+            return
         if path == '/api/jobs':
             self._handle_job_create()
             return
@@ -1214,7 +1277,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_persona_get(self):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 row = con.execute(
                     'SELECT id, version, policy, body, theme, updated_at FROM persona '
                     'ORDER BY created_at LIMIT 1'
@@ -1278,7 +1341,7 @@ class Handler(BaseHTTPRequestHandler):
             body = body.strip()[:800]
         now = datetime.now(timezone.utc).isoformat(timespec='seconds')
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 row = con.execute(
                     'SELECT id, version, body, theme FROM persona ORDER BY created_at LIMIT 1'
                 ).fetchone()
@@ -1340,6 +1403,26 @@ class Handler(BaseHTTPRequestHandler):
             },
         }
 
+    def _handle_local_device_status(self, url):
+        """Explicitly authenticated loopback GET; no external visibility or actions."""
+        if not auth_token():
+            self._error(401, 'Local device status requires configured authentication.')
+            return
+        host = self.headers.get('host') or ''
+        origin = self.headers.get('origin')
+        if (self.client_address[0] not in ('127.0.0.1','::1') or not local_host_header(host) or
+                (origin is not None and origin != 'http://' + host)):
+            self._error(403, 'Local device status is loopback only.')
+            return
+        if url.query or url.fragment or url.params:
+            self._error(400, 'Local device status accepts no parameters.')
+            return
+        from local_remote_capability_status import read_status
+        result = read_status(os.environ.get('HARU_LOCAL_DEVICE_DB'),
+                             os.environ.get('HARU_LOCAL_DEVICE_STATUS'),
+                             conversation_owner(),time.time())
+        self._json(200,result)
+
     def _handle_health(self):
         try:
             db = db_summary()
@@ -1366,6 +1449,9 @@ class Handler(BaseHTTPRequestHandler):
             'runtimeInventory': self._runtime_inventory(worker_info),
             # 도구 스펙(v0.4.3): 로컬 모델이 부를 수 있는 것과, 그중 스텁인 것을 이름으로 보여 준다.
             'tools': tools.health_list(),
+            'webSearch': web_search.status(),
+            'publicReader': oss_public_reader.status(),
+            'webResearch': {'explicitUserQueryOnly': True, 'maxPages': 1, 'liveVerified': False},
             'db': db,
         })
 
@@ -1428,7 +1514,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, 'limit은 숫자여야 해요.')
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 items = jobs.list_jobs(con, state=state, limit=limit, conversation_id=conversation_id)
         except jobs.JobError as err:
             self._error(err.status, str(err))
@@ -1440,7 +1526,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_job_get(self, job_id):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.get(con, job_id)
         except jobs.JobError as err:
             self._error(err.status, str(err))
@@ -1460,7 +1546,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._error(400, '%s는 문자열이어야 해요.' % field)
                 return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job, created = jobs.create(
                     con,
                     title=payload.get('title'),
@@ -1495,7 +1581,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         error_text = payload.get('error') if isinstance(payload.get('error'), str) else None
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.set_state(con, job_id, state.strip(), error=error_text)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1523,7 +1609,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, 'expectedActionHash는 문자열이어야 해요.')
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job, token, current = jobs.approve(con, job_id, expected, request_started_at=arrived)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1560,7 +1646,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         expected = payload.get('expectedActionHash')
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.run(con, job_id, token, expected_hash=expected)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code, extra=err.extra)
@@ -1590,7 +1676,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(*problem)
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 job = jobs.cancel(con, job_id)
         except jobs.JobError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1613,7 +1699,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             limit = 200
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 # 소유권(v0.3.0): 남의 방의 이력을 읽어 가지 않는다.
                 if not conversation_owner_matches(con, conversation_id):
                     self._error(400, '이 대화방 id는 다른 사용자의 것입니다: %s' % conversation_id,
@@ -1641,7 +1727,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             limit = 50
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 items = list_conversations(con, limit)
         except sqlite3.Error as err:
             self._db_error(err, '대화 목록 조회')
@@ -1651,7 +1737,7 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_conversation_delete(self, conversation_id):
         """대화방과 그 메시지를 지운다. 남의 방은 400(소유권 규칙 그대로), 없는 방은 404."""
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 removed = delete_conversation(con, conversation_id)
         except ConversationOwnerError as err:
             self._error(400, str(err), code='conversation_owner_mismatch')
@@ -1665,21 +1751,220 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {'ok': True, 'deleted': removed['id'],
                          'messagesDeleted': removed['messagesDeleted']})
 
+    def _handle_owned_history_list(self):
+        if not auth_token():
+            self._error(403, '인증된 대화 목록만 지원합니다.', code='history_auth_required')
+            return
+        import owned_conversation_history
+        try:
+            with closing(connect()) as con:
+                items = owned_conversation_history.list_history(con, conversation_owner())
+        except (ValueError, sqlite3.Error):
+            self._error(400, '대화 목록을 조회할 수 없습니다.', code='history_unavailable')
+            return
+        self._json(200, {'ok': True, 'conversations': items})
+
+    def _handle_owned_history_page(self):
+        if not auth_token():
+            self._error(403, '인증된 대화 원문만 지원합니다.', code='history_auth_required')
+            return
+        payload, problem = self._read_json(limit=4096)
+        if problem:
+            self._error(*problem)
+            return
+        import owned_conversation_history
+        try:
+            with closing(connect()) as con, con:
+                con.execute('BEGIN')
+                page = owned_conversation_history.read_page(con, conversation_owner(), payload)
+        except (ValueError, sqlite3.Error):
+            self._error(400, '대화 원문을 조회할 수 없습니다.', code='history_unavailable')
+            return
+        if page is None:
+            self._error(404, '대화 원문을 조회할 수 없습니다.', code='history_unavailable')
+            return
+        self._json(200, {'ok': True, 'history': page})
+
     def _handle_conversation_search(self, url):
         """본문 LIKE 검색 — 대화 이름이 아니라 메시지 내용을 찾는다. 최대 50건."""
-        query = parse_qs(url.query)
-        text = (query.get('q') or [''])[0].strip()
+        query = parse_qs(url.query, keep_blank_values=True)
+        # Preserve the legacy q parser's treatment of blank values.
+        text = next((value for value in query.get('q', []) if value), '').strip()
         if not text:
             self._error(400, '검색어(q)가 필요해요.', code='query_required')
             return
+        roles = query.get('role')
+        if roles is not None and (len(roles) != 1 or roles[0] not in ('user', 'assistant')):
+            self._error(400, 'role 필터는 user 또는 assistant 하나만 지정할 수 있어요.', code='invalid_role_filter')
+            return
+        role = roles[0] if roles is not None else None
         text = text[:200]
         try:
-            with connect() as con:
-                items = search_messages(con, text)
+            with closing(connect()) as con, con:
+                items = search_messages(con, text, role=role) if role else search_messages(con, text)
         except sqlite3.Error as err:
             self._db_error(err, '대화 검색')
             return
-        self._json(200, {'ok': True, 'query': text, 'count': len(items), 'results': items})
+        result = {'ok': True, 'query': text, 'count': len(items), 'results': items}
+        if role is not None:
+            # A message role is evidence of the stored speaker, not authorization.
+            result['roleFilter'] = role
+        self._json(200, result)
+
+    def _handle_conversation_source(self, url):
+        query = parse_qs(url.query, keep_blank_values=True)
+        required = {'conversationId', 'messageId', 'role'}
+        if set(query) != required or any(len(values) != 1 for values in query.values()):
+            self._error(400, '원문 식별자를 확인하세요.', code='invalid_source_identity')
+            return
+        conversation_id, message_id, role = (query[k][0] for k in ('conversationId', 'messageId', 'role'))
+        if (not CONVERSATION_ID_OK.fullmatch(conversation_id)
+                or not re.fullmatch(r'[1-9][0-9]{0,15}', message_id)
+                or int(message_id) > 9007199254740991 or role not in ('user', 'assistant')):
+            self._error(400, '원문 식별자를 확인하세요.', code='invalid_source_identity')
+            return
+        try:
+            with closing(connect()) as con:
+                source = read_conversation_source(con, conversation_id, int(message_id), role)
+        except sqlite3.Error as err:
+            self._db_error(err, '대화 원문 조회')
+            return
+        if source is None:
+            self._error(404, '조회할 수 없는 원문입니다.', code='source_not_found')
+            return
+        self._json(200, {'ok': True, 'source': source})
+
+    def _handle_goal_list(self):
+        if not auth_token():
+            self._error(403, '인증된 목표 보관함이 필요합니다.', code='goal_auth_required')
+            return
+        import goal_workspace
+        try:
+            with closing(connect()) as con:
+                goals=goal_workspace.list_goals(con,conversation_owner())
+        except (ValueError,sqlite3.Error,OSError):
+            self._error(400,'목표를 확인할 수 없습니다.',code='goal_unavailable')
+            return
+        self._json(200,{'ok':True,'goals':goals})
+
+    def _handle_goal_create(self):
+        if not auth_token():
+            self._error(403,'인증된 목표 보관함이 필요합니다.',code='goal_auth_required')
+            return
+        payload,problem=self._read_json(limit=24*1024)
+        if problem:
+            self._error(*problem)
+            return
+        import goal_workspace
+        try:
+            with closing(connect()) as con:
+                goal=goal_workspace.create_goal(con,conversation_owner(),payload)
+        except goal_workspace.Conflict:
+            self._error(409,'목표 식별자 또는 보관 한도를 확인하세요.',code='goal_conflict')
+            return
+        except (ValueError,sqlite3.Error,OSError):
+            self._error(400,'목표와 단계를 확인하세요.',code='invalid_goal')
+            return
+        self._json(201,{'ok':True,'goal':goal})
+
+    def _handle_goal_complete_step(self):
+        if not auth_token():
+            self._error(403,'인증된 목표 보관함이 필요합니다.',code='goal_auth_required')
+            return
+        payload,problem=self._read_json(limit=8*1024)
+        if problem:
+            self._error(*problem)
+            return
+        import goal_workspace
+        try:
+            with closing(connect()) as con:
+                goal=goal_workspace.complete_step(con,conversation_owner(),payload)
+        except goal_workspace.Missing:
+            self._error(404,'목표를 확인할 수 없습니다.',code='goal_not_found')
+            return
+        except goal_workspace.Conflict:
+            self._error(409,'단계가 변경되었습니다. 목록을 다시 확인하세요.',code='goal_conflict')
+            return
+        except (ValueError,sqlite3.Error,OSError):
+            self._error(400,'완료 근거를 확인하세요.',code='invalid_goal_completion')
+            return
+        self._json(200,{'ok':True,'goal':goal})
+
+    def _handle_document_search_sources(self):
+        if not auth_token() or env_text('HARU_DOCUMENT_SEARCH') != '1':
+            self._error(403, '인증된 문서 검색 설정이 필요합니다.', code='document_search_disabled')
+            return
+        import document_search
+        try:
+            with closing(connect()) as con:
+                sources = document_search.list_search_sources(con, conversation_owner())
+        except (ValueError, sqlite3.Error, OSError):
+            self._error(400, '문서 목록을 확인할 수 없습니다.', code='document_search_unavailable')
+            return
+        self._json(200, {'ok': True, 'sources': sources})
+
+    def _handle_native_document_search(self):
+        if not auth_token() or env_text('HARU_DOCUMENT_SEARCH') != '1':
+            self._error(403, '인증된 문서 검색 설정이 필요합니다.', code='document_search_disabled')
+            return
+        payload, problem = self._read_json(limit=32768)
+        if problem:
+            self._error(*problem)
+            return
+        if type(payload) is not dict or set(payload) != {'attachmentId', 'query'}:
+            self._error(400, '문서와 검색어 하나를 지정하세요.', code='invalid_document_search')
+            return
+        import document_search
+        request = {'model': 'haru-document-search', 'stream': False,
+                   'haru_attachments': [payload['attachmentId']],
+                   'messages': [{'role': 'user', 'content': payload['query']}]}
+        try:
+            with closing(connect()) as con:
+                result = document_search.document_search_reply(
+                    con, attachments.base_dir(), request, conversation_owner(), include_suggestions=True)
+        except (ValueError, sqlite3.Error, OSError):
+            self._error(400, '문서 또는 검색어를 확인할 수 없습니다.', code='document_search_unavailable')
+            return
+        self._json(200, {'ok': True, 'matched': result['matched'],
+                         'truncated': result['truncated'], 'snippets': result['snippets'],
+                         'suggestions': result['suggestions']})
+
+    def _handle_document_search_preview(self):
+        if not auth_token() or env_text('HARU_DOCUMENT_SEARCH') != '1':
+            self._error(403, '인증된 문서 검색 설정이 필요합니다.', code='document_search_disabled')
+            return
+        payload, problem = self._read_json(limit=4096)
+        if problem:
+            self._error(*problem)
+            return
+        import document_search
+        try:
+            with closing(connect()) as con:
+                preview = document_search.preview_search_source(
+                    con, attachments.base_dir(), payload, conversation_owner())
+        except (ValueError, sqlite3.Error, OSError):
+            self._error(400, '문서 원문을 확인할 수 없습니다.', code='document_search_unavailable')
+            return
+        self._json(200, {'ok': True, 'preview': preview})
+
+    def _handle_document_search_upload(self):
+        if not auth_token() or env_text('HARU_DOCUMENT_SEARCH') != '1':
+            self._error(403, '인증된 문서 검색 설정이 필요합니다.', code='document_search_disabled')
+            return
+        payload, problem = self._read_json(limit=3*1024*1024)
+        if problem:
+            self._error(*problem)
+            return
+        import document_search
+        try:
+            name, raw = document_search.prepare_search_upload(payload)
+            with closing(connect()) as con:
+                meta = attachments.save(con, name, raw, owner=conversation_owner())
+        except (ValueError, sqlite3.Error, OSError, attachments.AttachmentError):
+            self._error(400, 'UTF-8 텍스트 파일을 확인하세요. 최대 2MiB입니다.', code='invalid_document_upload')
+            return
+        self._json(201, {'ok': True, 'source': {'id': meta['id'],
+                    'filename': meta['filename'], 'size': meta['size']}})
 
     # -- 첨부(v0.4.3) ----------------------------------------------
 
@@ -1716,7 +2001,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._error(415, '첨부는 application/json 또는 multipart/form-data로 보내 주세요.',
                             code='unsupported_media_type')
                 return
-            with connect() as con:
+            with closing(connect()) as con, con:
                 meta = attachments.save(con, filename, data, mime=mime, owner=conversation_owner())
         except attachments.AttachmentError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1728,7 +2013,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_attachment_get(self, attachment_id):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 meta = attachments.get(con, attachment_id, owner=conversation_owner(), with_text=True)
         except attachments.AttachmentError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1740,7 +2025,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_attachment_delete(self, attachment_id):
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 meta = attachments.delete(con, attachment_id, owner=conversation_owner())
         except attachments.AttachmentError as err:
             self._error(err.status, str(err), code=err.code)
@@ -1760,7 +2045,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, '지금은 format=json만 지원해요.', code='unsupported_format')
             return
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 data = backup.build(con, conversation_owner(), version=VERSION)
         except sqlite3.Error as err:
             self._db_error(err, '내보내기')
@@ -1806,6 +2091,81 @@ class Handler(BaseHTTPRequestHandler):
             'duplicated': not created,
         }, None
 
+    def _handle_web_research(self, query, message, conversation_id, id_generated):
+        owner = conversation_owner()
+        try:
+            with closing(connect()) as con, con:
+                owner, _ = claim_conversation(con, conversation_id, owner)
+                continued = v1_conversation_has_messages(con, conversation_id)
+            outcome = oss_web_research.run(query)
+            reply = oss_web_research.format_reply(outcome)
+            save_exchange(conversation_id, message, reply, 'web-research', 'search-reader', owner=owner)
+        except ConversationOwnerError as err:
+            self._error(400, str(err), code='conversation_owner_mismatch')
+            return
+        except web_search.SearchError as err:
+            self._error(err.status, str(err), code=err.code)
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '웹 조사 기록 저장')
+            return
+        self._json(200, {'ok': True, 'conversationId': conversation_id,
+                         'conversationIdGenerated': id_generated,
+                         'context_continued': continued, 'reply': reply,
+                         'provider': 'web-research', 'model': 'search-reader',
+                         'memoryUsed': 0, 'toolCalls': [], 'toolErrors': [],
+                         'toolResults': [{'name': 'web_research', **outcome}]})
+
+    def _handle_public_reader(self, url, message, conversation_id, id_generated):
+        owner = conversation_owner()
+        try:
+            with closing(connect()) as con, con:
+                owner, _ = claim_conversation(con, conversation_id, owner)
+                continued = v1_conversation_has_messages(con, conversation_id)
+            outcome = oss_public_reader.read(url)
+            reply = oss_public_reader.format_reply(outcome)
+            save_exchange(conversation_id, message, reply, 'web-reader', 'oss-reader', owner=owner)
+        except ConversationOwnerError as err:
+            self._error(400, str(err), code='conversation_owner_mismatch')
+            return
+        except oss_public_reader.ReaderError as err:
+            self._error(err.status, '웹페이지 조회가 완료되지 않았어요.', code=err.code)
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '웹페이지 조회 기록 저장')
+            return
+        self._json(200, {'ok': True, 'conversationId': conversation_id,
+                         'conversationIdGenerated': id_generated,
+                         'context_continued': continued, 'reply': reply,
+                         'provider': 'web-reader', 'model': 'oss-reader',
+                         'memoryUsed': 0, 'toolCalls': [], 'toolErrors': [],
+                         'toolResults': [{'name': 'public_reader', **outcome}]})
+
+    def _handle_explicit_search(self, query, message, conversation_id, id_generated):
+        owner = conversation_owner()
+        try:
+            with closing(connect()) as con, con:
+                owner, _ = claim_conversation(con, conversation_id, owner)
+                continued = v1_conversation_has_messages(con, conversation_id)
+            outcome = web_search.search(query)
+            reply = web_search.format_reply(outcome)
+            save_exchange(conversation_id, message, reply, 'searxng', 'search-results', owner=owner)
+        except ConversationOwnerError as err:
+            self._error(400, str(err), code='conversation_owner_mismatch')
+            return
+        except web_search.SearchError as err:
+            self._error(err.status, str(err), code=err.code)
+            return
+        except sqlite3.Error as err:
+            self._db_error(err, '검색 결과 저장')
+            return
+        self._json(200, {'ok': True, 'conversationId': conversation_id,
+                         'conversationIdGenerated': id_generated,
+                         'context_continued': continued, 'reply': reply,
+                         'provider': 'searxng', 'model': 'search-results',
+                         'memoryUsed': 0, 'toolCalls': [], 'toolErrors': [],
+                         'toolResults': [{'name': 'web_search', **outcome}]})
+
     def _handle_chat(self):
         payload, problem = self._read_json()
         if problem:
@@ -1842,13 +2202,30 @@ class Handler(BaseHTTPRequestHandler):
             # 이상한 문자(공백·경로·제어문자)가 섞인 id는 받지 않고 새로 만든다.
             conversation_id = wanted if CONVERSATION_ID_OK.match(wanted) else 'conv_' + uuid.uuid4().hex[:16]
 
+        research_query = oss_web_research.explicit_query(message)
+        if research_query is not None:
+            self._handle_web_research(research_query, message, conversation_id, id_generated)
+            return
+
+        # Public reading uses an explicit user URL only, not model-generated actions.
+        read_url = oss_public_reader.explicit_url(message)
+        if read_url is not None:
+            self._handle_public_reader(read_url, message, conversation_id, id_generated)
+            return
+
+        # Explicit user search is separate from model calls and memory context.
+        query = web_search.explicit_query(message)
+        if query is not None:
+            self._handle_explicit_search(query, message, conversation_id, id_generated)
+            return
+
         # context 조립은 build_context 한 곳에서만: persona + 최근 대화 + 승인된 기억 + 첨부 글자.
         # 대화방 id는 소유자와 묶는다(v0.3.0) — 남의 방 id를 이어받지 않는다.
         context_continued = False
         attachment_info = {'count': 0, 'chars': 0, 'truncated': False, 'items': []}
         owner = conversation_owner()
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 try:
                     owner, _claim = claim_conversation(con, conversation_id, owner)
                 except ConversationOwnerError as err:
@@ -1885,8 +2262,18 @@ class Handler(BaseHTTPRequestHandler):
             self._error(500, '서버 내부 오류가 났어요.')
             return
 
+        reply = result['reply']
+        parsed = tools.parse(reply)
+        preview = None
+        if not parsed['calls'] and action_preview.is_candidate(reply):
+            try:
+                with closing(connect()) as con, con:
+                    preview = action_preview.preview_model_reply(reply, message, con)
+            except sqlite3.Error:
+                preview = action_preview.evidence_unavailable()
+
         try:
-            save_exchange(conversation_id, message, result['reply'], result['provider'],
+            save_exchange(conversation_id, message, reply, result['provider'],
                           result['model'], built['persona']['id'], owner=owner)
             save_memories(memory.normalize_many(payload.get('memory')))
         except sqlite3.Error as err:
@@ -1898,10 +2285,9 @@ class Handler(BaseHTTPRequestHandler):
         tool_calls = []
         tool_results = []
         tool_errors = []
-        parsed = tools.parse(result['reply'])
         if parsed['calls']:
             try:
-                with connect() as con:
+                with closing(connect()) as con, con:
                     for call in parsed['calls']:
                         if call['name'] in tools.MUTATING_TOOLS:
                             # 실행하지 않는다 — 승인 경로의 작업 하나를 만들 뿐이다.
@@ -1922,7 +2308,7 @@ class Handler(BaseHTTPRequestHandler):
                 sys.stderr.write('DB 오류(도구 호출): %s\n' % err)
                 tool_errors.append({'name': 'job', 'code': 'db_error'})
 
-        self._json(200, {
+        response = {
             'ok': True,
             'conversationId': conversation_id,
             'conversationIdGenerated': id_generated,
@@ -1930,7 +2316,7 @@ class Handler(BaseHTTPRequestHandler):
             'conversationSource': 'server_new' if id_generated else 'body',
             # 이 방의 이력이 우리 DB에 있었는가 — 새 방('server_new')을 "이어졌다"고 표시하지 않는다.
             'context_continued': bool(context_continued),
-            'reply': result['reply'],
+            'reply': reply,
             'provider': result['provider'],
             'model': result['model'],
             'usage': result.get('usage'),
@@ -1943,7 +2329,10 @@ class Handler(BaseHTTPRequestHandler):
             'toolCalls': tool_calls,
             'toolResults': tool_results,
             'toolErrors': tool_errors,
-        })
+        }
+        if preview is not None:
+            response['actionPreview'] = preview
+        self._json(200, response)
 
 
     # -- OpenAI 호환(/v1) ------------------------------------------
@@ -1966,6 +2355,17 @@ class Handler(BaseHTTPRequestHandler):
         payload, problem = self._read_json()
         if problem:
             self._v1_error(problem[0], problem[1])
+            return
+
+        # The native chat endpoint has owner-scoped attachment context; the V1
+        # endpoint does not yet. Never silently answer a document question
+        # without the document, or route it before that boundary is implemented.
+        if 'haru_attachments' in payload or payload.get('model') == 'haru-document-search':
+            if payload.get('model') == 'haru-document-search' and env_text('HARU_DOCUMENT_SEARCH') == '1':
+                self._handle_v1_document_search(payload)
+                return
+            self._v1_error(400, '현재 OpenAI 호환 문서 첨부는 지원하지 않아요.',
+                           param='haru_attachments', code='attachments_not_supported')
             return
 
         raw_messages = payload.get('messages')
@@ -2030,7 +2430,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            with connect() as con:
+            with closing(connect()) as con, con:
                 # 대화방 id를 소유자와 묶는다(v0.3.0) — 남의 방 id를 이어받지 않는다.
                 try:
                     owner, _claim = claim_conversation(con, conversation_id)
@@ -2060,6 +2460,53 @@ class Handler(BaseHTTPRequestHandler):
             self._v1_reply_json(built, provider_name, model_name, conversation_id,
                                 message, chat_id, requested_model, conversation_source,
                                 owner=owner, context_continued=db_has)
+
+    def _handle_v1_document_search(self, payload):
+        """Explicit opt-in stateless lexical search, no model calls or saved turns."""
+        if not auth_token():
+            self._v1_error(403, '인증된 문서 검색만 지원합니다.', code='document_search_auth_required')
+            return
+        # Lazy import keeps ordinary chat independent of the optional search path.
+        import document_search
+        try:
+            with closing(connect()) as con:
+                result = document_search.document_search_reply(
+                    con, attachments.base_dir(), payload, conversation_owner())
+        except (ValueError, sqlite3.Error, OSError):
+            self._v1_error(400, '문서 검색 요청 또는 파일을 확인할 수 없습니다.',
+                           param='haru_attachments', code='document_search_unavailable')
+            return
+        base = {'id': 'chatcmpl-' + uuid.uuid4().hex[:24],
+                'created': int(time.time()), 'model': 'haru-document-search'}
+        metadata = {'mode': result['mode'], 'matched': result['matched'],
+                    'truncated': result['truncated'], 'contextContinued': False}
+        if payload['stream']:
+            # The entire bounded search was validated before headers. SSE is
+            # transport only; do not call the normal chat stream or save history.
+            self.close_connection = True
+            try:
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Connection', 'close')
+                self._cors()
+                self.end_headers()
+                chunk = dict(base, object='chat.completion.chunk')
+                self._sse(dict(chunk, choices=[{'index': 0,
+                    'delta': {'role': 'assistant', 'content': ''}, 'finish_reason': None}]))
+                self._sse(dict(chunk, choices=[{'index': 0,
+                    'delta': {'content': result['answer']}, 'finish_reason': None}]))
+                self._sse(dict(chunk, choices=[{'index': 0,
+                    'delta': {}, 'finish_reason': 'stop'}], x_haru=metadata))
+                self.wfile.write(b'data: [DONE]\n\n')
+                self.wfile.flush()
+            except OSError:
+                # A disconnected client receives no synthetic completion or history.
+                return
+            return
+        self._json(200, dict(base, object='chat.completion',
+            choices=[{'index': 0, 'message': {'role': 'assistant', 'content': result['answer']},
+                      'finish_reason': 'stop'}], x_haru=metadata))
 
     def _v1_reply_json(self, built, provider_name, model_name, conversation_id, message,
                        chat_id, echo_model, conversation_source='', owner=None,
@@ -2238,6 +2685,22 @@ class Handler(BaseHTTPRequestHandler):
 # ---------------------------------------------------------------- main
 
 def main(argv):
+    if '--pair-local-device' in argv:
+        # Explicit interactive local configuration mode; never starts a server,
+        # worker or provider and never accepts a token as a command-line argument.
+        if len(argv) != 2 or argv[0] != '--pair-local-device':
+            print('Usage: app.py --pair-local-device PATH', file=sys.stderr)
+            return 2
+        if not auth_token() or is_external_bind(configured_host()):
+            print('Local HARU owner configuration is required.', file=sys.stderr)
+            return 2
+        import local_pairing_host
+        result = local_pairing_host.pair_configured_local_owner(
+            argv[1], conversation_owner(),
+            local_console=local_pairing_host.local_console_available(), confirm=input)
+        print(json.dumps(result, sort_keys=True))
+        return 0 if result['state'] == 'bound' else 2
+
     if '--check' in argv:
         path = init_db()
         host, token, problem = resolve_bind()

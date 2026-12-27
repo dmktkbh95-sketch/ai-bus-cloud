@@ -30,7 +30,9 @@ class ShadowHTTPTest(TestCase):
         app.init_db()
         self.server=app.ThreadingHTTPServer(("127.0.0.1",0),app.Handler)
         self.addCleanup(self.server.server_close)
-        self.thread=threading.Thread(target=self.server.serve_forever,daemon=True)
+        # The loopback fixture shuts down after each case, not every 0.5 seconds.
+        self.thread=threading.Thread(target=self.server.serve_forever,
+                                     kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
         self.addCleanup(self.thread.join,4)
         self.addCleanup(self.server.shutdown)
@@ -79,6 +81,12 @@ class ShadowHTTPTest(TestCase):
         got=self.chat("그냥 대화",proposal(),**fake)
         self.assertEqual(got["actionPreview"]["reason"],"condition_not_verified")
         self.assertFalse(got["actionPreview"]["conditionVerified"])
+        self.no_jobs()
+
+    def test_memory_submitted_with_proposal_is_not_prior_evidence(self):
+        got = self.chat("메모 검색: 합성 항목", proposal(), memory=["합성 항목"])
+        self.assertTrue(got["actionPreview"]["conditionVerified"])
+        self.assertFalse(got["actionPreview"]["evidenceVerified"])
         self.no_jobs()
 
     def test_model_flags_and_invalid_json_fail_closed(self):

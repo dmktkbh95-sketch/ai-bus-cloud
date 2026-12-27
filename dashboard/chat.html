@@ -102,6 +102,23 @@ f.append(add(el("div",null,"roomhead"),el("small","선택한 팀 · 실제 업�
 let body=el("div",null,"teamoverviewbody");if(id==="ISSUE AUDIT"){body.append(el("h3","현재 발견된 문제와 아젠다"));for(const x of [...(data.operations?.agenda||[])].sort((a,b)=>(a.priority||"P1").localeCompare(b.priority||"P1"))){let p=add(el("div",null,"activityrow"),add(el("div",null,"rowmeta"),el("small",(x.priority||"")+" · "+x.owner),tag(x.state)),el("h3","문제 | "+(x.problem||x.title)),el("p","아젠다 | "+(x.agenda||"해결 계획 확인 필요")),el("p","근거 | "+x.detail,"muted"),link(x.link,"원본 확인 ↗"));body.append(p)}}
 if(acts.length){body.append(el("h3","실제로 수행한 업무 · "+acts.length+"건"));for(const x of acts){let time=x.time.length>10?new Date(x.time).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false})+" KST":x.time+" · 시각 미기록";body.append(add(el("div",null,"activityrow"),add(el("div",null,"rowmeta"),el("small",time+" · "+x.kind),tag(x.state)),el("h3","문제 | "+x.problem),el("p","아젠다 | "+x.agenda),el("p","실제 결과 | "+x.result),el("small",x.work_completed?"산출물 반환 완료 · 문제 해결 여부 별도":"검수 차단"),link(x.link,"결과 원본 ↗")))}}
 if(tasks.length){body.append(el("h3","등록 업무 및 산출물"));for(const x of tasks)body.append(add(el("div",null,"activityrow"),add(el("div",null,"rowmeta"),el("small",x.id),tag(x.state)),el("h3",x.title),el("p",x.detail),link(x.link,"업무·결과 근거 ↗")))}if(!acts.length&&!tasks.length)body.append(el("p","확인된 개별 업무 결과가 아직 없습니다. 완료 건수만으로 구체적인 업무를 추정하지 않습니다.","muted"));body.append(el("p","독립 AI 대화 원문은 아래 대화방에서 확인합니다. 기록이 없으면 생성하지 않습니다.","muted"));f.append(body);return f}
+function chatOrigin(t){
+ const runLinks=new Set();
+ for(const m of t.messages){
+  if(typeof m?.source!=="string")continue;
+  if(/^https:\/\/github\.com\/dmktkbh95-sketch\/ai-bus-cloud\/actions\/runs\/[1-9]\d{0,19}$/.test(m.source)){
+   runLinks.add(m.source);
+  }
+ }
+ const source=runLinks.size===1?[...runLinks][0]:null;
+ const footer=el("footer",null,"notice");
+ footer.append(
+  el("strong",source?"GitHub Actions 실행 기록 · 읽기 전용":"저장된 대화 · 읽기 전용"),
+  el("p","이 화면에서는 기록을 확인할 수 있고, 실행을 변경할 수는 없어요.")
+ );
+ if(source)footer.append(link(source,"원본 작업 보기 ↗"));
+ return footer;
+}
 function chat(){
  let f=document.createDocumentFragment(),layout=el("div",null,"chatlayout"),rooms=el("div",null,"roomlist"),room=el("section",null,"room"),teams=discussions.teams||[],selector=el("div",null,"teamtabs"),overview=el("section",null,"selected-team"),threads=el("div",null,"roomlist");overview.id="selectedTeam";
  if(!teams.some(x=>x.id===teamRoom))teamRoom=discussions.threads.find(x=>x.id===thread)?.team_id||teams.find(x=>x.id==="ISSUE AUDIT")?.id||teams[0]?.id||"";
@@ -122,7 +139,7 @@ function chat(){
   thread=t.id;
   for(const x of available){let b=btn(null,()=>{thread=x.id;draw()});b.setAttribute("aria-pressed",String(x.id===thread));b.append(el("small",x.state),el("h3",x.title),el("small",x.messages.length+"개 기록"));threads.append(b)}
   let head=el("div",null,"roomhead"),c=el("div",null,"controls"),a=btn("쉬운 요약",()=>{raw=false;draw()},"pill"),b=btn("원문 및 기록",()=>{raw=true;draw()},"pill");a.setAttribute("aria-pressed",String(!raw));b.setAttribute("aria-pressed",String(raw));c.append(a,b);head.append(el("h3",t.title),add(el("div",null,"decision"),el("div","최종 결론","eyebrow"),el("p",t.decision),link(t.output.link,t.output.title+" ↗")),c);room.append(head);
-  let m=el("div",null,"messages");for(const x of t.messages){let body=el("div",null,"body");body.append(add(el("div",null,"rowmeta"),el("strong",x.speaker),el("small",x.role)),el("small",x.time),el("div",raw?x.body:x.summary,"bubble"),el("small",raw?kinds[x.kind]:"요약 · "+kinds[x.kind]),link(x.source,"근거 기록 ↗"));m.append(add(el("article",null,"message"+(x.speaker==="ChatGPT"?" gpt":"")+(x.kind==="event"?" event":"")),el("div",x.speaker.split(/\s/)[0].slice(0,2).toUpperCase(),"avatar"),body))}room.append(m)
+  let m=el("div",null,"messages");for(const x of t.messages){let body=el("div",null,"body");body.append(add(el("div",null,"rowmeta"),el("strong",x.speaker),el("small",x.role)),el("small",x.time),el("div",raw?x.body:x.summary,"bubble"),el("small",raw?kinds[x.kind]:"요약 · "+kinds[x.kind]),link(x.source,"근거 기록 ↗"));m.append(add(el("article",null,"message"+(x.speaker==="ChatGPT"?" gpt":"")+(x.kind==="event"?" event":"")),el("div",x.speaker.split(/\s/)[0].slice(0,2).toUpperCase(),"avatar"),body))}room.append(m,chatOrigin(t))
  }draw();f.append(livePanel(),el("div","실제 대화 및 실행 기록만 표시합니다. 24시간 연속 모델 호출이나 내부 사고 스트리밍은 아닙니다.","notice"));return f
 }
 function portfolioPanel(){let p=section("포트폴리오 아카이브"),card=el("article",null,"portfolio-feature"),hero=el("div",null,"portfolio-hero"),meta=el("div",null,"portfolio-meta");for(const x of ["2026.09–12","행사 완료","비공개 초안"])meta.append(el("span",x));hero.append(el("div","CASE STUDY / 001 · CREATIVE EXPERIENCE","eyebrow"),el("h3","FROM CONTENT TO COMMERCE."),el("p","Columbia Creator Crew 2026 — 크리에이터 프로그램 운영부터 콘텐츠 성과 분석, 인터랙티브 해단식까지 연결한 프로젝트."),meta);let body=el("div",null,"portfolio-body"),flow=el("div",null,"portfolio-flow");for(const [n,t,d] of [["01","기획","개인·팀 미션과 콘텐츠 전략"],["02","운영","크리에이터 협업 및 제작 관리"],["03","분석","성과 측정과 레슨런"],["04","경험 설계","웹 프레젠테이션·영상·시상식"]])flow.append(add(el("div",null,"portfolio-step"),el("strong",n),el("h3",t),el("p",d)));let check=el("div",null,"portfolio-check");for(const [state,title,desc] of [["done","행사 최종본","2026.12.03 17:07 KST · 실제 페이지 HTTP 200 확인"],["done","HTML / 설정 백업","2026.12.04 저장 및 HTML 원본 일치 검증"],["review","독립 복원 검증","이전 배포 참조 및 일부 미디어 검증 미완료 · 삭제 보류"]])check.append(add(el("div",null,"item"),add(el("div",null,"itembody"),el("h3",title),el("p",desc)),tag(state)));let actions=el("div",null,"portfolio-actions");actions.append(link("https://github.com/dmktkbh95-sketch/ai-bus-cloud/blob/main/portfolio/columbia-creator-crew-2026/README.md","케이스 스터디 ↗"),link("https://columbia-creator-crew-dcmv4nqs7-dmktkbh-7431.vercel.app/","최종 행사본 ↗"),link("https://docs.google.com/document/d/164l0AzeDDng1dlTOCMDpF_LxLwGMcQsp7jxlO1XQA9U/edit","최종 소스 백업 ↗"),link("https://drive.google.com/drive/folders/1AHq9CMeMGq4GQNUNIxE0HoyK5s-vtXOx","전체 자산 아카이브 ↗"));let detail=el("details");detail.append(el("summary","포트폴리오 공개 기준 및 복구 원칙"),el("p","외부 공개용은 별도 승인 후 제작. 회사 내부 수치, 참가자 식별정보, 원본 영상·로고·음원은 포트폴리오에 복제하지 않습니다. 독립 복원과 미디어 검증 전에는 기존 배포를 삭제하지 않습니다."));body.append(flow,el("h3","최종본 및 보존 상태"),check,actions,detail);card.append(hero,body);p.append(card);return p}

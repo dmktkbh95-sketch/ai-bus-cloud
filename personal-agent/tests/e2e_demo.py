@@ -127,10 +127,13 @@ def main():
     fake = ThreadingHTTPServer(('127.0.0.1', OLLAMA_PORT), FakeOllama)
     threading.Thread(target=fake.serve_forever, daemon=True).start()
 
-    tmpdir = tempfile.mkdtemp(prefix='haru-e2e-')
+    temp = tempfile.TemporaryDirectory(prefix='haru-e2e-')
+    temp_path = Path(temp.name)
+    db_path = temp_path / 'e2e.db'
     env = dict(os.environ)
     env.update({
-        'HARU_DB': str(Path(tmpdir) / 'e2e.db'),
+        'HARU_DB': str(db_path),
+        'HARU_HMAC_KEY_PATH': str(temp_path / '.hmac-key'),
         'OLLAMA_HOST': f'http://127.0.0.1:{OLLAMA_PORT}',
         'HARU_HOST': '127.0.0.1',
         'HARU_PORT': str(PORT),
@@ -140,6 +143,7 @@ def main():
         'HARU_JOB_TIMEOUT': '30',
     })
     env.pop('HARU_TOKEN', None)
+    env.pop('HARU_HMAC_KEY', None)
     env.pop('HARU_ENABLE_RESEARCH', None)
 
     proc = subprocess.Popen([sys.executable, str(ROOT / 'server' / 'app.py')],
@@ -257,7 +261,7 @@ def main():
                                    {'expectedActionHash': tamper.get('actionHash')})
         tamper_token = tamper_appr.get('approvalToken') or ''
         check('변조 확인용 작업 approve 200', status == 200 and bool(tamper_token), str(tamper_appr)[:140])
-        conn = sqlite3.connect(str(Path(tmpdir) / 'e2e.db'))
+        conn = sqlite3.connect(str(db_path))
         conn.execute('UPDATE jobs SET title = ? WHERE id = ?', ('몰래 바뀐 제목', tamper.get('id')))
         conn.commit()
         conn.close()
@@ -459,7 +463,9 @@ def main():
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait()
         fake.shutdown()
+        temp.cleanup()
 
     print('\n── 모델을 바꿔도 같은 하루인지 확인 ──')
     ok_all = True

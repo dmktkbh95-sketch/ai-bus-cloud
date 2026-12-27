@@ -111,8 +111,10 @@ import sys
 import threading
 import traceback
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 
+import action_preview
 import context
 import evidence as evidence_store
 import jobs
@@ -334,7 +336,7 @@ def _cancel_signal(job_id):
     취소 여부를 확인하지 못한 것을 이유로 사용자가 연 작업을 버리지 않는다(다음 확인에서 다시 본다).
     """
     try:
-        with _connect() as con:
+        with closing(_connect()) as con, con:
             row = con.execute(
                 'SELECT cancel_requested_at FROM jobs WHERE id = ?', (job_id,)
             ).fetchone()
@@ -473,7 +475,7 @@ def _patch_evidence(job_id, patch, attempt=None, running_only=False):
     """
     where, args = _evidence_where(job_id, attempt, running_only=running_only)
     try:
-        with _connect() as con:
+        with closing(_connect()) as con, con:
             con.execute('BEGIN IMMEDIATE')
             row = con.execute('SELECT evidence FROM jobs WHERE ' + where, args).fetchone()
             if row is None:
@@ -498,7 +500,7 @@ def _patch_evidence(job_id, patch, attempt=None, running_only=False):
 def _started_blocked_reason(job_id, attempt):
     """started 증거 기록이 0행이 된 이유(로그용 문장). 읽기 실패도 그 자체로 사유다."""
     try:
-        with _connect() as con:
+        with closing(_connect()) as con, con:
             row = con.execute(
                 'SELECT state, COALESCE(attempt, 0) AS attempt, cancel_requested_at '
                 'FROM jobs WHERE id = ?', (job_id,),
@@ -532,7 +534,7 @@ def _record_started_evidence(job_id, attempt, evidence):
     where, args = _evidence_where(job_id, attempt, running_only=True)
     where += ' AND cancel_requested_at IS NULL'
     try:
-        with _connect() as con:
+        with closing(_connect()) as con, con:
             cur = con.execute('UPDATE jobs SET evidence = ? WHERE ' + where, [_evidence_json(evidence)] + args)
             written = cur.rowcount == 1
     except sqlite3.Error as err:
@@ -557,7 +559,7 @@ def _mark_evidence_incomplete(job_id, attempt):
     """호출 뒤 증거 갱신에 실패한 작업을 표시한다. result·state는 건드리지 않는다."""
     where, args = _evidence_where(job_id, attempt)
     try:
-        with _connect() as con:
+        with closing(_connect()) as con, con:
             con.execute(
                 "UPDATE jobs SET error_code = ?, updated_at = ? WHERE " + where + " AND state = 'done'",
                 [jobs.EVIDENCE_INCOMPLETE_CODE, _now()] + args,
@@ -632,7 +634,7 @@ def _finish(job_id, attempt=None, result=None, error=None, code=None, evidence=N
     if not marking_cancel and isinstance(partial, str) and partial.strip():
         kept = partial[:RESULT_MAX]
     try:
-        with _connect() as con:
+        with closing(_connect()) as con, con:
             if error is not None:
                 cur = con.execute(
                     "UPDATE jobs SET state = 'failed', error = ?, error_code = ?, result = ?, finished_at = ?, "
@@ -853,7 +855,7 @@ def process(job_id, chat=None, timeout=None, stream=None):
     `stream`을 주면 그 제너레이터로 스트림 호출을 한다(테스트용).
     """
     try:
-        with _connect() as con:
+        with closing(_connect()) as con, con:
             row = con.execute(
                 "SELECT id, title, payload, conversation_id, state, started_at, approved_at, "
                 "approval_expires_at, COALESCE(attempt, 0) AS attempt FROM jobs WHERE id = ?",
@@ -886,7 +888,7 @@ def process(job_id, chat=None, timeout=None, stream=None):
 
     provider, model = job_provider(row)
     try:
-        with _connect() as con:
+        with closing(_connect()) as con, con:
             built = context.build_context(con, message, conversation_id=row['conversation_id'] or '')
     except sqlite3.Error as err:
         _log('작업 %s context 조립 실패: %s' % (job_id, err))
@@ -977,6 +979,17 @@ def process(job_id, chat=None, timeout=None, stream=None):
     # 정상 완료 — 증거 갱신을 결과 저장과 분리한다(v0.3.0).
     # 갱신이 실패해도 실행은 되돌릴 수 없으므로 결과는 그대로 남기고 evidence_incomplete로 표시만 한다.
     returned = _returned_evidence(evidence, result)
+    # PR #5 observation-only port: audit model proposals through the existing
+    # server guard. The current job is already approved for generation only;
+    # the preview can never stage, approve, or execute the proposed action.
+    if action_preview.is_candidate(result.get('reply')):
+        try:
+            with closing(_connect()) as con, con:
+                preview = action_preview.preview_model_reply(result['reply'], message, con)
+        except sqlite3.Error:
+            preview = action_preview.evidence_unavailable()
+        if preview is not None:
+            returned['guard'] = preview
     evidence_ok = _update_evidence(job_id, attempt, returned)
     finished = _finish(job_id, attempt, result=result.get('reply'))
     if finished and not evidence_ok:
@@ -1021,7 +1034,7 @@ class Worker:
     # -- 실행
     def claim_once(self):
         """작업 1건을 집는다(없으면 None). 스레드 여럿이 동시에 불러도 1건만 집힌다."""
-        with _connect() as con:
+        with closing(_connect()) as con, con:
             return claim(con)
 
     def run_once(self):

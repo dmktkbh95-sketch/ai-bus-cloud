@@ -129,18 +129,21 @@ def extension_of(filename):
 def decode_base64(text):
     if not isinstance(text, str) or not text.strip():
         raise AttachmentError('content_b64가 비어 있어요.', code='invalid_base64')
-    # data URL 형태(data:text/plain;base64,...)도 받아 준다.
-    raw = text.strip()
-    if raw.startswith('data:') and ',' in raw:
-        raw = raw.split(',', 1)[1]
-    try:
-        return base64.b64decode(raw, validate=True)
-    except (binascii.Error, ValueError):
-        # 줄바꿈이 섞인 base64는 validate=True가 거부한다 — 한 번 더 관대하게 시도한다.
-        try:
-            return base64.b64decode(raw, validate=False)
-        except (binascii.Error, ValueError):
+    # Only ASCII whitespace used by wrapped base64 is ignored. Do not
+    # silently discard arbitrary bytes or accept a non-base64 data URL.
+    raw = text.strip(' \t\r\n')
+    if raw.startswith('data:'):
+        header, separator, raw = raw.partition(',')
+        if not separator or not header.lower().endswith(';base64'):
             raise AttachmentError('content_b64를 base64로 읽지 못했어요.', code='invalid_base64')
+    raw = re.sub(r'[ \t\r\n]', '', raw)
+    try:
+        data = base64.b64decode(raw, validate=True)
+        if not data or base64.b64encode(data).decode('ascii') != raw:
+            raise ValueError('noncanonical_base64')
+        return data
+    except (binascii.Error, ValueError):
+        raise AttachmentError('content_b64를 base64로 읽지 못했어요.', code='invalid_base64')
 
 
 def check_size(data):

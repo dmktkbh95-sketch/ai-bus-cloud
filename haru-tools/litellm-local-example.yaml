@@ -1,0 +1,12 @@
+# Example only. Run the proxy in a no-egress sandbox after dependency review.
+# SGLang must be preloaded with an approved local model; never download at launch.
+model_list:
+  - model_name: haru-local-sglang
+    litellm_params:
+      model: openai/haru-local-sglang
+      api_base: http://127.0.0.1:30000/v1
+      api_key: local-only-placeholder
+litellm_settings:
+  num_retries: 0
+  telemetry: false
+  drop_params: false

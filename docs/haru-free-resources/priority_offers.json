@@ -1,0 +1,122 @@
+[
+  {
+    "key": "gemini",
+    "catalog_id": "FREE-0001",
+    "kind": "recurring_quota",
+    "source_url": "https://ai.google.dev/gemini-api/docs/rate-limits",
+    "terms": "Eligible models only. Project/model limits vary; see the actual project in AI Studio.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "openrouter",
+    "catalog_id": "FREE-0002",
+    "kind": "recurring_quota",
+    "source_url": "https://openrouter.ai/pricing",
+    "terms": "Base free routes: 20 RPM, 50 RPD; higher quota depends on purchased credits and is out of scope.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "cloudflare",
+    "catalog_id": "FREE-0003",
+    "kind": "recurring_quota",
+    "source_url": "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+    "terms": "Workers Free: 10,000 Neurons daily, 00:00 UTC reset. Paid-only models excluded.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "e2b",
+    "catalog_id": "FREE-0004",
+    "kind": "one_time_credit",
+    "source_url": "https://e2b.dev/pricing",
+    "terms": "Hobby offer includes a one-time $100 credit; some accounts require a nonrefundable $5 payment.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "modal",
+    "catalog_id": "FREE-0005",
+    "kind": "recurring_credit_metered",
+    "source_url": "https://modal.com/pricing",
+    "terms": "Starter includes $30/mo credits; metered compute, no account hard stop verified.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "daytona",
+    "catalog_id": "FREE-0006",
+    "kind": "account_check",
+    "source_url": "https://www.daytona.io/pricing",
+    "terms": "Metered compute and eligibility-dependent startup offers; unconditional personal free quota not verified.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "firecrawl",
+    "catalog_id": "FREE-0007",
+    "kind": "recurring_quota",
+    "source_url": "https://www.firecrawl.dev/pricing",
+    "terms": "Free: 1,000 credits monthly, no card.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "tavily",
+    "catalog_id": "FREE-0008",
+    "kind": "recurring_quota",
+    "source_url": "https://help.tavily.com/articles/8298987937-billing-credits-usage-limits",
+    "terms": "Researcher: 1,000 credits monthly, no card; usage-based billing must remain disabled.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "exa",
+    "catalog_id": "FREE-0009",
+    "kind": "recurring_quota",
+    "source_url": "https://exa.ai/pricing/",
+    "terms": "Starter: $10 monthly credits, no card. Do not assume the additional bonus repeats.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "grafana",
+    "catalog_id": "FREE-0010",
+    "kind": "recurring_quota",
+    "source_url": "https://grafana.com/pricing/",
+    "terms": "Free plan: 10k active metric series and 50 GB of logs each month; 14-day retention. No account verified.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "oracle",
+    "catalog_id": "FREE-0011",
+    "kind": "always_free_subset",
+    "source_url": "https://www.oracle.com/cloud/free/",
+    "terms": "Distinguish Always Free eligible resources from the 30-day $300 trial and paid upgrade.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "netlify",
+    "catalog_id": "FREE-0012",
+    "kind": "recurring_quota",
+    "source_url": "https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/credit-based-pricing-plans/",
+    "terms": "Credit-based Free: 300 monthly credits with no auto-recharge. Other plans differ.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "codex_sdk",
+    "catalog_id": null,
+    "kind": "subscription_or_metered",
+    "source_url": "https://learn.chatgpt.com/docs/auth",
+    "terms": "The SDK does not confer free inference; subscription limits and programmatic API billing differ.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "antigravity",
+    "catalog_id": null,
+    "kind": "recurring_quota",
+    "source_url": "https://antigravity.google/pricing/",
+    "terms": "Individual $0 offer has baseline agent quota with weekly refresh; not a Gemini API entitlement.",
+    "checked_on": "2026-12-13"
+  },
+  {
+    "key": "github_actions",
+    "catalog_id": null,
+    "kind": "recurring_credit_metered",
+    "source_url": "https://docs.github.com/en/billing/concepts/product-billing/github-actions",
+    "terms": "Private GitHub Free includes $12/mo compute. Overage possible; personal available budget not checked.",
+    "checked_on": "2026-12-13"
+  }
+]
