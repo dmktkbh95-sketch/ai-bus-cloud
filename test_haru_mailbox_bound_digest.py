@@ -1,7 +1,8 @@
 import unittest
 import uuid
 
-from haru_mailbox_bound_digest import haru_mailbox_bound_digest, is_done_bound, valid_execution_id
+from haru_mailbox_bound_digest import (bound_digest_v2, haru_mailbox_bound_digest,
+                                    is_done_bound, valid_execution_id)
 
 TOKEN = "a" * 24
 JOB = "job-20261227-001"
@@ -13,14 +14,16 @@ RESULT = {"summary": "ok", "n": 1}
 def reply(**over):
     r = {"token": TOKEN, "kind": "review", "job_id": JOB,
          "execution_id": EXEC, "status": "ok", "error_code": None,
-         "result": dict(RESULT)}
+         "result": dict(RESULT), "digest_version": 2,
+         "result_digest": bound_digest_v2(TOKEN, "review", JOB, EXEC,
+                                          "ok", RESULT)}
     r.update(over)
     return r
 
 
 class BoundDigestTest(unittest.TestCase):
     def setUp(self):
-        self.expected = haru_mailbox_bound_digest(JOB, EXEC, "ok", RESULT)
+        self.expected = bound_digest_v2(TOKEN, "review", JOB, EXEC, "ok", RESULT)
         self.assertIsNotNone(self.expected)
 
     def test_current_execution_accepted(self):
@@ -29,7 +32,7 @@ class BoundDigestTest(unittest.TestCase):
 
     def test_stale_execution_replay_rejected(self):
         # Previous execution's reply, same token/status/result.
-        old_digest = haru_mailbox_bound_digest(JOB, EXEC_OLD, "ok", RESULT)
+        old_digest = bound_digest_v2(TOKEN, "review", JOB, EXEC_OLD, "ok", RESULT)
         self.assertNotEqual(old_digest, self.expected)
         self.assertFalse(is_done_bound(
             TOKEN, "review", JOB, EXEC,
@@ -40,7 +43,7 @@ class BoundDigestTest(unittest.TestCase):
                                        reply(), old_digest))
 
     def test_other_job_rejected(self):
-        other = haru_mailbox_bound_digest("job-other", EXEC, "ok", RESULT)
+        other = bound_digest_v2(TOKEN, "review", "job-other", EXEC, "ok", RESULT)
         self.assertFalse(is_done_bound(TOKEN, "review", JOB, EXEC,
                                        reply(), other))
         self.assertFalse(is_done_bound(TOKEN, "review", JOB, EXEC,
@@ -53,7 +56,7 @@ class BoundDigestTest(unittest.TestCase):
             reply(result={"summary": "tampered", "n": 1}), self.expected))
 
     def test_status_bound(self):
-        self.assertIsNone(haru_mailbox_bound_digest(JOB, EXEC, "error", RESULT))
+        self.assertIsNone(bound_digest_v2(TOKEN, "review", JOB, EXEC, "error", RESULT))
         self.assertFalse(is_done_bound(TOKEN, "review", JOB, EXEC,
                                        reply(status="error"),
                                        self.expected))
@@ -74,7 +77,7 @@ class BoundDigestTest(unittest.TestCase):
 
     def test_dict_key_order_irrelevant(self):
         reordered = {"n": 1, "summary": "ok"}
-        self.assertEqual(haru_mailbox_bound_digest(JOB, EXEC, "ok", reordered),
+        self.assertEqual(bound_digest_v2(TOKEN, "review", JOB, EXEC, "ok", reordered),
                          self.expected)
 
 

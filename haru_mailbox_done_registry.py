@@ -1,21 +1,20 @@
-"""Duplicate-DONE registry for HARU mailbox gate (isolated, pure stdlib).
+"""Duplicate-DONE registry for HARU mailbox gate (isolated, stdlib).
 
-Pending ChatGPT cycle5 question, implemented fail-closed by Muse:
-a repeated DONE for the same job is accepted idempotently only when
+A repeated DONE for the same job is accepted idempotently only when
 execution_id AND bound digest both match the first record; any other
 repeat (different execution = stale replay, different digest =
 substituted result) is a conflict and rejected. First record wins;
-records are never overwritten. Persistence uses same-directory
-tmp -> fsync -> atomic rename -> dir fsync (cycle4 verdict), so a
-crash never exposes a partial registry. No network, no sending.
+records are never overwritten. Storage is a PinnedJsonStore
+(dir_fd pinning, O_NOFOLLOW, flock + reload under lock), so stale
+instances and concurrent writers cannot both win, and a
+substituted/symlinked store path fails closed. A corrupt store
+fails closed on every submission. No network, no sending.
 """
-import fcntl
-import json
 import os
-import tempfile
 
 from haru_mailbox_bound_digest import valid_execution_id, valid_job_id
 from haru_mailbox_gate import valid_digest
+from haru_mailbox_pinned import PinnedJsonStore, StoreConflict
 
 ACCEPT_NEW = "accept_new"
 ACCEPT_IDEMPOTENT = "accept_idempotent"
@@ -24,7 +23,9 @@ REJECT_MALFORMED = "reject_malformed"
 
 
 def classify_done(existing, job_id, execution_id, digest):
-    """Decide a DONE submission against the existing record (or None)."""
+    """Decide a DONE submission against the existing record (or None).
+    Malformed inputs (newline suffixes, unhashable/non-str types)
+    return REJECT_MALFORMED, never raise."""
     if not valid_job_id(job_id) or not valid_execution_id(execution_id):
         return REJECT_MALFORMED
     if not valid_digest(digest):
@@ -39,71 +40,60 @@ def classify_done(existing, job_id, execution_id, digest):
     return REJECT_CONFLICT
 
 
+def _valid_records(data):
+    if not isinstance(data, dict):
+        return False
+    for job_id, rec in data.items():
+        if (not valid_job_id(job_id) or not isinstance(rec, dict)
+                or set(rec) != {"execution_id", "digest"}
+                or not valid_execution_id(rec.get("execution_id"))
+                or not valid_digest(rec.get("digest"))):
+            return False
+    return True
+
+
 class DoneRegistry:
     """JSON file of job_id -> {execution_id, digest}, first-record-wins."""
 
     def __init__(self, path):
-        self.path = path
-        self._records = self._load()
-
-    def _load(self):
-        try:
-            with open(self.path, "rb") as fh:
-                data = json.loads(fh.read().decode("utf-8"))
-        except FileNotFoundError:
-            return {}
-        except (OSError, ValueError, UnicodeDecodeError):
-            return None  # corrupt: every submission fails closed
-        if not isinstance(data, dict):
-            return None
-        for job_id, rec in data.items():
-            if (not valid_job_id(job_id) or not isinstance(rec, dict)
-                    or not valid_execution_id(rec.get("execution_id"))
-                    or not valid_digest(rec.get("digest"))):
-                return None
-        return data
-
-    def _save(self):
+        self.path = os.fspath(path)
         directory = os.path.dirname(os.path.abspath(self.path))
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".done-")
+        self._store = PinnedJsonStore(directory,
+                                      os.path.basename(self.path))
+
+    def close(self):
+        self._store.close()
+
+    def classify(self, job_id, execution_id, digest):
+        """Verdict without recording (pre-publish conflict check)."""
+        if classify_done(None, job_id, execution_id, digest) \
+                == REJECT_MALFORMED:
+            return REJECT_MALFORMED
         try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(json.dumps(self._records, sort_keys=True).encode())
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, self.path)
-            dfd = os.open(directory, os.O_RDONLY)
-            try:
-                os.fsync(dfd)
-            finally:
-                os.close(dfd)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+            data = self._store.read()
+        except StoreConflict:
+            return REJECT_CONFLICT
+        if not _valid_records(data):
+            return REJECT_CONFLICT
+        return classify_done(data.get(job_id), job_id, execution_id,
+                             digest)
 
     def submit_done(self, job_id, execution_id, digest):
-        # Lock the containing directory, not the replaced JSON inode.
-        # All cooperating writers reload under the same stable POSIX lock.
-        directory = os.path.dirname(os.path.abspath(self.path))
+        if classify_done(None, job_id, execution_id, digest) \
+                == REJECT_MALFORMED:
+            return REJECT_MALFORMED
+
+        def op(data):
+            if not _valid_records(data):
+                return REJECT_CONFLICT
+            verdict = classify_done(data.get(job_id), job_id,
+                                    execution_id, digest)
+            if verdict == ACCEPT_NEW:
+                data[job_id] = {"execution_id": execution_id,
+                                "digest": digest}
+            return verdict
+
         try:
-            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-                self._records = self._load()
-                if self._records is None:
-                    return REJECT_CONFLICT
-                verdict = classify_done(
-                    self._records.get(job_id) if valid_job_id(job_id) else None,
-                    job_id, execution_id, digest)
-                if verdict == ACCEPT_NEW:
-                    self._records[job_id] = {
-                        "execution_id": execution_id, "digest": digest}
-                    self._save()
-                return verdict
-            finally:
-                os.close(fd)
-        except OSError:
+            return self._store.transact(op)
+        except (StoreConflict, OSError):
             return REJECT_CONFLICT

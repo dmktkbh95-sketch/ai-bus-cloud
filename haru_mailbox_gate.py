@@ -29,11 +29,18 @@ ERROR_CODES = {"expired", "invalid_kind", "save_unknown",
 
 
 def valid_token(token):
-    return isinstance(token, str) and bool(_TOKEN.match(token))
+    # fullmatch: "$" alone would accept a trailing newline.
+    return isinstance(token, str) and bool(_TOKEN.fullmatch(token))
 
 
 def valid_digest(digest):
-    return isinstance(digest, str) and bool(_DIGEST.match(digest))
+    return isinstance(digest, str) and bool(_DIGEST.fullmatch(digest))
+
+
+def valid_kind(kind):
+    # isinstance first: unhashable kinds (list/dict) must fail closed,
+    # not raise TypeError on set membership.
+    return isinstance(kind, str) and kind in READ_KINDS
 
 
 def canonical_result_bytes(result):
@@ -49,7 +56,10 @@ def canonical_result_bytes(result):
                           separators=(",", ":"), allow_nan=False)
     except (TypeError, ValueError, RecursionError):
         return None
-    return text.encode("utf-8")
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        return None  # unpaired surrogate: fail closed, never raise
 
 
 def result_digest(result):
@@ -66,7 +76,7 @@ def ttl_for(kind):
 
 def classify_request(token, kind, seen_at, now):
     """Return 'ok', 'expired', or 'invalid_kind'. Fail-closed."""
-    if not valid_token(token) or kind not in READ_KINDS:
+    if not valid_token(token) or not valid_kind(kind):
         return "invalid_kind"
     if (not isinstance(seen_at, (int, float)) or isinstance(seen_at, bool)
             or not math.isfinite(seen_at)):
@@ -80,7 +90,8 @@ def classify_request(token, kind, seen_at, now):
 
 
 def is_done(token, kind, reply, expected_result_digest=None):
-    """DONE gate: echo match + status ok + result bound to expected digest.
+    """Legacy unbound DONE gate (deprecated; commit path uses
+    haru_mailbox_bound_digest.is_done_bound v2): echo match + status ok + result bound to expected digest.
 
     expected_result_digest must come from the trusted side (the digest
     recorded when the job/result was committed), not from the reply:
@@ -89,7 +100,7 @@ def is_done(token, kind, reply, expected_result_digest=None):
     callers that pass no digest can no longer reach DONE.
     If the reply also carries a result_digest field it must match too.
     """
-    if not valid_token(token) or kind not in READ_KINDS:
+    if not valid_token(token) or not valid_kind(kind):
         return False
     if not valid_digest(expected_result_digest):
         return False
@@ -125,4 +136,6 @@ def relay_line(hhmm, ai_name, token, phase, kind):
         raise ValueError("invalid phase")
     if not valid_token(token):
         raise ValueError("invalid token")
+    if not valid_kind(kind):
+        raise ValueError("invalid kind")
     return f"[{hhmm} | {ai_name} | {token[:6]} | {phase} | {kind}]"
