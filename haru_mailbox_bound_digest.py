@@ -120,6 +120,8 @@ def is_done_bound(token, kind, job_id, execution_id, reply,
         return False
     if reply.get("digest_version") != DIGEST_VERSION:
         return False
+    if not valid_digest(expected_bound_digest):
+        return False
     result = reply.get("result")
     if not (bool(result)
             and (not isinstance(result, str) or bool(result.strip()))):

@@ -38,9 +38,9 @@ from typing import Optional
 
 from haru_mailbox_bound_digest import (
     DIGEST_VERSION, bound_digest_v2, valid_execution_id, valid_job_id)
-from haru_mailbox_done_registry import REJECT_CONFLICT
+from haru_mailbox_done_registry import ACCEPT_IDEMPOTENT, REJECT_CONFLICT
 from haru_mailbox_expected_digest_ledger import DigestConflict, LedgerCorrupt
-from haru_mailbox_gate import valid_kind, valid_token
+from haru_mailbox_gate import valid_digest, valid_kind, valid_token
 from haru_mailbox_pinned import PinnedDir
 
 MAX_REPLY_BYTES = 1_000_000
@@ -117,7 +117,7 @@ def _reply_matches(reply, token, kind, job_id, execution_id, digest):
         and reply.get("status") == "ok"
         and reply.get("error_code") is None
         and reply.get("digest_version") == DIGEST_VERSION
-        and isinstance(claimed, str)
+        and valid_digest(claimed)
         and hmac.compare_digest(claimed, digest)
         and bound_digest_v2(token, kind, job_id, execution_id, "ok",
                             reply.get("result")) == digest)
@@ -150,7 +150,7 @@ def commit_reply(replies_dir, ledger, registry, token, kind, result,
     if is_ok and digest is None:
         return _blocked("invalid_input")
     if expected_bound_digest is not None and (
-            not is_ok or not isinstance(expected_bound_digest, str)
+            not is_ok or not valid_digest(expected_bound_digest)
             or not hmac.compare_digest(expected_bound_digest, digest)):
         return _blocked("digest_mismatch", digest=digest)
     if is_ok and registry.classify(job_id, execution_id, digest) \
@@ -249,11 +249,13 @@ def commit_reply(replies_dir, ledger, registry, token, kind, result,
         pinned.close()
 
 
-def verify_committed(replies_dir, ledger, token, kind,
+def verify_committed(replies_dir, ledger, registry, token, kind,
                      job_id, execution_id):
-    """DONE check: pinned re-read + ledger bound entry must match.
-    Legacy unbound replies/entries, symlink paths and replaced
-    directories all fail closed."""
+    """DONE check: pinned re-read + ledger bound entry + registry
+    record must all agree. A commit that lost the registry race
+    (registry_conflict) can never verify. Legacy unbound
+    replies/entries, symlink paths and replaced directories all
+    fail closed."""
     if not (valid_token(token) and valid_kind(kind)
             and valid_job_id(job_id)
             and valid_execution_id(execution_id)):
@@ -261,6 +263,9 @@ def verify_committed(replies_dir, ledger, token, kind,
     expected = ledger.expected_bound(token, kind)
     if not expected or expected.get("job_id") != job_id \
             or expected.get("execution_id") != execution_id:
+        return False
+    if registry.classify(job_id, execution_id, expected["digest"]) \
+            != ACCEPT_IDEMPOTENT:
         return False
     try:
         pinned = PinnedDir(replies_dir)

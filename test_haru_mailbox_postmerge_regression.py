@@ -129,9 +129,9 @@ class PostMergeRegression(unittest.TestCase):
             alias = root / "replies"
             alias.symlink_to(target, target_is_directory=True)
             self.assertFalse(verify_committed(
-                alias, ledger, A, "review", JOB, E1))
+                alias, ledger, registry, A, "review", JOB, E1))
             self.assertTrue(verify_committed(
-                target, ledger, A, "review", JOB, E1))
+                target, ledger, registry, A, "review", JOB, E1))
 
 
 if __name__ == "__main__":

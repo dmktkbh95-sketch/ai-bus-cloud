@@ -82,7 +82,7 @@ class Commit(unittest.TestCase):
         saved = self.read_reply()
         self.assertEqual(saved["result_digest"], self.digest())
         self.assertEqual(saved["digest_version"], 2)
-        self.assertTrue(verify_committed(self.replies, self.ledger,
+        self.assertTrue(verify_committed(self.replies, self.ledger, self.registry,
                                          T, "review", JOB,
                                          self.exec_id))
         self.assertEqual(os.listdir(self.replies), [f"{T}.json"])
@@ -94,7 +94,7 @@ class Commit(unittest.TestCase):
         # Record-before-publish: no reply file was published.
         self.assertFalse(os.path.exists(self.path))
         self.assertFalse(verify_committed(
-            self.replies, self.ledger, T, "review", JOB, self.exec_id))
+            self.replies, self.ledger, self.registry, T, "review", JOB, self.exec_id))
         out2 = self.commit()
         self.assertTrue(out2.done)
         self.assertFalse(out2.idempotent)
@@ -127,7 +127,7 @@ class Commit(unittest.TestCase):
                       ("bound_conflict", "registry_conflict",
                        "conflict_existing_reply"))
         self.assertEqual(self.read_bytes(), before)
-        self.assertTrue(verify_committed(self.replies, self.ledger,
+        self.assertTrue(verify_committed(self.replies, self.ledger, self.registry,
                                          T, "review", JOB,
                                          self.exec_id))
         out2 = self.commit(kind="probe")
@@ -151,7 +151,7 @@ class Commit(unittest.TestCase):
         out2 = self.commit()
         self.assertFalse(out2.done)
         self.assertEqual(out2.reason, "existing_reply_symlink")
-        self.assertFalse(verify_committed(self.replies, self.ledger,
+        self.assertFalse(verify_committed(self.replies, self.ledger, self.registry,
                                           T, "review", JOB,
                                           self.exec_id))
 
@@ -182,7 +182,7 @@ class Commit(unittest.TestCase):
         self.assertEqual(out.reason, "error_reply_saved")
         self.assertEqual(self.read_reply()["error_code"], "runtime_error")
         self.assertIsNone(self.ledger.expected_digest(T, "review"))
-        self.assertFalse(verify_committed(self.replies, self.ledger,
+        self.assertFalse(verify_committed(self.replies, self.ledger, self.registry,
                                           T, "review", JOB,
                                           self.exec_id))
         out2 = self.commit()
@@ -208,7 +208,7 @@ class Commit(unittest.TestCase):
         saved["result_digest"] = self.digest("forged")
         with open(self.path, "w", encoding="utf-8") as f:
             json.dump(saved, f)
-        self.assertFalse(verify_committed(self.replies, self.ledger,
+        self.assertFalse(verify_committed(self.replies, self.ledger, self.registry,
                                           T, "review", JOB,
                                           self.exec_id))
 

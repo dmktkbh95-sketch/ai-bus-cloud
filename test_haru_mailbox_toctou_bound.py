@@ -65,7 +65,7 @@ class BoundCommitTest(unittest.TestCase):
         self.assertEqual(reply["digest_version"], 2)
         self.assertEqual(reply["result_digest"], out.digest)
         self.assertTrue(verify_committed(
-            self.replies, self.ledger, TOKEN, KIND, JOB, self.exec_id))
+            self.replies, self.ledger, self.registry, TOKEN, KIND, JOB, self.exec_id))
 
     def test_idempotent_retry_done(self):
         self.assertTrue(self.commit().done)
@@ -79,7 +79,7 @@ class BoundCommitTest(unittest.TestCase):
         self.assertFalse(out.done)
         self.assertIn(out.reason, ("bound_conflict", "registry_conflict"))
         self.assertTrue(verify_committed(
-            self.replies, self.ledger, TOKEN, KIND, JOB, self.exec_id))
+            self.replies, self.ledger, self.registry, TOKEN, KIND, JOB, self.exec_id))
 
     def test_expected_digest_mismatch_no_write(self):
         out = self.commit(expected_bound_digest="0" * 64)
@@ -210,12 +210,12 @@ class BoundCommitTest(unittest.TestCase):
         with open(self.reply_file(), "w") as fh:
             json.dump(reply, fh)
         self.assertFalse(verify_committed(
-            self.replies, self.ledger, TOKEN, KIND, JOB, self.exec_id))
+            self.replies, self.ledger, self.registry, TOKEN, KIND, JOB, self.exec_id))
 
     def test_wrong_execution_fails_verify(self):
         self.assertTrue(self.commit().done)
         self.assertFalse(verify_committed(
-            self.replies, self.ledger, TOKEN, KIND, JOB,
+            self.replies, self.ledger, self.registry, TOKEN, KIND, JOB,
             str(uuid.uuid4())))
 
 
@@ -381,3 +381,61 @@ class ReviewFixTest(unittest.TestCase):
         self.assertFalse(os.path.exists(replies))
         ledger.close()
         registry.close()
+
+
+class ReviewFix2Test(unittest.TestCase):
+    def setUp(self):
+        self.root = os.path.realpath(tempfile.mkdtemp(prefix="review-fix2-"))
+        self.replies = os.path.join(self.root, "replies")
+        self.ledger = ExpectedDigestLedger(os.path.join(self.root, "l.json"))
+        self.registry = DoneRegistry(os.path.join(self.root, "d.json"))
+
+    def tearDown(self):
+        self.ledger.close()
+        self.registry.close()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_registry_loser_never_verifies(self):
+        winner_exec, loser_exec = str(uuid.uuid4()), str(uuid.uuid4())
+        loser_token = "b" * 24
+        out = commit_reply(self.replies, self.ledger, self.registry,
+                           TOKEN, KIND, "done", job_id=JOB,
+                           execution_id=winner_exec)
+        self.assertTrue(out.done, out)
+        out = commit_reply(self.replies, self.ledger, self.registry,
+                           loser_token, KIND, "done", job_id=JOB,
+                           execution_id=loser_exec)
+        self.assertFalse(out.done)
+        self.assertEqual(out.reason, "registry_conflict")
+        self.assertTrue(verify_committed(
+            self.replies, self.ledger, self.registry, TOKEN, KIND,
+            JOB, winner_exec))
+        self.assertFalse(verify_committed(
+            self.replies, self.ledger, self.registry, loser_token,
+            KIND, JOB, loser_exec))
+
+    def test_non_ascii_digest_fails_closed_not_crash(self):
+        exec_id = str(uuid.uuid4())
+        out = commit_reply(self.replies, self.ledger, self.registry,
+                           TOKEN, KIND, "done", job_id=JOB,
+                           execution_id=exec_id,
+                           expected_bound_digest="é")
+        self.assertFalse(out.done)
+        self.assertEqual(out.reason, "digest_mismatch")
+        out = commit_reply(self.replies, self.ledger, self.registry,
+                           TOKEN, KIND, "done", job_id=JOB,
+                           execution_id=exec_id)
+        self.assertTrue(out.done, out)
+        path = os.path.join(self.replies, TOKEN + ".json")
+        with open(path) as fh:
+            reply = json.load(fh)
+        reply["result_digest"] = "é"
+        with open(path, "w") as fh:
+            json.dump(reply, fh)
+        self.assertFalse(verify_committed(
+            self.replies, self.ledger, self.registry, TOKEN, KIND,
+            JOB, exec_id))
+        out = commit_reply(self.replies, self.ledger, self.registry,
+                           TOKEN, KIND, "done", job_id=JOB,
+                           execution_id=exec_id)
+        self.assertFalse(out.done)  # rejected, not a crash
