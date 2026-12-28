@@ -77,8 +77,9 @@ class MacModelRoster:
 def prepare_scheduler(path, roster, runtime):
     scheduler = MacScheduler(path, roster.authors, roster.reviewer,
                              transport=runtime.generate if runtime else mac_ollama_request)
-    inventory = (require_local_models(scheduler, inventory=runtime.inventory)
-                 if runtime else require_local_models(scheduler))
+    inventory = (require_local_models(scheduler, inventory=runtime.inventory,
+                                      allow_review_only=True)
+                 if runtime else require_local_models(scheduler, allow_review_only=True))
     scheduler.adaptive_authors = roster.adaptive_authors
     return scheduler, inventory
 
@@ -542,6 +543,13 @@ def tick(repo, state, catalog, approvals, base, *, runtime=None, roster=None,
             result = {"state": "parallel_tick", "authors": results,
                       "author_attempts": len(results),
                       "author_refill_attempts": len(results) - slots}
+    elif slots == 0:
+        # Retain historical author attribution, but never claim new work
+        # without an installed author. A busy persistent reviewer above owns
+        # the integration lane; otherwise finish due reviews serially.
+        result = {"state": "idle", "idle_reason": "ollama_author_missing"}
+        if policy.is_file():
+            reviews, review_metrics = drain_reviews(queue, scheduler, repo, base)
     elif slots == 1:
         result = author_tick(1)
         if policy.is_file():
