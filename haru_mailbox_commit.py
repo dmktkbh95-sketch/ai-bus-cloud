@@ -29,7 +29,8 @@ Execution kinds are rejected; they need separate approval.
 """
 import json
 import os
-import tempfile
+import stat
+import uuid
 from dataclasses import dataclass
 from typing import Optional
 
@@ -52,20 +53,34 @@ def _blocked(reason, digest=None, reply_path=None, idempotent=False):
                          idempotent)
 
 
-def _fsync_dir(directory):
-    fd = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+def _open_reply_dir(directory, create=False):
+    if create:
+        os.makedirs(directory, exist_ok=True)
+    return os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 
 
-def _read_existing(path):
-    """Return (reply_dict, None) or (None, reason). Fail-closed."""
-    if os.path.islink(path):
-        return None, "existing_reply_symlink"
+def _same_directory(directory, fd):
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        current = os.stat(directory, follow_symlinks=False)
+        opened = os.fstat(fd)
+        return stat.S_ISDIR(current.st_mode) and (
+            current.st_dev, current.st_ino) == (opened.st_dev, opened.st_ino)
+    except OSError:
+        return False
+
+
+def _read_existing(fd, name):
+    """Read a regular file relative to the pinned reply directory."""
+    try:
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISLNK(info.st_mode):
+            return None, "existing_reply_symlink"
+        if not stat.S_ISREG(info.st_mode):
+            return None, "existing_reply_corrupt"
+        raw = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        with os.fdopen(raw, "r", encoding="utf-8") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return None, "existing_reply_corrupt"
             data = json.load(f)
     except (OSError, ValueError):
         return None, "existing_reply_corrupt"
@@ -89,30 +104,26 @@ def _same_reply(existing, reply):
     return True
 
 
-def _atomic_save_no_clobber(path, reply):
-    """Write reply to path iff absent. Returns 'created'|'exists'.
-
-    tmp+fsync in the same directory, then os.link (atomic
-    create-if-absent; never overwrites), then dir fsync. A crash can
-    leave a stray .tmp but never a partial replies/<token>.json.
-    """
-    directory = os.path.dirname(os.path.abspath(path))
-    os.makedirs(directory, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".reply-", suffix=".tmp")
+def _atomic_save_no_clobber(directory_fd, name, reply):
+    """Publish relative to the pinned directory, never following a symlink."""
+    tmp = ".reply-" + uuid.uuid4().hex + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                 0o600, dir_fd=directory_fd)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(reply, f, ensure_ascii=False, sort_keys=True)
             f.flush()
             os.fsync(f.fileno())
         try:
-            os.link(tmp, path)
+            os.link(tmp, name, src_dir_fd=directory_fd,
+                    dst_dir_fd=directory_fd, follow_symlinks=False)
         except FileExistsError:
             return "exists"
-        _fsync_dir(directory)
+        os.fsync(directory_fd)
         return "created"
     finally:
         try:
-            os.unlink(tmp)
+            os.unlink(tmp, dir_fd=directory_fd)
         except OSError:
             pass
 
@@ -144,19 +155,25 @@ def commit_reply(replies_dir, ledger, token, kind, result,
         reply["result_digest"] = digest
     path = os.path.join(replies_dir, f"{token}.json")
 
-    # Step 1: atomic save, first write wins.
+    # Pin the directory for save and existing-file comparison.
     try:
-        saved = _atomic_save_no_clobber(path, reply)
+        directory_fd = _open_reply_dir(replies_dir, create=True)
+        try:
+            name = f"{token}.json"
+            saved = _atomic_save_no_clobber(directory_fd, name, reply)
+            idempotent = saved == "exists"
+            if idempotent:
+                existing, err = _read_existing(directory_fd, name)
+                if err is not None:
+                    return _blocked(err, reply_path=path)
+                if not _same_reply(existing, reply):
+                    return _blocked("conflict_existing_reply", reply_path=path)
+            if not _same_directory(replies_dir, directory_fd):
+                return _blocked("save_failed", reply_path=path)
+        finally:
+            os.close(directory_fd)
     except OSError:
         return _blocked("save_failed", reply_path=path)
-    idempotent = False
-    if saved == "exists":
-        existing, err = _read_existing(path)
-        if err is not None:
-            return _blocked(err, reply_path=path)
-        if not _same_reply(existing, reply):
-            return _blocked("conflict_existing_reply", reply_path=path)
-        idempotent = True  # identical retry: fall through to record
 
     if not is_ok:
         return _blocked("error_reply_saved", reply_path=path,
@@ -194,10 +211,14 @@ def verify_committed(replies_dir, ledger, token, kind):
     """
     if not valid_token(token) or kind not in READ_KINDS:
         return False
-    path = os.path.join(replies_dir, f"{token}.json")
-    if not os.path.exists(path):
+    try:
+        fd = _open_reply_dir(replies_dir)
+        try:
+            reply, err = _read_existing(fd, f"{token}.json")
+            if err is not None:
+                return False
+            return bool(ledger.check_done(token, kind, reply)) and _same_directory(replies_dir, fd)
+        finally:
+            os.close(fd)
+    except OSError:
         return False
-    reply, err = _read_existing(path)
-    if err is not None:
-        return False
-    return bool(ledger.check_done(token, kind, reply))
