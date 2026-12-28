@@ -40,7 +40,8 @@ from haru_mailbox_bound_digest import (
     DIGEST_VERSION, bound_digest_v2, valid_execution_id, valid_job_id)
 from haru_mailbox_done_registry import ACCEPT_IDEMPOTENT, REJECT_CONFLICT
 from haru_mailbox_expected_digest_ledger import DigestConflict, LedgerCorrupt
-from haru_mailbox_gate import valid_digest, valid_kind, valid_token
+from haru_mailbox_gate import (canonical_result_bytes, valid_digest,
+                               valid_kind, valid_token)
 from haru_mailbox_pinned import PinnedDir
 
 MAX_REPLY_BYTES = 1_000_000
@@ -216,9 +217,13 @@ def commit_reply(replies_dir, ledger, registry, token, kind, result,
             return _blocked(err, digest=digest, reply_path=path,
                             idempotent=idempotent)
         if not is_ok:
+            existing_result = canonical_result_bytes(
+                existing.get("result"))
             same = all(existing.get(k) == reply.get(k) for k in
                        ("token", "kind", "job_id", "execution_id",
-                        "status", "error_code"))
+                        "status", "error_code")) and \
+                existing_result is not None and \
+                existing_result == canonical_result_bytes(result)
             if not same:
                 return _blocked("conflict_existing_reply",
                                 reply_path=path, idempotent=idempotent)

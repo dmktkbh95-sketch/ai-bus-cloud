@@ -439,3 +439,30 @@ class ReviewFix2Test(unittest.TestCase):
                            TOKEN, KIND, "done", job_id=JOB,
                            execution_id=exec_id)
         self.assertFalse(out.done)  # rejected, not a crash
+
+
+class ReviewFix3Test(unittest.TestCase):
+    def test_error_reply_retry_different_body_conflicts(self):
+        root = os.path.realpath(tempfile.mkdtemp(prefix="review-fix3-"))
+        try:
+            replies = os.path.join(root, "replies")
+            ledger = ExpectedDigestLedger(os.path.join(root, "l.json"))
+            registry = DoneRegistry(os.path.join(root, "d.json"))
+            exec_id = str(uuid.uuid4())
+            kwargs = dict(job_id=JOB, execution_id=exec_id,
+                          status="error", error_code="boom")
+            out = commit_reply(replies, ledger, registry, TOKEN, KIND,
+                               {"detail": "first"}, **kwargs)
+            self.assertEqual(out.reason, "error_reply_saved")
+            out = commit_reply(replies, ledger, registry, TOKEN, KIND,
+                               {"detail": "first"}, **kwargs)
+            self.assertEqual(out.reason, "error_reply_saved")
+            self.assertTrue(out.idempotent)
+            out = commit_reply(replies, ledger, registry, TOKEN, KIND,
+                               {"detail": "different"}, **kwargs)
+            self.assertFalse(out.done)
+            self.assertEqual(out.reason, "conflict_existing_reply")
+            ledger.close()
+            registry.close()
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
