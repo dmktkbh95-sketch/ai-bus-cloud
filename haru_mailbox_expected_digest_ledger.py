@@ -1,27 +1,35 @@
-"""Expected result_digest record path for HARU mailbox (isolated).
+"""Expected bound-digest record path for HARU mailbox (isolated).
 
-Connects the trusted side to haru_mailbox_gate.is_done: when a result is
-committed, record (token, kind, expected_result_digest) once; the DONE
-check later looks the digest up by token+kind instead of trusting any
-digest carried in the reply. This module never touches the real
-approval/completion ledger or host queue; the store path is supplied
-by the caller and tests use a temp dir.
+Trusted side of the execution-bound DONE gate: when a result is
+committed, record (token, kind, job_id, execution_id, digest v2)
+once, BEFORE the reply is published; the DONE check later looks the
+bound entry up by token+kind instead of trusting any digest carried
+in the reply. Storage is a PinnedJsonStore (dir_fd pinning,
+O_NOFOLLOW, flock + reload under lock), so stale instances cannot
+overwrite each other and a substituted/symlinked store path fails
+closed. The store path is supplied by the caller; tests use a temp
+dir. This module never touches the real approval/completion ledger
+or host queue.
 
-Rules (fail-closed):
-- Record only valid token, read kind, valid digest.
-- First record wins: re-recording the same token+kind with a
-  different digest is rejected (no overwrite); identical re-record
-  is an idempotent no-op.
-- Lookup of unknown/corrupt entries returns None, so is_done fails.
-- Persistence is atomic tmp+rename JSON; a corrupt store file is
-  never silently reset (load raises, caller must quarantine).
+Schema / legacy policy (fail-closed):
+- Bound entry: {token, kind, job_id, execution_id, digest,
+  digest_version: 2}. First record wins; a different job/execution/
+  digest for the same token+kind is a DigestConflict (stale replay
+  or substituted result), identical re-record is idempotent.
+- Legacy unbound entry {token, kind, digest} (pre-v2) loads but is
+  quarantined: it can never reach DONE and blocks bound recording
+  for that token+kind. A new token must be issued.
+- record_result/record_digest (legacy unbound recording) are
+  deprecated and refuse to write; they return None.
+- A corrupt store is never silently reset: load raises
+  LedgerCorrupt and the caller must quarantine.
 """
-import fcntl
-import json
 import os
-import tempfile
 
-from haru_mailbox_gate import READ_KINDS, is_done, result_digest, valid_digest, valid_token
+from haru_mailbox_bound_digest import (
+    DIGEST_VERSION, is_done_bound, valid_execution_id, valid_job_id)
+from haru_mailbox_gate import valid_digest, valid_kind, valid_token
+from haru_mailbox_pinned import PinnedJsonStore, StoreConflict
 
 
 class LedgerCorrupt(Exception):
@@ -32,91 +40,117 @@ class DigestConflict(Exception):
     pass
 
 
+def _valid_entry(key, entry):
+    if not isinstance(entry, dict):
+        return False
+    token, kind, digest = (entry.get("token"), entry.get("kind"),
+                           entry.get("digest"))
+    if (not valid_token(token) or not valid_kind(kind)
+            or not valid_digest(digest) or key != f"{token}:{kind}"):
+        return False
+    if set(entry) == {"token", "kind", "digest"}:
+        return True  # legacy unbound: loads, quarantined from DONE
+    return (set(entry) == {"token", "kind", "job_id", "execution_id",
+                           "digest", "digest_version"}
+            and valid_job_id(entry.get("job_id"))
+            and valid_execution_id(entry.get("execution_id"))
+            and entry.get("digest_version") == DIGEST_VERSION)
+
+
 class ExpectedDigestLedger:
     def __init__(self, path):
-        self.path = path
-        self._entries = self._load()
-
-    def _load(self):
+        self.path = os.fspath(path)
+        directory = os.path.dirname(os.path.abspath(self.path))
+        self._store = PinnedJsonStore(directory,
+                                      os.path.basename(self.path))
         try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except FileNotFoundError:
-            return {}
-        except (OSError, ValueError) as exc:
+            entries = self._store.read()
+        except StoreConflict as exc:
             raise LedgerCorrupt(str(exc)) from exc
-        if not isinstance(data, dict):
-            raise LedgerCorrupt("store is not an object")
-        for key, entry in data.items():
-            if not isinstance(entry, dict):
-                raise LedgerCorrupt(f"entry {key!r} is not an object")
-            token, kind, digest = entry.get("token"), entry.get("kind"), entry.get("digest")
-            if (not valid_token(token) or kind not in READ_KINDS
-                    or not valid_digest(digest) or key != f"{token}:{kind}"):
+        for key, entry in entries.items():
+            if not _valid_entry(key, entry):
                 raise LedgerCorrupt(f"entry {key!r} invalid")
-        return data
 
-    def _save(self):
-        directory = os.path.dirname(os.path.abspath(self.path))
-        os.makedirs(directory, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    def close(self):
+        self._store.close()
+
+    def _entries(self):
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(self._entries, f, sort_keys=True)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, self.path)
-            dfd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(dfd)
-            finally:
-                os.close(dfd)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+            entries = self._store.read()
+        except StoreConflict as exc:
+            raise LedgerCorrupt(str(exc)) from exc
+        for key, entry in entries.items():
+            if not _valid_entry(key, entry):
+                raise LedgerCorrupt(f"entry {key!r} invalid")
+        return entries
 
-    def record_result(self, token, kind, result):
-        """Commit path: derive digest from result, record once. Returns digest or None."""
-        if not valid_token(token) or kind not in READ_KINDS:
-            return None
-        digest = result_digest(result)
-        if digest is None or not result:
-            return None
-        return self.record_digest(token, kind, digest)
+    def record_bound(self, token, kind, job_id, execution_id, digest):
+        """Record expected bound digest once. Returns digest.
 
-    def record_digest(self, token, kind, digest):
-        if not valid_token(token) or kind not in READ_KINDS or not valid_digest(digest):
-            return None
+        Raises DigestConflict on a differing repeat (including a
+        legacy unbound entry for the same token+kind) and
+        LedgerCorrupt on a corrupt/replaced store.
+        """
+        if not (valid_token(token) and valid_kind(kind)
+                and valid_job_id(job_id)
+                and valid_execution_id(execution_id)
+                and valid_digest(digest)):
+            raise DigestConflict("invalid_bound_record")
         key = f"{token}:{kind}"
-        directory = os.path.dirname(os.path.abspath(self.path))
-        os.makedirs(directory, exist_ok=True)
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            self._entries = self._load()
-            existing = self._entries.get(key)
+        entry = {"token": token, "kind": kind, "job_id": job_id,
+                 "execution_id": execution_id, "digest": digest,
+                 "digest_version": DIGEST_VERSION}
+
+        def op(data):
+            for k, e in data.items():
+                if not _valid_entry(k, e):
+                    raise LedgerCorrupt(f"entry {k!r} invalid")
+            existing = data.get(key)
             if existing is not None:
-                if existing["digest"] != digest:
+                if existing != entry:
                     raise DigestConflict(key)
                 return digest
-            self._entries[key] = {"token": token, "kind": kind, "digest": digest}
-            self._save()
+            data[key] = entry
             return digest
-        finally:
-            os.close(fd)
 
-    def expected_digest(self, token, kind):
-        # Atomic replacement gives readers the latest complete snapshot.
         try:
-            entries = self._load()
+            return self._store.transact(op)
+        except StoreConflict as exc:
+            raise LedgerCorrupt(str(exc)) from exc
+
+    def expected_bound(self, token, kind):
+        """Bound entry for token+kind, or None (unknown, legacy
+        unbound, or corrupt: all fail closed)."""
+        if not valid_token(token) or not valid_kind(kind):
+            return None
+        try:
+            entry = self._entries().get(f"{token}:{kind}")
         except LedgerCorrupt:
             return None
-        entry = entries.get(f"{token}:{kind}")
+        if entry is None or "job_id" not in entry:
+            return None
+        return {"job_id": entry["job_id"],
+                "execution_id": entry["execution_id"],
+                "digest": entry["digest"]}
+
+    def expected_digest(self, token, kind):
+        entry = self.expected_bound(token, kind)
         return entry["digest"] if entry else None
 
     def check_done(self, token, kind, reply):
-        """DONE check wired through the recorded expected digest."""
-        return is_done(token, kind, reply, self.expected_digest(token, kind))
+        """DONE check wired through the recorded bound entry. Legacy
+        unbound entries and replies never reach DONE."""
+        entry = self.expected_bound(token, kind)
+        if entry is None:
+            return False
+        return is_done_bound(token, kind, entry["job_id"],
+                             entry["execution_id"], reply,
+                             entry["digest"])
+
+    # Deprecated legacy unbound recording: refuse to write. Existing
+    # legacy entries stay quarantined; issue a new token instead.
+    def record_result(self, token, kind, result):
+        return None
+
+    def record_digest(self, token, kind, digest):
+        return None

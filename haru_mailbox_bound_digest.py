@@ -15,13 +15,14 @@ import json
 import re
 import uuid
 
-from haru_mailbox_gate import READ_KINDS, canonical_result_bytes, valid_digest, valid_token
+from haru_mailbox_gate import (canonical_result_bytes, valid_digest,
+                               valid_kind, valid_token)
 
 _JOB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 def valid_job_id(job_id):
-    return isinstance(job_id, str) and bool(_JOB_ID.match(job_id))
+    return isinstance(job_id, str) and bool(_JOB_ID.fullmatch(job_id))
 
 
 def valid_execution_id(execution_id):
@@ -58,15 +59,45 @@ def haru_mailbox_bound_digest(job_id, execution_id, status, result):
     return h.hexdigest()
 
 
+DIGEST_VERSION = 2
+
+
+def bound_digest_v2(token, kind, job_id, execution_id, status, result):
+    """Digest v2: binds token+kind+job+execution+status+result.
+
+    v1 (haru_mailbox_bound_digest) did not bind token/kind, so a
+    digest could be transplanted across tokens/kinds. v1 digests
+    are DONE-ineligible; only v2 validates in is_done_bound.
+    """
+    if not (valid_token(token) and valid_kind(kind)
+            and valid_job_id(job_id) and valid_execution_id(execution_id)):
+        return None
+    if status != "ok":
+        return None
+    data = canonical_result_bytes(result)
+    if data is None or not data or data in (b"null", b'""', b"[]", b"{}"):
+        return None
+    h = hashlib.sha256()
+    for field in (b"haru-mailbox-bound-v2", token.encode(), kind.encode(),
+                  job_id.encode(), execution_id.encode(), status.encode()):
+        h.update(len(field).to_bytes(4, "big"))
+        h.update(field)
+    h.update(len(data).to_bytes(8, "big"))
+    h.update(data)
+    return h.hexdigest()
+
+
 def is_done_bound(token, kind, job_id, execution_id, reply,
                   expected_bound_digest=None):
-    """DONE gate v2: echo + job/execution echo + bound digest match.
+    """DONE gate v2: echo + job/execution echo + v2 digest match.
 
-    Fail-closed on any missing/malformed field. A reply from a previous
-    execution (stale execution_id or a digest bound to it) is rejected
-    even when token/kind/status/result all match.
+    Fail-closed on any missing/malformed field, including legacy
+    unbound replies and v1 digests. A reply from a previous
+    execution is rejected even when token/kind/status/result match.
+    Malformed inputs (unhashable kind, surrogate result, newline
+    suffixes) return False, never raise.
     """
-    if not valid_token(token) or kind not in READ_KINDS:
+    if not valid_token(token) or not valid_kind(kind):
         return False
     if not valid_job_id(job_id) or not valid_execution_id(execution_id):
         return False
@@ -82,19 +113,19 @@ def is_done_bound(token, kind, job_id, execution_id, reply,
         return False
     if reply.get("status") != "ok" or reply.get("error_code") is not None:
         return False
+    if reply.get("digest_version") != DIGEST_VERSION:
+        return False
     result = reply.get("result")
     if not (bool(result)
             and (not isinstance(result, str) or bool(result.strip()))):
         return False
-    actual = haru_mailbox_bound_digest(job_id, execution_id, "ok", result)
+    actual = bound_digest_v2(token, kind, job_id, execution_id,
+                             "ok", result)
     if actual is None:
         return False
     if not hmac.compare_digest(actual, expected_bound_digest):
         return False
     claimed = reply.get("result_digest")
-    if claimed is not None:
-        if not valid_digest(claimed):
-            return False
-        if not hmac.compare_digest(claimed, expected_bound_digest):
-            return False
-    return True
+    if not valid_digest(claimed):
+        return False
+    return hmac.compare_digest(claimed, expected_bound_digest)

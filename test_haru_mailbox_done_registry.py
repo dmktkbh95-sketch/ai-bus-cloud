@@ -49,7 +49,7 @@ class ClassifyDoneTest(unittest.TestCase):
 
 class DoneRegistryTest(unittest.TestCase):
     def setUp(self):
-        self.dir = tempfile.mkdtemp()
+        self.dir = os.path.realpath(tempfile.mkdtemp())
         self.path = os.path.join(self.dir, "done.json")
 
     def test_first_wins_and_persists(self):
