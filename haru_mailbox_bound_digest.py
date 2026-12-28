@@ -74,6 +74,11 @@ def bound_digest_v2(token, kind, job_id, execution_id, status, result):
         return None
     if status != "ok":
         return None
+    # Same nonempty rule as the DONE gate: False/0/whitespace-only
+    # results must never produce a digest, so a commit can never
+    # report DONE for a reply the gate would reject.
+    if not result or (isinstance(result, str) and not result.strip()):
+        return None
     data = canonical_result_bytes(result)
     if data is None or not data or data in (b"null", b'""', b"[]", b"{}"):
         return None

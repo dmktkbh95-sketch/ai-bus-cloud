@@ -329,3 +329,55 @@ class PinnedStoreTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewFixTest(unittest.TestCase):
+    def setUp(self):
+        self.root = os.path.realpath(tempfile.mkdtemp(prefix="review-fix-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_shared_registry_instance_threads_first_wins(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        registry = DoneRegistry(os.path.join(self.root, "done.json"))
+        barrier = Barrier(2)
+        execs = [str(uuid.uuid4()), str(uuid.uuid4())]
+
+        def submit(exe):
+            barrier.wait()
+            return registry.submit_done(JOB, exe, "a" * 64)
+
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(submit, execs))
+        self.assertCountEqual(results, ["accept_new", "reject_conflict"])
+        registry.close()
+
+    def test_store_size_limit_refuses_before_replace(self):
+        import haru_mailbox_pinned as pinned
+        store = PinnedJsonStore(self.root, "store.json")
+        store.transact(lambda d: d.update({"k": "v"}))
+        original = pinned.MAX_STORE_BYTES
+        pinned.MAX_STORE_BYTES = 16
+        try:
+            with self.assertRaises(StoreConflict):
+                store.transact(lambda d: d.update({"big": "x" * 100}))
+        finally:
+            pinned.MAX_STORE_BYTES = original
+        self.assertEqual(store.read(), {"k": "v"})  # prior records intact
+        store.close()
+
+    def test_empty_results_never_done(self):
+        ledger = ExpectedDigestLedger(os.path.join(self.root, "l.json"))
+        registry = DoneRegistry(os.path.join(self.root, "d.json"))
+        replies = os.path.join(self.root, "replies")
+        for result in (False, 0, "   ", "", [], {}):
+            out = commit_reply(replies, ledger, registry, TOKEN, KIND,
+                               result, job_id=JOB,
+                               execution_id=str(uuid.uuid4()))
+            self.assertFalse(out.done, result)
+            self.assertEqual(out.reason, "invalid_input", result)
+        self.assertFalse(os.path.exists(replies))
+        ledger.close()
+        registry.close()

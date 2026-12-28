@@ -25,6 +25,7 @@ import fcntl
 import json
 import os
 import stat
+import threading
 import uuid
 
 MAX_STORE_BYTES = 4 * 1024 * 1024
@@ -101,6 +102,10 @@ class PinnedJsonStore:
         self.directory = os.path.abspath(os.fspath(directory))
         self.name = name
         self._pinned = PinnedDir(self.directory, create_final=True)
+        # flock on the shared pinned fd does not serialize threads
+        # sharing this instance (same open file description); an
+        # instance lock covers reads and transactions alike.
+        self._lock = threading.RLock()
 
     def close(self):
         self._pinned.close()
@@ -147,12 +152,17 @@ class PinnedJsonStore:
 
     def _save_locked(self, data):
         self._check_identity()
+        payload = json.dumps(data, sort_keys=True).encode("utf-8")
+        if len(payload) > MAX_STORE_BYTES:
+            # Refuse before replacing: publishing an oversized
+            # snapshot would make every prior record unreadable.
+            raise StoreConflict("store_too_large")
         tmp = ".store-" + uuid.uuid4().hex + ".tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL
                      | os.O_NOFOLLOW, 0o600, dir_fd=self._pinned.fd)
         try:
             with os.fdopen(fd, "wb") as fh:
-                fh.write(json.dumps(data, sort_keys=True).encode("utf-8"))
+                fh.write(payload)
                 fh.flush()
                 os.fsync(fh.fileno())
             # Rename within the pinned inode only; a path substitution
@@ -173,6 +183,10 @@ class PinnedJsonStore:
         raises StoreConflict, nothing is saved. Cooperating writers
         serialize on the pinned directory flock and reload under it,
         so stale instances cannot overwrite each other."""
+        with self._lock:
+            return self._transact_locked(fn)
+
+    def _transact_locked(self, fn):
         self._check_identity()
         fcntl.flock(self._pinned.fd, fcntl.LOCK_EX)
         try:
@@ -187,9 +201,10 @@ class PinnedJsonStore:
             fcntl.flock(self._pinned.fd, fcntl.LOCK_UN)
 
     def read(self):
-        self._check_identity()
-        fcntl.flock(self._pinned.fd, fcntl.LOCK_SH)
-        try:
-            return self._load_locked()
-        finally:
-            fcntl.flock(self._pinned.fd, fcntl.LOCK_UN)
+        with self._lock:
+            self._check_identity()
+            fcntl.flock(self._pinned.fd, fcntl.LOCK_SH)
+            try:
+                return self._load_locked()
+            finally:
+                fcntl.flock(self._pinned.fd, fcntl.LOCK_UN)
