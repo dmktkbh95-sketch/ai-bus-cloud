@@ -39,7 +39,10 @@ class PinnedDir:
     """Directory pinned inode-by-inode from the filesystem root."""
 
     def __init__(self, path, create_final=False):
-        self.path = os.path.abspath(os.fspath(path))
+        raw_path = os.fspath(path)
+        if not isinstance(raw_path, str) or not os.path.isabs(raw_path):
+            raise ValueError("absolute_directory_required")
+        self.path = os.path.abspath(raw_path)
         parts = [p for p in self.path.split(os.sep) if p]
         fd = os.open(os.sep, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -99,7 +102,10 @@ class PinnedJsonStore:
         if (not isinstance(name, str) or not name or os.sep in name
                 or name in (".", "..")):
             raise StoreConflict("invalid_store_name")
-        self.directory = os.path.abspath(os.fspath(directory))
+        raw_directory = os.fspath(directory)
+        if not isinstance(raw_directory, str) or not os.path.isabs(raw_directory):
+            raise StoreConflict("absolute_directory_required")
+        self.directory = os.path.abspath(raw_directory)
         self.name = name
         self._pinned = PinnedDir(self.directory, create_final=True)
         # flock on the shared pinned fd does not serialize threads
@@ -123,7 +129,7 @@ class PinnedJsonStore:
     def _load_locked(self):
         self._check_identity()
         try:
-            fd = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW,
+            fd = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                          dir_fd=self._pinned.fd)
         except FileNotFoundError:
             return {}
@@ -142,9 +148,11 @@ class PinnedJsonStore:
                 raw += chunk
         finally:
             os.close(fd)
+        if len(raw) > MAX_STORE_BYTES:
+            raise StoreConflict("store_corrupt")
         try:
             data = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             raise StoreConflict("store_corrupt")
         if not isinstance(data, dict):
             raise StoreConflict("store_corrupt")

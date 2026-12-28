@@ -38,7 +38,7 @@ from typing import Optional
 
 from haru_mailbox_bound_digest import (
     DIGEST_VERSION, bound_digest_v2, valid_execution_id, valid_job_id)
-from haru_mailbox_done_registry import ACCEPT_IDEMPOTENT, REJECT_CONFLICT
+from haru_mailbox_done_registry import ACCEPT_IDEMPOTENT, ACCEPT_NEW
 from haru_mailbox_expected_digest_ledger import DigestConflict, LedgerCorrupt
 from haru_mailbox_gate import (canonical_result_bytes, valid_digest,
                                valid_kind, valid_token)
@@ -75,9 +75,11 @@ def _read_existing(pinned, name):
         with os.fdopen(raw, "rb") as fh:
             if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
                 return None, "existing_reply_corrupt"
-            data = json.loads(
-                fh.read(MAX_REPLY_BYTES + 1).decode("utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
+            raw_data = fh.read(MAX_REPLY_BYTES + 1)
+            if len(raw_data) > MAX_REPLY_BYTES:
+                return None, "existing_reply_corrupt"
+            data = json.loads(raw_data.decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError):
         return None, "existing_reply_corrupt"
     if not isinstance(data, dict):
         return None, "existing_reply_corrupt"
@@ -155,7 +157,7 @@ def commit_reply(replies_dir, ledger, registry, token, kind, result,
             or not hmac.compare_digest(expected_bound_digest, digest)):
         return _blocked("digest_mismatch", digest=digest)
     if is_ok and registry.classify(job_id, execution_id, digest) \
-            == REJECT_CONFLICT:
+            not in (ACCEPT_NEW, ACCEPT_IDEMPOTENT):
         return _blocked("registry_conflict", digest=digest)
 
     reply = {"token": token, "kind": kind, "job_id": job_id,
@@ -173,7 +175,10 @@ def commit_reply(replies_dir, ledger, registry, token, kind, result,
     if len(payload) > MAX_REPLY_BYTES:
         return _blocked("invalid_input")
 
-    path = os.path.join(os.fspath(replies_dir), f"{token}.json")
+    try:
+        path = os.path.join(os.fspath(replies_dir), f"{token}.json")
+    except (TypeError, ValueError, OSError):
+        return _blocked("unsafe_path", digest=digest)
     name = f"{token}.json"
     # Pin every component; parent/final symlink fails here.
     try:
@@ -240,7 +245,7 @@ def commit_reply(replies_dir, ledger, registry, token, kind, result,
             return _blocked("done_check_failed", digest=digest,
                             reply_path=path, idempotent=idempotent)
         if registry.submit_done(job_id, execution_id, digest) \
-                == REJECT_CONFLICT:
+                not in (ACCEPT_NEW, ACCEPT_IDEMPOTENT):
             return _blocked("registry_conflict", digest=digest,
                             reply_path=path, idempotent=idempotent)
         if not pinned.identity_intact():
@@ -280,7 +285,8 @@ def verify_committed(replies_dir, ledger, registry, token, kind,
         reply, err = _read_existing(pinned, f"{token}.json")
         if err is not None or not pinned.identity_intact():
             return False
-        return _reply_matches(reply, token, kind, job_id,
-                              execution_id, expected["digest"])
+        return (_reply_matches(reply, token, kind, job_id,
+                               execution_id, expected["digest"])
+                and pinned.identity_intact())
     finally:
         pinned.close()
