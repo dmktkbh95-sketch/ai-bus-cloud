@@ -115,7 +115,17 @@ def _stage(con, task_id, old, new, **values):
         if con.execute("UPDATE autonomous_candidate_jobs SET "+clause+" WHERE task_id=? AND state=?",args).rowcount!=1:
             raise RuntimeError("lost_stage")
 
-def tick(con, model, sandbox_verify, publish_draft, *, enabled=False, expected_task_digest=None):
+def completed_receipt_valid(code, candidate_digest, review, test, draft):
+    """Validate persisted receipt structure; not a substitute for trusted review."""
+    def sha(value):
+        return isinstance(value,str) and _SHA.fullmatch(value) is not None
+    return (isinstance(code,str) and sha(candidate_digest)
+            and digest(code)==candidate_digest
+            and all(sha(value) for value in (review,test,draft))
+            and len({candidate_digest,test,draft})==3)
+
+
+def tick(con, model, sandbox_verify, publish_draft, *, enabled=False, expected_task_digest=None, required_predecessors=None):
     """One real candidate task. Host binds identities and enforces quota.
 
     model(provider, messages) -> str (actual model response; no tool permissions)
@@ -126,11 +136,20 @@ def tick(con, model, sandbox_verify, publish_draft, *, enabled=False, expected_t
       ok, candidate_digest, receipt_digest, draft_only=True, operational=False.
     No callback runs unless explicitly enabled. Never call untrusted callbacks.
     expected_task_digest optionally binds the atomic claim to a catalog entry.
+    required_predecessors is the pinned catalog's transitive dependency digest
+    map; recheck those rows under the same transaction as the claim.
     """
     if enabled is not True:
         return {"state":"disabled","calls":0}
     if expected_task_digest is not None and (not isinstance(expected_task_digest,str) or not _SHA.fullmatch(expected_task_digest)):
         raise ValueError("invalid_expected_task_digest")
+    if required_predecessors is None:
+        required_predecessors={}
+    if (not isinstance(required_predecessors,dict)
+            or any(not isinstance(k,str) or not _ID.fullmatch(k)
+                   or not isinstance(v,str) or not _SHA.fullmatch(v)
+                   for k,v in required_predecessors.items())):
+        raise ValueError("invalid_required_predecessors")
     con.execute("BEGIN IMMEDIATE")
     try:
         # One slot, including uncertain previous effects; no silent replay.
@@ -146,6 +165,17 @@ def tick(con, model, sandbox_verify, publish_draft, *, enabled=False, expected_t
         if digest(raw)!=stored_digest or (expected_task_digest is not None and expected_task_digest!=stored_digest):
             con.commit()
             return {"state":"policy_blocked","calls":0}
+        for ident,expected in required_predecessors.items():
+            predecessor=con.execute(
+                "SELECT task_digest,task_json,state,candidate,candidate_digest,"
+                "review_digest,test_receipt,draft_receipt FROM autonomous_candidate_jobs WHERE task_id=?",
+                (ident,)).fetchone()
+            if (predecessor is None or predecessor[0]!=expected
+                    or not isinstance(predecessor[1],str) or digest(predecessor[1])!=expected
+                    or predecessor[2]!="completed"
+                    or not completed_receipt_valid(*predecessor[3:])):
+                con.commit()
+                return {"state":"reconciliation_required","task_id":ident,"calls":0}
         con.execute("UPDATE autonomous_candidate_jobs SET state='running' WHERE task_id=?",(task_id,))
         con.commit()
     except BaseException:
