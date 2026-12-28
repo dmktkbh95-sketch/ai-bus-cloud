@@ -9,6 +9,7 @@ records are never overwritten. Persistence uses same-directory
 tmp -> fsync -> atomic rename -> dir fsync (cycle4 verdict), so a
 crash never exposes a partial registry. No network, no sending.
 """
+import fcntl
 import json
 import os
 import tempfile
@@ -84,17 +85,25 @@ class DoneRegistry:
             raise
 
     def submit_done(self, job_id, execution_id, digest):
-        if self._records is None:
-            return REJECT_CONFLICT
-        verdict = classify_done(
-            self._records.get(job_id) if valid_job_id(job_id) else None,
-            job_id, execution_id, digest)
-        if verdict == ACCEPT_NEW:
-            self._records[job_id] = {
-                "execution_id": execution_id, "digest": digest}
+        # Lock the containing directory, not the replaced JSON inode.
+        # All cooperating writers reload under the same stable POSIX lock.
+        directory = os.path.dirname(os.path.abspath(self.path))
+        try:
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
             try:
-                self._save()
-            except OSError:
-                del self._records[job_id]
-                return REJECT_CONFLICT
-        return verdict
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                self._records = self._load()
+                if self._records is None:
+                    return REJECT_CONFLICT
+                verdict = classify_done(
+                    self._records.get(job_id) if valid_job_id(job_id) else None,
+                    job_id, execution_id, digest)
+                if verdict == ACCEPT_NEW:
+                    self._records[job_id] = {
+                        "execution_id": execution_id, "digest": digest}
+                    self._save()
+                return verdict
+            finally:
+                os.close(fd)
+        except OSError:
+            return REJECT_CONFLICT

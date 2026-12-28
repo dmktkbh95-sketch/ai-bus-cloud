@@ -16,6 +16,7 @@ Rules (fail-closed):
 - Persistence is atomic tmp+rename JSON; a corrupt store file is
   never silently reset (load raises, caller must quarantine).
 """
+import fcntl
 import json
 import os
 import tempfile
@@ -37,11 +38,11 @@ class ExpectedDigestLedger:
         self._entries = self._load()
 
     def _load(self):
-        if not os.path.exists(self.path):
-            return {}
         try:
             with open(self.path, "r", encoding="utf-8") as f:
                 data = json.load(f)
+        except FileNotFoundError:
+            return {}
         except (OSError, ValueError) as exc:
             raise LedgerCorrupt(str(exc)) from exc
         if not isinstance(data, dict):
@@ -65,6 +66,11 @@ class ExpectedDigestLedger:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, self.path)
+            dfd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -85,21 +91,30 @@ class ExpectedDigestLedger:
         if not valid_token(token) or kind not in READ_KINDS or not valid_digest(digest):
             return None
         key = f"{token}:{kind}"
-        existing = self._entries.get(key)
-        if existing is not None:
-            if existing["digest"] != digest:
-                raise DigestConflict(key)
-            return digest  # idempotent
-        self._entries[key] = {"token": token, "kind": kind, "digest": digest}
+        directory = os.path.dirname(os.path.abspath(self.path))
+        os.makedirs(directory, exist_ok=True)
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
         try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self._entries = self._load()
+            existing = self._entries.get(key)
+            if existing is not None:
+                if existing["digest"] != digest:
+                    raise DigestConflict(key)
+                return digest
+            self._entries[key] = {"token": token, "kind": kind, "digest": digest}
             self._save()
-        except BaseException:
-            del self._entries[key]
-            raise
-        return digest
+            return digest
+        finally:
+            os.close(fd)
 
     def expected_digest(self, token, kind):
-        entry = self._entries.get(f"{token}:{kind}")
+        # Atomic replacement gives readers the latest complete snapshot.
+        try:
+            entries = self._load()
+        except LedgerCorrupt:
+            return None
+        entry = entries.get(f"{token}:{kind}")
         return entry["digest"] if entry else None
 
     def check_done(self, token, kind, reply):
