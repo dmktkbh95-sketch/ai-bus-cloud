@@ -61,18 +61,22 @@ def advance(con, entries, trusted_policy_digest, model, sandbox_verify,
         return {"state":"policy_blocked","calls":0}
     by_id={e["task"]["task_id"]:e for e in payload}
     task_by_id={e.task.task_id:e.task for e in entries}
-    rows=con.execute("SELECT task_id,task_digest,task_json,state FROM autonomous_candidate_jobs ORDER BY rowid").fetchall()
+    rows=con.execute("SELECT task_id,task_digest,task_json,state,candidate,candidate_digest,"
+                     "review_digest,test_receipt,draft_receipt "
+                     "FROM autonomous_candidate_jobs ORDER BY rowid").fetchall()
     state={}
     active={"queued","running","generated","reviewed","tested","review_required"}
     queued=[]
-    for ident,receipt,raw,st in rows:
+    for ident,receipt,raw,st,*evidence in rows:
         if ident not in by_id:
             if st in active:
                 return {"state":"policy_blocked","calls":0}
             continue
         expected=dev.digest(dev.canonical(by_id[ident]["task"]))
-        if receipt!=expected or dev.digest(raw)!=expected:
+        if receipt!=expected or not isinstance(raw,str) or dev.digest(raw)!=expected:
             return {"state":"policy_blocked","calls":0}
+        if st=="completed" and not dev.completed_receipt_valid(*evidence):
+            return {"state":"reconciliation_required","task_id":ident,"calls":0}
         state[ident]=st
         if st=="queued":
             queued.append(ident)
@@ -80,6 +84,9 @@ def advance(con, entries, trusted_policy_digest, model, sandbox_verify,
             return {"state":"reconciliation_required","task_id":ident,"calls":0}
     def ready(ident):
         return all(state.get(d)=="completed" for d in by_id[ident]["dependencies"])
+    for ident,st in state.items():
+        if st=="completed" and not ready(ident):
+            return {"state":"reconciliation_required","task_id":ident,"calls":0}
     if queued:
         ident=queued[0]
         if not ready(ident):
@@ -93,7 +100,16 @@ def advance(con, entries, trusted_policy_digest, model, sandbox_verify,
         expected=dev.digest(dev.canonical(by_id[ident]["task"]))
         dev.enqueue(con,task_by_id[ident],approved_digest=expected)
     expected=dev.digest(dev.canonical(by_id[ident]["task"]))
-    return dev.tick(con,model,sandbox_verify,publish_draft,enabled=True,expected_task_digest=expected)
+    ancestors={}
+    pending=list(by_id[ident]["dependencies"])
+    while pending:
+        predecessor=pending.pop()
+        if predecessor not in ancestors:
+            entry=by_id[predecessor]
+            ancestors[predecessor]=dev.digest(dev.canonical(entry["task"]))
+            pending.extend(entry["dependencies"])
+    return dev.tick(con,model,sandbox_verify,publish_draft,enabled=True,
+                    expected_task_digest=expected,required_predecessors=ancestors)
 
 def snapshot(con, entries):
     """Counts only, no source, model responses, credentials or internal text."""
@@ -127,8 +143,6 @@ def diagnose(con, entries, trusted_policy_digest):
     def record(code, priority, action):
         key = (priority,code,action)
         counts[key] = counts.get(key,0)+1
-    def sha(value):
-        return isinstance(value,str) and len(value)==64 and all(c in "0123456789abcdef" for c in value)
     for ident,stored,raw,st,code,h,review,test,draft in rows:
         if ident not in known:
             if st in active:
@@ -144,9 +158,7 @@ def diagnose(con, entries, trusted_policy_digest):
         elif st == "blocked":
             record("candidate_blocked",1,"review_rejection_evidence")
         elif st == "completed":
-            if (not isinstance(code,str) or not sha(h) or dev.digest(code)!=h
-                or not all(sha(x) for x in (review,test,draft))
-                or len({h,test,draft})!=3):
+            if not dev.completed_receipt_valid(code,h,review,test,draft):
                 record("completion_receipt_inconsistent",0,"independent_receipt_review")
                 states[ident] = "unverified_completion"
     ready = 0

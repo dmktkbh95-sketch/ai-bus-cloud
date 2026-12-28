@@ -139,4 +139,45 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(result["ledgerCompleted"],0)
         self.assertEqual(result["readyUnadmitted"],0)
         self.assertEqual(result["findings"][0]["code"],"completion_receipt_inconsistent")
+    def test_corrupt_predecessor_blocks_after_restart(self):
+        self.db.close()
+        with tempfile.TemporaryDirectory() as td:
+            p=Path(td)/"test.db"
+            self.db=sqlite3.connect(p);d.init(self.db)
+            self.assertEqual(self.go()["task_id"],"task1")
+            with self.db:
+                self.db.execute("UPDATE autonomous_candidate_jobs SET draft_receipt=NULL WHERE task_id='task1'")
+            self.db.close()
+            self.db=sqlite3.connect(p);d.init(self.db)
+            before=list(self.calls)
+            r=self.go()
+            self.assertEqual(r["state"],"reconciliation_required")
+            self.assertEqual(self.calls,before)
+            self.assertEqual(self.db.execute("SELECT count(*) FROM autonomous_candidate_jobs").fetchone()[0],1)
+            self.db.close()
+        self.db=sqlite3.connect(":memory:")
+
+    def test_forged_completed_child_without_predecessor_blocks(self):
+        self.assertEqual(self.go()["task_id"],"task1")
+        self.assertEqual(self.go()["task_id"],"task2")
+        with self.db:
+            self.db.execute("DELETE FROM autonomous_candidate_jobs WHERE task_id='task1'")
+        before=list(self.calls)
+        self.assertEqual(self.go()["state"],"reconciliation_required")
+        self.assertEqual(self.calls,before)
+
+    def test_predecessor_changed_between_admit_and_claim(self):
+        from unittest.mock import patch
+        self.assertEqual(self.go()["task_id"],"task1")
+        original=d.enqueue
+        def corrupt_after_admit(*args,**kwargs):
+            value=original(*args,**kwargs)
+            with self.db:
+                self.db.execute("UPDATE autonomous_candidate_jobs SET draft_receipt=test_receipt WHERE task_id='task1'")
+            return value
+        before=list(self.calls)
+        with patch.object(d,"enqueue",side_effect=corrupt_after_admit):
+            self.assertEqual(self.go()["state"],"reconciliation_required")
+        self.assertEqual(self.calls,before)
+        self.assertEqual(self.db.execute("SELECT state FROM autonomous_candidate_jobs WHERE task_id='task2'").fetchone(),("queued",))
 if __name__=="__main__":unittest.main()
