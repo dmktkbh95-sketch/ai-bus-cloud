@@ -2,6 +2,7 @@ import datetime as dt
 import sys
 import tempfile
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -49,6 +50,31 @@ class BudgetedModelPatchTests(unittest.TestCase):
 
     def paid_adapter(self, scheduler, ledger=None, **options):
         return BudgetedModelPatch(scheduler, ledger or self.ledger, clock=self.clock, **options)
+
+    def test_invalid_attempt_is_rejected_before_any_scheduler_or_ledger_call(self):
+        class ForgedInt(int):
+            pass
+        for attempt in (True, False, 0, -1, 1.0, 2.0, "1", None, ForgedInt(2), 2**63):
+            with self.subTest(attempt=repr(attempt), kind=type(attempt).__name__):
+                scheduler = Mock()
+                scheduler.select.return_value = ModelRoute("local", "fixture", 0)
+                scheduler.reserve_free.return_value = True
+                scheduler.generate.return_value = ModelOutput(self.source, "local", "fixture", "fixture")
+                ledger = Mock()
+                with self.assertRaisesRegex(ValueError, "invalid_attempt"):
+                    BudgetedModelPatch(scheduler, ledger)(self.task, self.source, attempt=attempt)
+                self.assertEqual(scheduler.mock_calls, [])
+                self.assertEqual(ledger.mock_calls, [])
+
+    def test_valid_attempt_binds_free_reservation_and_replay(self):
+        scheduler = Scheduler(ModelRoute("local", "fixture", 0))
+        first = BudgetedModelPatch(scheduler, None)(self.task, self.source, attempt=1)
+        second = BudgetedModelPatch(scheduler, None)(self.task, self.source, attempt=2)
+        self.assertEqual(first.evidence["call_id"], "haru-code:UX-01-2")
+        self.assertEqual(second.evidence["call_id"], "haru-code:UX-01-2:lease-2")
+        with self.assertRaisesRegex(BudgetError, "free_quota_not_reserved"):
+            BudgetedModelPatch(scheduler, None)(self.task, self.source, attempt=2)
+        self.assertEqual(scheduler.requests, [first.evidence["call_id"], second.evidence["call_id"]])
 
     def test_paid_is_disabled_by_default_and_negative_route_is_rejected(self):
         for route, paid in ((ModelRoute("openai", "approved", 100), False),

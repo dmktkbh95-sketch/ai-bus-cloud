@@ -114,7 +114,7 @@ def capacity(requested, cpus=None, available=None):
         raise ValueError("invalid cpu measurement")
     if available is not None and (type(available) is not int or available < 0):
         return 0
-    if observed and os.name == "posix" and Path("/proc/self").exists():
+    if observed and sys.platform == "linux" and Path("/proc/self").exists():
         cpus, available, _ = linux_limits(cpus, available)
     if available is None:
         return min(requested, 1)
