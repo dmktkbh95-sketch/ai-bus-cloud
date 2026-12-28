@@ -56,6 +56,9 @@ class BudgetedModelPatch:
         self.clock = clock
 
     def __call__(self, task, source, *, attempt=1):
+        # Match the durable SQLite fencing-token domain before any scheduler call.
+        if type(attempt) is not int or not 1 <= attempt <= 2**63 - 1:
+            raise ValueError("invalid_attempt")
         task_id = task.get("id", "")
         if not isinstance(task_id, str) or not TASK_ID.fullmatch(task_id):
             raise ValueError("invalid_task_id")
