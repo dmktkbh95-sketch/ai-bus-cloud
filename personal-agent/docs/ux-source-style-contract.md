@@ -1,2 +1,0 @@
-# UX-12 and UX-18 initial contracts
-Presentation preferences never authorize external effects. Explicit user message records are candidate requirement evidence, not execution approval. Assistant claims cannot establish completion or user authorization. Exact source identity and text must be retained. Semantic extraction, correction precedence, authenticated ingestion and rendering integration remain separate work. Synthetic fixtures only.

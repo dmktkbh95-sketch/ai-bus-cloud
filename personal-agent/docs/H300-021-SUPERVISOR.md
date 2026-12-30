@@ -1,9 +1,0 @@
-# H300-021 integration decision
-
-The Gemini proposal is not installed verbatim. The existing root budget_ledger.Ledger is the single canonical KST (Asia/Seoul) ledger with daily KRW 2,000, monthly KRW 30,000, per-provider caps, verified billing baseline, worst-case reservations and unknown-charge fencing. budgeted_model_patch.BudgetedModelPatch already delegates actual selected routes to this ledger or the scheduler free quota gate. Paid execution remains disabled. No second cost ledger is created.
-
-Rejected proposal boundaries: UTC rather than KST; replay allowed by reused cycle/request IDs; paid enable boolean and free-name allowlist not proof of a free entitlement; token consumption before budget success and possible same-DB lock; process-local failure state and unbounded history; automatic cooldown reopening; mismatch between proposal status and real worker state; caller assertions are not a network boundary.
-
-This candidate adds only persistent supervisor state for an explicitly host-owned, already gated free tick. It is not wired into Mac/AWS and does not claim to enforce free entitlement by itself. It keeps an in-flight fence on interruption, rejects a changed failure limit, counts known safe retry failures, retains failure streak on idle, stops immediately on unknown outcome or exception and omits raw error text. Manual reset requires a future authenticated operator reconciliation mechanism; no reset endpoint or automatic reset is supplied. No existing queue mutation or lease token change.
-
-Next: independent review and offline CI; verify actual host tick route policy, private local storage, one canonical paid ledger, reconciliation and authenticated scoped reset before any service wiring. Do not enable paid calls, change approvals, deploy or claim 24h unattended runtime from this candidate.

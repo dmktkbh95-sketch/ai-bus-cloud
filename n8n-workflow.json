@@ -1,0 +1,80 @@
+{
+  "name": "HARU Lab - Authenticated Fast ACK",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "haru-lab-submit",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "3be2b81f-2bee-49c9-bcce-165386f77600",
+      "name": "Authenticated Chat Ingress",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "85008327-4e78-426c-8ac2-b4857b5a5758",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "haru-lab-ingress-cred",
+          "name": "HARU Lab Ingress"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/internal/enqueue",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.body }}",
+        "options": {
+          "timeout": 3500
+        }
+      },
+      "id": "4a9762f6-a949-485f-a5c3-bc1d6263744c",
+      "name": "Persist and ACK",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "haru-lab-backend-cred",
+          "name": "HARU Lab Backend"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Authenticated Chat Ingress": {
+      "main": [
+        [
+          {
+            "node": "Persist and ACK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  },
+  "versionId": "50e13c33-d596-4ded-977f-1068dcc298c2",
+  "id": "HaruLabRealtime01"
+}
