@@ -45,7 +45,7 @@ def run_agent(task,lab):
         if proc.returncode:raise ValueError("agent failed")
         return extract_response(out)
 def call(url,path,token,body):
-    req=urllib.request.Request(url.rstrip("/")+path,data=json.dumps(body).encode(),headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+    req=urllib.request.Request(url.rstrip("/")+path,data=json.dumps(body,ensure_ascii=False).encode(),headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
     opener=urllib.request.build_opener(NoRedirect())
     with opener.open(req,timeout=10) as resp:
         return json.loads(resp.read(30000))

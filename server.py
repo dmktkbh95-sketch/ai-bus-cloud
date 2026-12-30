@@ -23,7 +23,7 @@ def make_server(store,user_token,internal_token,port=8765,n8n_url=None,n8n_token
   def do_GET(self):
    if not self.auth():return self.send_blob(401,{"error":"unauthorized"})
    if self.path=="/":return self.send_blob(200,Path(__file__).with_name("index.html").read_bytes(),"text/html; charset=utf-8")
-   if self.path=="/api/health":return self.send_blob(200,{"mode":"MOCK","route":"N8N" if n8n_url else "LOCAL","gemini_available":store.live_available()})
+   if self.path=="/api/health":return self.send_blob(200,{"mode":"MOCK","route":"N8N" if n8n_url else "LOCAL","gemini_available":store.live_available(),"multi_available":store.live_available("multi")})
    m=re.fullmatch(r"/api/jobs/([a-f0-9]{32})",self.path)
    if m:
     job=store.get(m.group(1));return self.send_blob(200 if job else 404,job or {"error":"not_found"})
@@ -40,12 +40,12 @@ def make_server(store,user_token,internal_token,port=8765,n8n_url=None,n8n_token
     data=json.loads(self.rfile.read(length))
     if not isinstance(data,dict):raise ValueError
     if self.path=="/internal/live/claim":
-     if data:return self.send_blob(400,{"error":"invalid_request"})
-     return self.send_blob(200,{"job":store.claim_live()})
+     if set(data)-{"providers"}:return self.send_blob(400,{"error":"invalid_request"})
+     return self.send_blob(200,{"job":store.claim_live(data.get("providers"))})
     if self.path in ("/internal/live/finish","/internal/live/fail"):
      j,e=data.get("job_id"),data.get("execution_id")
      if not all(isinstance(x,str) and re.fullmatch("[a-f0-9]{32}",x) for x in (j,e)):raise ValueError
-     ok=store.finish_live(j,e,data.get("text")) if self.path.endswith("/finish") else store.fail_live(j,e)
+     ok=(store.finish_multi(j,e,data["results"]) if "results" in data else store.finish_live(j,e,data.get("text"))) if self.path.endswith("/finish") else store.fail_live(j,e)
      return self.send_blob(200 if ok else 409,{"ok":ok})
     if self.path in ("/api/chat","/internal/enqueue"):
      prompt=data.get("prompt"); request_id=data.get("request_id"); kind=data.get("kind")
@@ -55,7 +55,7 @@ def make_server(store,user_token,internal_token,port=8765,n8n_url=None,n8n_token
       try:
        with urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(req,timeout=4) as resp: ack=json.load(resp)
       except urllib.error.HTTPError as err:
-       if kind=="gemini" and err.code>=400:raise LiveUnavailable("gemini_runner_offline_or_busy")
+       if kind in ("gemini","multi") and err.code>=400:raise LiveUnavailable("gemini_runner_offline_or_busy")
        raise
       if isinstance(ack,list) and len(ack)==1:ack=ack[0]
       if not isinstance(ack,dict) or not re.fullmatch("[a-f0-9]{32}",str(ack.get("job_id",""))):raise ValueError
