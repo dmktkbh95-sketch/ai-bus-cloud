@@ -8,7 +8,7 @@ def main():
  signal.signal(signal.SIGTERM,lambda *a:stopped.set())
  signal.signal(signal.SIGINT,lambda *a:stopped.set())
  edge=os.environ["HARU_EDGE_TOKEN"]; lab,inbound,backend=(secrets.token_urlsafe(32) for _ in range(3))
- gateway=build(int(os.environ.get("PORT","10000")),edge,lab,ready)
+ gateway=build(int(os.environ.get("PORT","10000")),edge,lab,ready,runner_token=os.environ.get("HARU_RUNNER_TOKEN"),internal_token=backend,bind_host=os.environ.get("HARU_BIND_HOST","0.0.0.0"))
  threading.Thread(target=gateway.serve_forever,daemon=True).start()
  with tempfile.TemporaryDirectory(prefix="haru-render-") as td:
   temp=Path(td)
@@ -38,7 +38,7 @@ def main():
     except OSError:pass
     time.sleep(.5)
    if not ready.is_set():raise RuntimeError("n8n readiness failed")
-   print("HARU render MOCK N8N ready",flush=True)
+   print("HARU render N8N ready",flush=True)
    print("Processes RSS kB:", [next((line.split()[1] for line in Path(f"/proc/{p.pid}/status").read_text().splitlines() if line.startswith("VmRSS:")),"unknown") for p in procs],flush=True)
    while not stopped.wait(.5):
     if any(p.poll() is not None for p in procs):raise RuntimeError("n8n or worker exited")
