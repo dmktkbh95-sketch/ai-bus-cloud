@@ -31,7 +31,7 @@ jobs:
         id: check
         env:
           PACHAT_TOKEN: ${{ secrets.PACHAT_TOKEN }}
-          PACHAT_EXPECTED_YOU: ${{ vars.PACHAT_EXPECTED_YOU }}
+          PACHAT_EXPECTED_YOU: ${{ secrets.PACHAT_EXPECTED_YOU }}
           ACTIVATE: ${{ inputs.activate }}
         shell: bash
         run: |
